@@ -23,7 +23,7 @@ En Linux o macOS usa `./mcp-pack publish URL`. El lanzador solo necesita Python 
 
 Cada destino nuevo consulta el origen a las 00:17, 06:17, 12:17 y 18:17 UTC. La primera construcción usa la revisión solicitada. Si la URL indica una rama, el flujo sigue esa rama. Para una URL sin referencia, una etiqueta o un SHA, las siguientes comprobaciones siguen la rama predeterminada del origen. El convertidor queda fijado por commit.
 
-En un monorepo se compara el árbol del subdirectorio y una lista de [archivos compartidos](automation/upstream.py) de sus directorios superiores. Las dependencias externas a esas rutas y los cambios exclusivos de los registros de paquetes no disparan una actualización. Sin cambios relevantes solo se ejecuta `check`.
+En un monorepo se compara el árbol del subdirectorio y una lista de [archivos compartidos](automation/upstream.py) de sus directorios superiores. Las dependencias externas a esas rutas y los cambios exclusivos de los registros de paquetes no disparan una actualización. Sin cambios relevantes las consultas programadas y manuales solo ejecutan `check`. Un cambio del workflow de destino también reconstruye y valida, pero solo publica si hay cambios de origen o es la primera publicación.
 
 Si hay cambios, el flujo fija un SHA, reconstruye y prueba el mismo artefacto en Linux AMD64 y ARM64. Antes de publicar comprueba el origen, la revisión anterior y los hashes de los archivos gestionados. Elimina las herramientas obsoletas, conserva los archivos ajenos al paquete fuera de `bin/`, `tools/` y `licenses/` y sube un único commit sin forzar el push. Si falla, la versión publicada sigue disponible y la siguiente comprobación vuelve a intentarlo. Las actualizaciones usan el token del propio destino y mantienen la URL que usa Dot.
 
@@ -43,6 +43,15 @@ Cada nueva conversión usa el [flujo de pruebas nativas](.github/workflows/nativ
 | `ubuntu-24.04-arm` | ARM64, aarch64 | Las mismas comprobaciones sobre hardware ARM64 |
 
 El constructor sube una sola copia. Ambas máquinas y el trabajo de publicación descargan el mismo ID de artefacto y verifican su integridad, procedencia y SHA-256. Cada prueba restaura los permisos de ejecución, comprueba la cabecera ELF para su CPU y ejecuta el cliente incluido con un PATH reducido a sh, uname y dirname. Luego inicia `mcp serve`, negocia MCP, recorre todas las páginas de `tools/list`, compara nombres y esquemas de entrada y salida y exige un cierre limpio tras cerrar stdin. Se toleran diferencias en el texto descriptivo y el orden de los campos requeridos.
+
+#### Pruebas de Dot sin red
+
+La compilación, la descarga del artefacto y la preparación de la imagen de prueba requieren Internet. Después, cada ejecutor arranca un contenedor sin privilegios con `--network=none`, los archivos de entrada en modo de solo lectura y un directorio temporal vacío. [El script de prueba](automation/offline.sh) crea un commit local del candidato y lo clona con profundidad 1 dentro del contenedor. Ese commit temporal sirve para probar el contenido antes de publicarlo. El SHA de origen y el ID del artefacto identifican la versión validada. Dot no necesita Docker.
+
+El verificador exige que solo exista la interfaz local, ejecuta `test`, `list` y `describe` para todas las herramientas y compara el catálogo con la sesión MCP. Al terminar vuelve a verificar los hashes y exige un árbol Git limpio. Los registros incluyen tiempos, arquitectura, runtime declarado, servidor, protocolo y resultados.
+
+* **Time** consulta la hora de Ciudad de México, convierte 12:00 UTC a Tokio, 18:30 de Madrid a Ciudad de México y 23:45 de Nueva York a Londres. Valida las fechas y desfases con la base de zonas horarias y comprueba hace 2 h 30 min. La revisión histórica de la prueba de recuperación carece de `get_time_ago` y omite solo esa llamada.
+* **Sequential Thinking** registra A–E por stdio en un proceso, exige los contadores 1–5, cierra el proceso y exige 1 al registrar F en otro proceso.
 
 Para servidores arbitrarios no se invocan operaciones que podrían modificar datos. Los servidores oficiales Time y Sequential Thinking también ejecutan herramientas concretas con datos de prueba. La validación genérica acredita el arranque y el catálogo, sin asegurar el funcionamiento de cada operación externa.
 
