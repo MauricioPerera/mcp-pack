@@ -132,7 +132,8 @@ def check_result(tool, reply):
 
 def exercise(tools, invoke):
     count = covered = 0
-    for tool in sorted(tools, key=lambda t: t["name"]):
+    # Keep the advertised order: earlier calls may establish state for later ones.
+    for tool in tools:
         name = tool["name"]
         if count >= LIMIT:
             print("SKIP", repr(name), "case limit")
