@@ -1,0 +1,68 @@
+[
+  {
+    "slug": "mcp-knowledge-server-dot",
+    "url": "https://github.com/MauricioPerera/mcp-knowledge-server-dot",
+    "commit": "1f5fe4b80cdcb31f33f13850011da1cff8f9d416",
+    "source": "https://github.com/nitishfound/mcp-knowledge-server",
+    "subdir": "",
+    "name": "MCP Knowledge Server",
+    "language": "Python",
+    "description": "6 herramientas · Full-text search over note titles, content and tags (ranked by BM25). Args: query: words to look for, e.g. \"postgres connection pooling\" …",
+    "task": "Examina el esquema de search_notes. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
+  },
+  {
+    "slug": "memory-dot",
+    "url": "https://github.com/MauricioPerera/memory-dot",
+    "commit": "c252e1cf4ed9e16c79815ddc13395b6ae4696423",
+    "source": "https://github.com/modelcontextprotocol/servers",
+    "subdir": "src/memory",
+    "name": "Memory",
+    "language": "Node.js",
+    "description": "9 herramientas · Read the entire knowledge graph: every entity with its observations, and every relation. The result grows with the graph, so use this onl…",
+    "task": "Examina el esquema de read_graph. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
+  },
+  {
+    "slug": "sequentialthinking-dot-94b79d1a",
+    "url": "https://github.com/MauricioPerera/sequentialthinking-dot-94b79d1a",
+    "commit": "92ddad200193350a2996fd08c7f40ef56b28c04d",
+    "source": "https://github.com/modelcontextprotocol/servers",
+    "subdir": "src/sequentialthinking",
+    "name": "Sequentialthinking",
+    "language": "Node.js",
+    "description": "1 herramienta · A detailed tool for dynamic and reflective problem-solving through thoughts. Each thought can build on, question, or revise previous insi…",
+    "task": "Examina el esquema de sequentialthinking. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
+  },
+  {
+    "slug": "time-dot-b3573f3b",
+    "url": "https://github.com/MauricioPerera/time-dot-b3573f3b",
+    "commit": "dac0c8e11ce4f884c13d508651fb5b6a83cfc8a2",
+    "source": "https://github.com/modelcontextprotocol/servers",
+    "subdir": "src/time",
+    "name": "Time",
+    "language": "Python",
+    "description": "3 herramientas · Get current time in a specific timezone",
+    "task": "Examina el esquema de get_current_time. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
+  },
+  {
+    "slug": "Unconventional-thinking-dot",
+    "url": "https://github.com/MauricioPerera/Unconventional-thinking-dot",
+    "commit": "b28a70870c76078d498a6a8a8f60ee30bb7108ba",
+    "source": "https://github.com/stagsz/Unconventional-thinking",
+    "subdir": "",
+    "name": "Unconventional Thinking",
+    "language": "Node.js",
+    "description": "3 herramientas · Search for thought IDs by metadata. Returns only matching IDs and metadata, not full content. Enables efficient filtering.",
+    "task": "Examina el esquema de search_thoughts. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
+  },
+  {
+    "slug": "mcp-time-dot",
+    "url": "https://github.com/MauricioPerera/mcp-time-dot",
+    "commit": "d225e797d7fab1920b7fd11a1ddedc300f398667",
+    "source": "https://github.com/TheoBrigitte/mcp-time",
+    "subdir": "",
+    "name": "MCP Time",
+    "language": "Go",
+    "description": "5 herramientas · Adds or subtracts a duration from a given time.",
+    "task": "Examina el esquema de add_time. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
+  }
+]
