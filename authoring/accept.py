@@ -38,13 +38,13 @@ def check_result(case, response, tool):
             actual = result.get("structuredContent")
             contract.validate_value(tool["outputSchema"], actual, "output")
             contract.require(contract.same(contract.loads(message), actual), "text and structured output differ")
-            if not contract.same(case["expected"], actual):
+            if "expected" in case and not contract.same(case["expected"], actual):
                 raise ValueError(f"expected {case['expected']!r}, got {actual!r}"[:1000])
     if "message" in error:
         contract.require(message == error["message"], f"unexpected error message: {message!r}")
 
 
-def session(process, doc):
+def session(process, doc, invocation=None):
     def request(method, params, index=None):
         message = {"jsonrpc": "2.0", "method": method, "params": params}
         if index is not None:
@@ -71,6 +71,13 @@ def session(process, doc):
     catalog = request("tools/list", {}, 2).get("result", {}).get("tools")
     contract.require(contract.same(catalog, doc["tools"]), "live tools/list differs from capabilities.json")
     tools = {tool["name"]: tool for tool in catalog}
+    if invocation is not None:
+        name, args = invocation
+        contract.require(name in tools, "tool missing from the live catalog")
+        contract.validate_value(tools[name]["inputSchema"], args, "input")
+        reply = request("tools/call", {"name": name, "arguments": args}, 3)
+        check_result({}, reply, tools[name])
+        return reply["result"]
     cases = []
     for index, case in enumerate(doc["acceptance_tests"], start=3):
         reply = request("tools/call", {"name": case["tool"], "arguments": case["input"]}, index)
@@ -83,10 +90,19 @@ def session(process, doc):
     return cases
 
 
-def run(folder, pin=None, *, bundle=False, timeout=60):
+class FailedCases(ValueError):
+    def __init__(self, report):
+        self.report = report
+        super().__init__(f"{report['failed']} acceptance test(s) failed")
+
+
+def run(folder, pin=None, *, bundle=False, timeout=60, checks=None, quiet=False, invocation=None):
     folder = Path(folder).resolve()
     project = folder / "bin" if bundle else folder
     doc, digest = contract.load(project, pin)
+    if checks is not None:
+        # The caller supplies fresh examples. Keep the real identity and live catalog.
+        doc = dict(doc, acceptance_tests=checks)
     if bundle:
         cmd = ["sh", str(folder / "mcp"), "serve"]
     else:
@@ -114,7 +130,7 @@ def run(folder, pin=None, *, bundle=False, timeout=60):
             timer = threading.Timer(timeout, expire)
             timer.start()
             try:
-                cases = session(proc, doc)
+                results = session(proc, doc, invocation)
                 proc.stdin.close()
                 contract.require(proc.stdout.read(1) == "", "unexpected data after last response")
                 contract.require(proc.wait() == 0, "server exited unsuccessfully")
@@ -126,12 +142,16 @@ def run(folder, pin=None, *, bundle=False, timeout=60):
                 if expired.is_set():
                     raise TimeoutError("MCP acceptance session timed out")
     contract.load(project, digest)
+    if invocation is not None:
+        return results
+    cases = results
     failed = sum(not case["ok"] for case in cases)
     report = {"ok": not failed, "contractSha256": digest, "protocol": contract.PROTOCOL,
               "passed": len(cases) - failed, "failed": failed, "cases": cases}
-    print(json.dumps(report, ensure_ascii=False), flush=True)
+    if not quiet:
+        print(json.dumps(report, ensure_ascii=False), flush=True)
     if failed:
-        raise ValueError(f"{failed} acceptance test(s) failed")
+        raise FailedCases(report)
     return report
 
 

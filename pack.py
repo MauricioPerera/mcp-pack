@@ -274,6 +274,39 @@ External service requirements of the original server still apply.""" + ("\n" + i
     print(probe(out, "test"))
 
 
+def verify_files(root):
+    expected = {k:v for v,k in (line.split("  ",1) for line in
+                (root / "SHA256SUMS").read_text().splitlines())}
+    actual = checksums(root)
+    # This file belongs to the destination repository, outside the artifact.
+    actual.pop(".github/workflows/bundle.yml", None)
+    if expected != actual:
+        raise ValueError("Checksum mismatch")
+
+
+def verify_bundle(root, pin):
+    verify_files(root)
+    original = json.loads((root / "catalog.json").read_text(encoding="utf-8"))
+    meta = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    if (pin is not None or "contractSha256" in meta or
+            (root / "bin" / "capabilities.json").exists()):
+        acceptance(root, meta, original, pin)
+    current = json.loads(probe(root, "catalog"))
+    if sorted(t["name"] for t in original) != sorted(t["name"] for t in current):
+        raise ValueError("Tool names differ from catalog")
+    print(probe(root, "test"))
+
+
+def build_verified(src, out, pin):
+    # Reuse the standard offline build and verification paths, including live MCP checks.
+    opt = argparse.Namespace(source=str(src), arch=list(MACHINES), arg=[], require=[],
+                             entry=None, adapter=None, package=None, subdir=None,
+                             license=None, contract_sha256=pin)
+    out.mkdir()
+    build(opt, out.parent, out)
+    verify_bundle(out, pin)
+
+
 def main():
     parser = argparse.ArgumentParser(prog="mcp-pack")
     subs = parser.add_subparsers(dest="action", required=True)
@@ -307,7 +340,18 @@ def main():
     verify.add_argument("bundle", type=Path)
     for sub in (validate, test, p, verify):
         sub.add_argument("--contract-sha256", help="Require the exact SHA-256 from validate --digest")
+    from authoring import autonomy
+    autonomy.add_commands(subs)
     opt = parser.parse_args()
+    if opt.action in ("auto", "inventory"):
+        try:
+            result = autonomy.run(opt, verify_files, build_verified)
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            result = {"ok": False, "status": "failed", "error": str(exc)}
+        print(json.dumps(result, ensure_ascii=False))
+        if result.get("ok") is False:
+            sys.exit(1)
+        return
     if opt.action == "init":
         project.init(opt.directory, opt.name)
         return
@@ -325,22 +369,7 @@ def main():
         return
     if opt.action == "verify":
         root = opt.bundle.resolve()
-        expected = {k:v for v,k in (line.split("  ",1) for line in
-                    (root / "SHA256SUMS").read_text().splitlines())}
-        actual = checksums(root)
-        # This file belongs to the destination repository, outside the artifact.
-        actual.pop(".github/workflows/bundle.yml", None)
-        if expected != actual:
-            raise ValueError("Checksum mismatch")
-        original = json.loads((root / "catalog.json").read_text(encoding="utf-8"))
-        meta = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
-        if (opt.contract_sha256 is not None or "contractSha256" in meta or
-                (root / "bin" / "capabilities.json").exists()):
-            acceptance(root, meta, original, opt.contract_sha256)
-        current = json.loads(probe(root, "catalog"))
-        if sorted(t["name"] for t in original) != sorted(t["name"] for t in current):
-            raise ValueError("Tool names differ from catalog")
-        print(probe(root, "test"))
+        verify_bundle(root, opt.contract_sha256)
         return
     host = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine().lower(),
                                                       platform.machine().lower())

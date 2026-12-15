@@ -20,10 +20,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Check contract validation and failure paths
-        run: python3 -B -m unittest test_authoring -v
+        run: python3 -B -m unittest test_authoring test_autonomy -v
       - name: Create, test, package and use an MCP without network access
         run: |
           sudo unshare --net -- sudo -u "$(id -un)" -- env -i PATH=/usr/bin:/bin \
             bash "$PWD/automation/authoring.sh"
+      - name: Decide, build and reuse a tool offline
+        run: |
+          sudo unshare --net -- sudo -u "$(id -un)" -- env -i PATH=/usr/bin:/bin \
+            bash "$PWD/automation/autonomy.sh"
           git diff --exit-code
           test -z "$(git status --porcelain)"

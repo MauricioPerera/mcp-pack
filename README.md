@@ -6,6 +6,19 @@ Convierte un servidor MCP por stdio en un directorio Linux listo para clonar y e
 
 **[Probar el paquete ya generado con Dot](https://github.com/MauricioPerera/mcp-time-portable)** · [Fuente de mcp-time](https://github.com/TheoBrigitte/mcp-time/tree/275571e41cb5da687c623df96023f292d18ca563)
 
+## Darle un problema a Dot
+
+[Guía de decisión y ejecución para Dot](AUTONOMY.md)
+
+Con `mcp-pack auto`, Dot interpreta un problema y decide si puede resolverlo directamente. Para tareas repetibles, el kit compara ejemplos sintéticos con los paquetes locales de confianza. Si encuentra una sola herramienta compatible, verifica sus pruebas y la reutiliza. Cuando hace falta crear una herramienta, fija el contrato, prueba la plantilla inicial y deja a Dot escribir la lógica. Al reintentar, comprueba la huella original, prueba el código, construye el paquete y lo usa por MCP en una sesión nueva.
+
+```sh
+sh mcp-pack inventory --store ../biblioteca
+sh mcp-pack auto ../tarea.json --store ../biblioteca
+```
+
+El problema se describe en `tarea.json` sin elegir de antemano una herramienta. Dot prepara ese archivo siguiendo la guía. Los datos reales se entregan por separado con `--input`. La biblioteca puede conservarse entre lotes sin registrar un servidor ni instalar dependencias.
+
 ## Crear un MCP desde cero
 
 Dot puede definir una herramienta nueva en `capabilities.json`, fijar sus pruebas antes de programarla y escribir solo `implementation.py`. El kit incluye CPython y el cliente para Linux AMD64 y ARM64. Tras clonar el repositorio, todo el recorrido de creación con la biblioteca estándar funciona sin Internet, instalaciones, compilación ni registro MCP.

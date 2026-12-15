@@ -1,0 +1,252 @@
+"""Offline task routing. Dot supplies facts, examples and (only if needed) code."""
+import contextlib
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+import tempfile
+
+from . import accept, contract, project
+from .contract import require
+
+
+def add_commands(subs):
+    inventory = subs.add_parser("inventory", help="Inspect trusted local MCPs without running them")
+    auto = subs.add_parser("auto", help="Decide, test, build or reuse a local MCP for a task")
+    for parser in (inventory, auto):
+        parser.add_argument("--store", type=Path, default=Path.home() / ".local/share/mcp-pack",
+                            help="Private, trusted workspace of local drafts and verified packages")
+        parser.add_argument("--candidate", type=Path, action="append", default=[],
+                            help="Also consider this trusted mcp-pack contract bundle (repeatable)")
+    auto.add_argument("task", type=Path, help="Task facts and synthetic checks (JSON)")
+    auto.add_argument("--tool", type=Path, help="Tool schemas proposed by Dot if creation is needed")
+    auto.add_argument("--contract-sha256", help="Pin returned by the draft step")
+    auto.add_argument("--input", type=Path, help="Real JSON arguments for the verified tool only")
+
+
+def read(path):
+    return contract.loads(contract.read_file(path).decode("utf-8"))
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def task_id(task):
+    return sha(json.dumps(task, sort_keys=True, separators=(",", ":")).encode())
+
+
+def assess(task):
+    contract.fields(task, {"goal", "kind", "usage"}, {"checks"}, "task")
+    contract.text(task["goal"], "goal")
+    require(task["kind"] in ("local", "native", "judgment", "external"), "unknown task kind")
+    require(task["usage"] in ("once", "recurring", "shared"), "unknown task usage")
+    if task["kind"] == "native":
+        return {"decision": "direct", "status": "decided", "reason": "existing_capability"}
+    if task["kind"] == "judgment":
+        return {"decision": "direct", "status": "decided", "reason": "requires_judgment"}
+    if task["kind"] == "external":
+        return {"decision": "defer", "status": "decided", "reason": "external_access_required"}
+
+    checks = task.get("checks", [])
+    require(isinstance(checks, list) and len(checks) <= 128, "supply at most 128 checks")
+    if not checks and task["usage"] == "once":
+        return {"decision": "direct", "status": "decided", "reason": "one_off"}
+    positive, seen = [], []
+    if checks:
+        for key, check in contract.named(checks, "id", "checks").items():
+            contract.fields(check, {"id", "input"}, {"expected", "expected_error"}, key)
+            require(("expected" in check) != ("expected_error" in check),
+                    f"{key}: specify expected or expected_error")
+            require(isinstance(check["input"], dict), f"{key}: input must be an object")
+            if any(contract.same(check["input"], other) for other in seen):
+                return {"decision": "defer", "status": "needs_checks", "reason": "duplicate_input",
+                        "next": "Use different synthetic inputs with unambiguous expected results."}
+            seen.append(check["input"])
+            if "expected" in check:
+                require(isinstance(check["expected"], dict), f"{key}: expected must be an object")
+                positive.append(check["input"])
+            else:
+                error = check["expected_error"]
+                contract.fields(error, {"code"}, {"message"}, key)
+                require(error["code"] in ("invalid_input", "tool_error"), f"{key}: unknown error")
+                if error["code"] == "tool_error" or "message" in error:
+                    contract.text(error.get("message"), key + ".message")
+    if len(positive) < 2:
+        return {"decision": "defer", "status": "needs_checks", "reason": "insufficient_examples",
+                "next": "Supply at least two distinct synthetic inputs with expected JSON objects."}
+    return None
+
+
+def spec(task, tool):
+    """Bind name-independent checks to the candidate's actual interface."""
+    require(isinstance(tool, dict) and "name" in tool, "tool needs a name")
+    doc = {"format": contract.FORMAT, "name": tool["name"], "version": "1.0.0",
+           "purpose": task["goal"], "tools": [tool],
+           "acceptance_tests": [dict(check, tool=tool["name"]) for check in task["checks"]]}
+    contract.validate(doc)
+    return doc
+
+
+def fingerprint(folder):
+    return sha(contract.read_file(folder / "SHA256SUMS"))
+
+
+def packages(opt, verify_files):
+    """Only explicit trusted packages and content-addressed entries from our own store."""
+    roots = opt.store / "packages"
+    if roots.exists():
+        require(roots.is_dir() and not roots.is_symlink(), "invalid package store")
+    paths = [(p, p.name) for p in sorted(roots.glob("*")) if re.fullmatch("[0-9a-f]{64}", p.name)]
+    paths.extend((p, None) for p in opt.candidate)
+    seen = set()
+    for path, pinned in paths:
+        require(path.is_dir() and not path.is_symlink(), f"invalid bundle directory: {path}")
+        root = path.resolve()
+        require(not any(p.is_symlink() for p in root.rglob("*")), f"unexpected bundle symlink: {root}")
+        digest = fingerprint(root)
+        require(not pinned or pinned == digest, f"stored package fingerprint changed: {root}")
+        if digest in seen:
+            continue
+        seen.add(digest)
+        verify_files(root)
+        meta = read(root / "manifest.json")
+        tools = read(root / "catalog.json")
+        require(isinstance(meta, dict) and meta.get("contractFormat") == contract.FORMAT,
+                f"expected a trusted mcp-pack contract package: {root}")
+        pin = project.check_bundle(root, meta, tools, None)
+        yield {"package": str(root), "packageSha256": digest, "contractSha256": pin,
+               "tools": tools, "purpose": read(root / "bin/capabilities.json")["purpose"]}
+
+
+def match(task, items, pin):
+    evidence, matches = [], []
+    for item in items:
+        if pin is not None and item["contractSha256"] != pin:
+            continue
+        root = Path(item["package"])
+        accepted = None
+        for tool in item["tools"]:
+            attempt = {"packageSha256": item["packageSha256"], "tool": tool["name"]}
+            evidence.append(attempt)
+            try:
+                requested = spec(task, tool)["acceptance_tests"]
+            except ValueError:
+                attempt["status"] = "incompatible_schema"
+                continue
+            if accepted is None:
+                accepted = accept.run(root, item["contractSha256"], bundle=True, quiet=True)
+            try:
+                proof = accept.run(root, item["contractSha256"], bundle=True, checks=requested, quiet=True)
+            except accept.FailedCases as exc:
+                attempt.update(status="different_behavior", failed=exc.report["failed"])
+                continue
+            attempt.update(status="matched", passed=proof["passed"])
+            matches.append((item, tool, accepted))
+    return matches, evidence
+
+
+def call(opt, root, digest, tool, verify_files):
+    if opt.input is None:
+        return {"status": "verified"}
+    args = read(opt.input)
+    contract.validate_value(tool["inputSchema"], args, "real input")
+    verify_files(root)
+    result = accept.run(root, digest, bundle=True, invocation=(tool["name"], args), quiet=True)
+    verify_files(root)
+    return {"status": "used", "result": result}
+
+
+def create(opt, task, draft, info, verify_files, build_verified):
+    pin = opt.contract_sha256
+    if not draft.exists():
+        require(pin is None, "no draft for these task facts and checks with the supplied pin")
+        if not opt.tool:
+            return dict(info, status="needs_tool", next="Define one MCP tool in JSON and repeat with --tool FILE.")
+        doc = spec(task, read(opt.tool))
+        draft.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=draft.parent) as work:
+            source = Path(work) / "source"
+            project.scaffold(source, doc, frozen=True)
+            try:
+                accept.run(source, quiet=True)
+            except accept.FailedCases as exc:
+                baseline = exc.report
+            else:
+                raise ValueError("the unimplemented template unexpectedly passed")
+            source.rename(draft)
+        info["baseline"] = baseline
+    require(not draft.is_symlink(), "invalid draft")
+    doc, digest = contract.load(draft, pin)
+    tool = read(opt.tool) if opt.tool else doc["tools"][0]
+    require(contract.same(doc, spec(task, tool)), "task, proposed tool or frozen contract changed")
+    info.update(source=str(draft), tool=tool["name"], contractSha256=digest)
+    if pin is None:
+        return dict(info, status="implement",
+                    next="Edit implementation.py only. Repeat with --contract-sha256 and the original digest.")
+    implementation = sha(contract.read_file(draft / "implementation.py"))
+    try:
+        verified = accept.run(draft, digest, quiet=True)
+    except accept.FailedCases as exc:
+        return dict(info, ok=False, status="repair", acceptance=exc.report,
+                    next="Correct implementation.py only, then retry with the original digest.")
+    except (ValueError, TimeoutError, BrokenPipeError) as exc:
+        # Launch failures include syntax and import errors in the draft.
+        contract.load(draft, pin)
+        return dict(info, ok=False, status="repair", error=str(exc),
+                    next="Inspect stderr and fix implementation.py without changing the contract.")
+    directory = opt.store / "packages"
+    directory.mkdir(parents=True, exist_ok=True)
+    require(not directory.is_symlink(), "invalid package store")
+    with tempfile.TemporaryDirectory(dir=directory) as temp:
+        bundle = Path(temp) / "bundle"
+        with contextlib.redirect_stdout(io.StringIO()):
+            build_verified(draft, bundle, digest)
+        require(sha(contract.read_file(bundle / "bin/implementation.py")) == implementation,
+                "implementation changed during build")
+        package_id = fingerprint(bundle)
+        outcome = call(opt, bundle, digest, tool, verify_files)
+        dest = directory / package_id
+        if dest.exists():
+            require(not dest.is_symlink() and fingerprint(dest) == package_id, "package collision")
+            verify_files(dest)
+        else:
+            bundle.rename(dest)
+    return dict(info, package=str(dest), packageSha256=package_id, acceptance=verified, **outcome)
+
+
+def run(opt, verify_files, build_verified):
+    opt.store = opt.store.absolute()
+    if opt.action == "inventory":
+        return {"ok": True, "store": str(opt.store), "packages": list(packages(opt, verify_files))}
+    task = read(opt.task)
+    early = assess(task)
+    key = task_id(task)
+    draft = opt.store / "drafts" / key
+    info = {"ok": True, "taskSha256": key}
+    if early:
+        require(opt.contract_sha256 is None, "a pinned task cannot bypass verification")
+        return dict(info, **early)
+    pin = opt.contract_sha256
+    if pin is not None:
+        require(re.fullmatch("[0-9a-f]{64}", pin), "invalid contract SHA-256")
+        if draft.exists():
+            contract.load(draft, pin)
+    matches, info["candidates"] = match(task, packages(opt, verify_files), pin)
+    if len(matches) > 1:
+        return dict(info, decision="defer", status="ambiguous", reason="multiple_matches",
+                    next="Add a distinguishing synthetic check before using real data.")
+    if matches:
+        item, tool, accepted = matches[0]
+        root = Path(item["package"])
+        require(fingerprint(root) == item["packageSha256"], "package changed after acceptance")
+        outcome = call(opt, root, item["contractSha256"], tool, verify_files)
+        return dict(info, decision="reuse", reason="verified_examples", package=str(root),
+                    packageSha256=item["packageSha256"], contractSha256=item["contractSha256"],
+                    tool=tool["name"], acceptance=accepted, **outcome)
+    if task["usage"] == "once":
+        require(pin is None, "no verified tool with the requested contract")
+        return dict(info, decision="direct", status="decided", reason="one_off_no_match")
+    info.update(decision="create", reason=task["usage"] + "_no_match")
+    return create(opt, task, draft, info, verify_files, build_verified)

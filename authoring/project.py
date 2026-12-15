@@ -27,6 +27,11 @@ def init(folder, name=None):
              "expected_error": {"code": "invalid_input"}},
         ],
     }
+    scaffold(folder, doc)
+    print(folder.resolve())
+
+
+def scaffold(folder, doc, *, frozen=False):
     contract.validate(doc)
     contract.require(not folder.is_symlink() and (not folder.exists() or
                      (folder.is_dir() and not any(folder.iterdir()))), "init requires a new or empty directory")
@@ -54,10 +59,18 @@ Build into a new sibling directory with mcp-pack build . -o ../bundle --contract
 Run mcp-pack verify ../bundle --contract-sha256 HASH, then sh mcp accept in the bundle.
 Use the mcp-pack script from the trusted checkout. No installation or registration.""",
     }
+    if frozen:
+        files["implementation.py"] = (
+            'def call(tool, args):\n    raise ValueError("Implementation pending")')
+        files["AGENTS.md"] = """# Frozen MCP task
+
+Only edit implementation.py. Implement call(tool, args) using the Python standard
+library. Return JSON objects and raise ValueError for expected domain errors.
+Keep the original contract digest. Repeat mcp-pack auto with the same task,
+store and --contract-sha256 until the checks pass. Never hardcode examples."""
     for path, data in files.items():
         with (folder / path).open("x", encoding="utf-8", newline="\n") as f:
             f.write(data + "\n")
-    print(folder.resolve())
 
 
 def detect(folder):
