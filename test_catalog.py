@@ -101,6 +101,20 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(catalog.purpose([dict(name="convert_image", inputSchema={
             "properties": {"maxLength": {}}})]), "Convierte imágenes")
 
+    def test_comparison_operands(self):
+        for name, keys, expected in [
+                ("getDifference", ["string_a", "string_b"], "Compara dos textos"),
+                ("diff", ["leftFile", "rightFile"], "Compara archivos"),
+                ("compare", ["old_document", "new_document"], "Compara documentos"),
+                ("compare", ["before_text", "after_text"], "Compara dos textos"),
+                ("get", ["string_a", "string_b"], None),
+                ("compare", ["string_a", "other_b"], None),
+                ("diff", ["url", "token"], None)]:
+            with self.subTest(name=name, keys=keys):
+                props = {key: {"type": "string"} for key in keys}
+                self.assertEqual(catalog.purpose([dict(name=name, inputSchema={"properties": props})]),
+                                 expected)
+
     def test_pending(self):
         with patch.object(catalog, "github", return_value=[]):
             self.assertIsNone(catalog.latest("empty-dot"))

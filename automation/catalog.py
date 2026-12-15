@@ -43,7 +43,7 @@ def latest(name):
 
 
 # Bump when the phrasing rules change to regenerate even unchanged packages.
-DESCRIPTION_VERSION = "es-2"
+DESCRIPTION_VERSION = "es-3"
 
 # Independent vocabularies: an action can be combined with any compatible object.
 ACTIONS = (
@@ -54,7 +54,7 @@ ACTIONS = (
     ("update edit modify actualizar", "Actualiza"), ("delete remove eliminar", "Elimina"),
     ("extract extraer", "Extrae"), ("summarize resumir", "Resume"),
     ("validate verify validar", "Valida"), ("resize redimensionar", "Redimensiona"),
-    ("compare comparar", "Compara"), ("export exportar", "Exporta"),
+    ("compare comparison comparar diff difference differences diferencias", "Compara"), ("export exportar", "Exporta"),
     ("import importar", "Importa"), ("generate generar", "Genera"),
 )
 OBJECTS = (
@@ -120,6 +120,26 @@ def enum_dimensions(props):
     return labels(terms, DIMENSIONS)
 
 
+def comparison_objects(props):
+    """Find two matching operands, ignoring unrelated string options."""
+    sides = (("a", "b"), ("left", "right"), ("old", "new"), ("before", "after"),
+             ("first", "second"), ("original", "modified"), ("source", "target"))
+    fields = [(set(tokens(key)), spec.get("type")) for key, spec in props.items()
+              if isinstance(spec, dict)]
+    for left, right in sides:
+        for parts, kind in fields:
+            if left not in parts or right in parts:
+                continue
+            common = parts - {left}
+            if (common | {right}, kind) not in fields:
+                continue
+            objects = labels(common, OBJECTS)
+            if objects == ["texto"] or (not objects and common & {"string", "str", "content"}):
+                return ["dos textos"] if kind == "string" else []
+            return objects
+    return []
+
+
 def purpose(tools):
     """Infer action and object within each tool, then rank by independent support."""
     groups = {}
@@ -128,6 +148,8 @@ def purpose(tools):
         props = (tool.get("inputSchema") or {}).get("properties") or {}
         fields = [set(tokens(key)) for key in props]
         actions = labels(parts, ACTIONS)
+        if "Compara" in actions and "Consulta" in actions:
+            actions.remove("Consulta")
         pair = paired_concepts(fields)
         if not actions and pair & {"unit", "unidad", "currency", "divisa", "timezone"}:
             if any(f & {"value", "amount", "time", "valor", "cantidad"} for f in fields):
@@ -136,6 +158,8 @@ def purpose(tools):
             continue
         verb = actions[0]
         objects = labels(parts, OBJECTS)
+        if verb == "Compara" and (not objects or objects == ["texto"]):
+            objects = comparison_objects(props) or objects
         if not objects:
             objects = labels(pair, OBJECTS)
         if not objects:
