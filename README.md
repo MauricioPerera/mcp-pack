@@ -70,11 +70,12 @@ El verificador prepara `jsonschema==4.23.0` en su imagen de CI antes de aislar l
 
 [El verificador de persistencia](automation/persistence.py) genera una prueba independiente del nombre del servidor. Usa la primera escritura que declare explícitamente `readOnlyHint: false`, `destructiveHint: false` y `openWorldHint: false` y admita una cadena de prueba aleatoria. Busca hasta seis consultas de lectura elegibles y da prioridad a las que necesitan menos argumentos. Vuelve a comprobar las anotaciones y los esquemas en cada sesión.
 
-Cada ejecutor, sin red y con datos desechables, arranca tres procesos sucesivos mediante `mcp serve`. Cada uno negocia MCP y enumera sus herramientas. Debe terminar con código cero antes del siguiente arranque.
+Cada ejecutor, sin red y con datos desechables, arranca cuatro procesos sucesivos mediante `mcp serve`. Cada uno negocia MCP y enumera sus herramientas. Debe terminar con código cero antes del siguiente arranque.
 
 1. Comprueba que el marcador no está presente, lo escribe por `tools/call` y exige que una consulta lo devuelva.
 2. Con el mismo almacenamiento y otro directorio temporal, repite únicamente la consulta y exige recuperar el marcador.
 3. Con un almacenamiento nuevo, exige que la misma consulta deje de devolverlo.
+4. Vuelve al almacenamiento original en otro proceso y repite únicamente la lectura. Si falta el marcador inicial, se bloquea la publicación. El registro debe mostrar `PASS persistence` y `four clean processes`.
 
 La prueba usa un directorio privado como directorio de trabajo y HOME. Para Node.js y Python también busca en el código empaquetado una única variable de entorno de almacenamiento reconocible, por ejemplo una terminada en `_FILE_PATH` con prefijo de datos. La apunta dentro del directorio privado. El paquete de Dot conserva su comportamiento habitual. Para mantener datos reales entre ejecuciones, configura una ruta estable fuera del runtime temporal según las instrucciones del servidor.
 

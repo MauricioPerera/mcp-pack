@@ -23,10 +23,24 @@ class PersistenceTests(unittest.TestCase):
     def test_restart_and_fresh_control(self):
         storage = []
         probe = Probe(tools())
+        stores = {"original": storage, "empty": []}
+        steps = probe.sessions()
+        self.assertEqual([folder for _, folder in steps], ["original", "original", "empty", "original"])
+        for callback, folder in steps:
+            callback(server(stores[folder]))
+        self.assertEqual(storage, [probe.token])
+        self.assertEqual(stores["empty"], [])
+
+    def test_loss_after_negative_control(self):
+        probe = Probe(tools())
+        storage = []
         probe.write(server(storage))
         probe.reopen(server(storage))
         probe.control(server([]))
-        self.assertEqual(storage, [probe.token])
+        storage.clear()
+        with self.assertRaisesRegex(ValueError, "missing after negative control"):
+            probe.recover(server(storage))
+        self.assertEqual(storage, [])
 
     def test_changed_contract(self):
         probe = Probe(tools())

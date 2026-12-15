@@ -236,8 +236,8 @@ def verify(root, arch, work, profile):
     if probe.plan:
         variable = persistence.storage_variable(root, manifest, arch)
         print("Persistence storage:", variable or "isolated HOME and working directory", flush=True)
-        for callback, folder in [(probe.write, "original"), (probe.reopen, "original"),
-                                 (probe.control, "empty")]:
+        for index, (callback, folder) in enumerate(probe.sessions(), 1):
+            print("Persistence session", index, callback.__name__, folder, flush=True)
             directory = work / folder
             isolated = persistence.environment(env, directory, variable)
             with tempfile.TemporaryDirectory(dir=work) as scratch:
@@ -247,7 +247,7 @@ def verify(root, arch, work, profile):
                     callback(invoke)
 
                 run("persistence", callback != probe.write, isolated, checked, directory)
-        print("PASS persistence", arch, "three clean processes", flush=True)
+        print("PASS persistence", arch, "four clean processes", flush=True)
     else:
         print("SKIP persistence: no eligible writer with marker and reader", flush=True)
     print(f"Elapsed {monotonic() - start:.2f}s")

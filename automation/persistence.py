@@ -90,6 +90,16 @@ class Probe:
         self.plan = plan(tools, self.token)
         self.reader = None
 
+    def sessions(self):
+        return ((self.write, "original"), (self.reopen, "original"),
+                (self.control, "empty"), (self.recover, "original"))
+
+    def recover(self, invoke):
+        if not self.contains(self.reader, invoke):
+            raise ValueError("Original marker missing after negative control")
+        print("Persistence recovered from original storage after negative control",
+              self.reader[0]["name"], self.token, flush=True)
+
     def check_live(self, tools):
         live = {tool["name"]: tool for tool in tools}
         writer, readers = self.plan
