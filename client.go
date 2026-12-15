@@ -108,7 +108,7 @@ func (c *client) run(args []string) error {
 		ServerInfo      object
 		Capabilities    map[string]raw
 	}
-	if err := c.rpc("initialize", object{"protocolVersion": "2025-11-25", "clientInfo": object{"name": "mcp-pack", "version": "0.1.0"}, "capabilities": object{}}, &init); err != nil {
+	if err := c.rpc("initialize", object{"protocolVersion": "2025-11-25", "clientInfo": object{"name": "mcp-pack", "version": "0.2.0"}, "capabilities": object{}}, &init); err != nil {
 		return err
 	}
 	switch init.ProtocolVersion {
@@ -221,11 +221,43 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	var config struct{ Args []string }
+	var config struct {
+		Args            []string
+		Adapter, Script string
+	}
 	if err := json.Unmarshal(manifest, &config); err != nil {
 		return err
 	}
 	server := filepath.Join(root, "bin", "server-"+runtime.GOARCH)
+	if config.Adapter != "" {
+		if !filepath.IsLocal(config.Script) {
+			return errors.New("invalid script path")
+		}
+		dir, err := os.MkdirTemp("", "mcp-pack-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		if err = unpack(filepath.Join(root, "bin", "runtime-"+runtime.GOARCH+".tar.gz"), dir); err != nil {
+			return err
+		}
+		script := filepath.Join(dir, config.Script)
+		switch config.Adapter {
+		case "python":
+			server = filepath.Join(dir, "python", "bin", "python3.12")
+			config.Args = append([]string{"-I", "-B", script}, config.Args...)
+		case "node":
+			server = filepath.Join(dir, "node")
+			config.Args = append([]string{script}, config.Args...)
+		default:
+			return errors.New("unknown runtime")
+		}
+		if args[0] == "serve" {
+			process := exec.Command(server, config.Args...)
+			process.Stdin, process.Stdout, process.Stderr = os.Stdin, os.Stdout, os.Stderr
+			return process.Run()
+		}
+	}
 	if args[0] == "serve" {
 		return syscall.Exec(server, append([]string{server}, config.Args...), os.Environ())
 	}

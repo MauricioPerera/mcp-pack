@@ -6,7 +6,7 @@ case "$(uname -m)" in
   *) echo "Unsupported Linux architecture" >&2; exit 1 ;;
 esac
 root=$(dirname "$0")
-if [ ! -x "$root/bin/client-$arch" ] || [ ! -x "$root/bin/server-$arch" ]; then
+if [ ! -x "$root/bin/client-$arch" ] || { [ ! -x "$root/bin/server-$arch" ] && [ ! -r "$root/bin/runtime-$arch.tar.gz" ]; }; then
   echo "Missing Linux $arch binaries or execute permissions. Check bin/." >&2
   exit 1
 fi

@@ -1,0 +1,198 @@
+"""Build Linux stdio bundles from published packages or standalone projects."""
+import base64
+import hashlib
+import importlib.metadata
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tarfile
+import urllib.request
+
+ARCH = {"amd64": ("x86_64", "x64"), "arm64": ("aarch64", "arm64")}
+PYTHON = "3.12.13"
+NODE = "22.24.0"
+PY_SHA = {
+    "amd64": "191b5188b42886fb8a14968d714571e8f3d1cef92ac7ad4c7e24cc4d0929b194",
+    "arm64": "437c8514d7ebf42db9e989d73971ce49778fd466e5187d753c18234bbd28ad66",
+}
+NODE_SHA = {
+    "amd64": "vZYPlB3Ivt4JXaj4/JyQy3FOgL8BrEwEoNMhjDA5NgzfkuuoYq3alI41jqdAMjOXbTp1Uc4mLtkU4YJFeVkKIw==",
+    "arm64": "+QnrFxw9BR1/ucZqYz0vDhgTJ3twG6NC0w3zzOVRdeJvSGgE09t+FWRzTz2IRL2eNUkYx22WFoA28DKqe9mLHg==",
+}
+
+
+def runtime(kind, arch, cache):
+    cpu, node_cpu = ARCH[arch]
+    if kind == "python":
+        url = ("https://github.com/astral-sh/python-build-standalone/releases/download/"
+               f"20260602/cpython-{PYTHON}%2B20260602-{cpu}-unknown-linux-gnu-install_only_stripped.tar.gz")
+        digest = bytes.fromhex(PY_SHA[arch])
+        algo = hashlib.sha256
+    else:
+        pkg = "node-linux-" + node_cpu
+        url = f"https://registry.npmjs.org/{pkg}/-/{pkg}-{NODE}.tgz"
+        digest = base64.b64decode(NODE_SHA[arch])
+        algo = hashlib.sha512
+    cache.mkdir(parents=True, exist_ok=True)
+    path = cache / f"{kind}-{arch}.tgz"
+    if not path.exists():
+        with urllib.request.urlopen(url, timeout=180) as response:
+            data = response.read()
+        if algo(data).digest() != digest:
+            raise ValueError("Wrong runtime digest")
+        path.write_bytes(data)
+    if algo(path.read_bytes()).digest() != digest:
+        raise ValueError(f"Wrong runtime digest in {path}")
+    return path, url
+
+
+def add_bytes(tar, name, data, executable=False):
+    item = tarfile.TarInfo(name)
+    item.size = len(data)
+    item.mode = 0o755 if executable else 0o644
+    tar.addfile(item, io.BytesIO(data))
+
+
+def add_runtime(tar, kind, archive, licenses):
+    with tarfile.open(archive, "r:gz") as source:
+        for item in source:
+            if not item.isfile():
+                continue
+            name = item.name
+            if kind == "node":
+                if name == "package/LICENSE":
+                    (licenses / "Node-LICENSE").write_bytes(source.extractfile(item).read())
+                if name != "package/bin/node":
+                    continue
+                name = "node"
+            else:
+                if name == "python/lib/python3.12/LICENSE.txt":
+                    (licenses / "Python-LICENSE").write_bytes(source.extractfile(item).read())
+                if not (name == "python/bin/python3.12" or name.startswith("python/lib/")):
+                    continue
+                if "/site-packages/" in name or "/__pycache__/" in name:
+                    continue
+            item.name = name
+            item.uid = item.gid = item.mtime = 0
+            item.uname = item.gname = ""
+            tar.addfile(item, source.extractfile(item))
+
+
+def add_tree(tar, root, prefix):
+    for f in sorted(root.rglob("*")):
+        rel = f.relative_to(root)
+        if any(s in {".bin", "__pycache__", ".git"} for s in rel.parts):
+            continue
+        if f.is_symlink():
+            raise ValueError(f"Unsupported dependency symlink: {rel}")
+        if f.is_file():
+            add_bytes(tar, prefix + "/" + rel.as_posix(), f.read_bytes(),
+                      bool(f.stat().st_mode & 0o111))
+
+
+def choose(entries, entry):
+    if entry is None and len(entries) == 1:
+        entry = next(iter(entries))
+    if not entry or entry not in entries:
+        raise ValueError(f"Specify --entry from {list(entries)}")
+    return entry, entries[entry]
+
+
+def python_server(opt, src, work, arch, tar):
+    if opt.source.startswith("pypi:"):
+        spec = opt.source[5:]
+        if not re.fullmatch(r"[\w][\w.-]*==[\w.+-]+", spec):
+            raise ValueError("Expected pypi:name==version")
+        name = spec.split("==")[0]
+    else:
+        subprocess.run(["uv", "build", "--wheel", "--out-dir", work, src], check=True)
+        wheel, = work.glob("*-none-any.whl")
+        name = wheel.name.split("-")[0]
+        spec = str(wheel)
+    deps = work / "deps"
+    subprocess.run(["uv", "pip", "install", "--target", deps, "--python-version", PYTHON,
+                    "--python-platform", ARCH[arch][0] + "-manylinux_2_28",
+                    "--only-binary", ":all:", "--no-progress", spec, *opt.require], check=True)
+    packages = {}
+    entries = {}
+    for dist in importlib.metadata.distributions(path=[str(deps)]):
+        key = dist.metadata["Name"]
+        packages[key] = dist.version
+        if re.sub("[-_.]+", "-", key.lower()) == re.sub("[-_.]+", "-", name.lower()):
+            entries = {ep.name: ep.value for ep in dist.entry_points if ep.group == "console_scripts"}
+    entry, function = choose(entries, opt.entry)
+    if not re.fullmatch(r"[\w.]+:[\w.]+", function):
+        raise ValueError("Expected module:callable")
+    module, attr = function.split(":")
+    script = (f"import importlib, sys\nsys.argv[0]={entry!r}\n"
+              f"target=importlib.import_module({module!r})\n"
+              f"for key in {attr!r}.split('.'): target=getattr(target,key)\n"
+              "sys.exit(target())\n")
+    shutil.rmtree(deps / "bin", ignore_errors=True)
+    # Wheel installations can record a private builder path.
+    for local_url in deps.glob("*.dist-info/direct_url.json"):
+        local_url.unlink()
+    add_tree(tar, deps, "python/lib/python3.12/site-packages")
+    add_bytes(tar, "entry.py", script.encode())
+    return entry, "entry.py", packages
+
+
+def node_server(opt, src, work, arch, tar):
+    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+    if not npm:
+        raise ValueError("npm required on builder")
+    if opt.source.startswith("npm:"):
+        spec = opt.source[4:]
+        if not re.fullmatch(r"(?:@[\w.-]+/)?[\w-][\w.-]*@\d+\.\d+\.\d+[\w.+-]*", spec):
+            raise ValueError("Expected npm:name@version")
+        name = spec.rsplit("@", 1)[0]
+    else:
+        name = json.loads((src / "package.json").read_text(encoding="utf-8"))["name"]
+        subprocess.run([npm, "pack", "--ignore-scripts", "--silent", "--pack-destination", work],
+                       cwd=src, check=True)
+        package, = work.glob("*.tgz")
+        spec = str(package)
+    if not re.fullmatch(r"(?:@[\w.-]+/)?[\w-][\w.-]*", name):
+        raise ValueError("Invalid npm package name")
+    (work / "package.json").write_text('{"private":true}', encoding="utf-8")
+    subprocess.run([npm, "install", "--prefix", work, "--os=linux",
+                    "--cpu=" + ARCH[arch][1], "--libc=glibc", "--ignore-scripts",
+                    "--omit=dev", "--no-audit", "--no-fund", "--save-exact", spec],
+                   cwd=work, check=True)
+    deps = work / "node_modules"
+    server = deps / name
+    config = json.loads((server / "package.json").read_text(encoding="utf-8"))
+    entries = config.get("bin", {})
+    if isinstance(entries, str):
+        entries = {name.split("/")[-1]: entries}
+    entry, target = choose(entries, opt.entry)
+    start = (server / target).resolve()
+    if not start.is_relative_to(server) or not start.is_file():
+        raise ValueError("Missing JavaScript entry point. Build TypeScript before packing.")
+    lock = json.loads((work / "package-lock.json").read_text(encoding="utf-8"))
+    packages = {k: v.get("version") for k, v in lock["packages"].items() if k}
+    (deps / ".package-lock.json").unlink(missing_ok=True)
+    add_tree(tar, deps, "node_modules")
+    return entry, start.relative_to(work).as_posix(), packages
+
+
+def package(opt, src, tmp, out, meta, arch, kind):
+    work = tmp / ("deps-" + arch)
+    work.mkdir()
+    archive, url = runtime(kind, arch, opt.cache.resolve())
+    with tarfile.open(out / "bin" / f"runtime-{arch}.tar.gz", "w:gz", compresslevel=5) as tar:
+        add_runtime(tar, kind, archive, out / "licenses")
+        builder = python_server if kind == "python" else node_server
+        entry, script, deps = builder(opt, src, work, arch, tar)
+    if meta.get("script", script) != script:
+        raise ValueError("Architecture-specific entry point mismatch")
+    meta.update(adapter=kind, entry=entry, script=script,
+                runtimeVersion=PYTHON if kind == "python" else NODE)
+    meta.setdefault("runtimeSources", {})[arch] = url
+    meta.setdefault("dependencies", {})[arch] = deps
+    if opt.license:
+        shutil.copyfile(opt.license, out / "licenses" / "SERVER-LICENSE")

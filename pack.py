@@ -1,5 +1,6 @@
-"""Package trusted Go or static ELF stdio servers. Builder only."""
+"""Package trusted Go, Python, Node.js or static ELF stdio servers. Builder only."""
 import argparse
+import adapters
 import hashlib
 import json
 import os
@@ -111,7 +112,7 @@ def build(opt, tmp, out):
     for folder in ("bin", "tools", "licenses"):
         (out / folder).mkdir()
     meta = dict(transport="stdio", args=opt.arg, architectures=opt.arch,
-                generator="mcp-pack/0.1.0")
+                generator="mcp-pack/0.2.0")
     src = Path(opt.source).resolve()
     if opt.source.startswith("https://"):
         if not re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+", opt.source):
@@ -123,7 +124,25 @@ def build(opt, tmp, out):
         meta.update(source=opt.source, revision=run("git", "rev-parse", "HEAD", cwd=src))
     else:
         meta["source"] = src.name
-    if src.is_dir() and (src / "go.mod").exists():
+    if opt.subdir:
+        sub = (src / opt.subdir).resolve()
+        if not sub.is_relative_to(src) or not sub.is_dir():
+            raise ValueError("Invalid project subdirectory")
+        src = sub
+        meta["subdir"] = opt.subdir
+    kind = opt.adapter
+    if opt.source.startswith(("npm:", "pypi:")):
+        kind = "python" if opt.source.startswith("pypi:") else "node"
+        meta["source"] = opt.source
+    elif not kind and src.is_dir() and not (src / "go.mod").exists():
+        if (src / "pyproject.toml").exists():
+            kind = "python"
+        elif (src / "package.json").exists():
+            kind = "node"
+    if kind:
+        if src.is_dir():
+            notices(src, out / "licenses", "server")
+    elif src.is_dir() and (src / "go.mod").exists():
         meta["package"] = opt.package or discover_package(src)
         if meta["package"] != "." and not re.fullmatch(r"\./[\w./-]+", meta["package"]):
             raise ValueError("Expected a local Go package")
@@ -137,6 +156,9 @@ def build(opt, tmp, out):
     for arch in opt.arch:
         print("Building Linux", arch, flush=True)
         compile_go(ROOT, ".", arch, out / "bin" / ("client-" + arch))
+        if kind:
+            adapters.package(opt, src, tmp, out, meta, arch, kind)
+            continue
         server = out / "bin" / ("server-" + arch)
         if src.is_file():
             check_elf(src, arch)
@@ -172,7 +194,10 @@ Use the included executables. Do not install packages, compile, mount or registe
 Run `sh mcp test` and `sh mcp list`. Inspect `sh mcp describe NAME` before calling a tool.
 Run only the requested operations using `sh mcp call NAME 'JSON_OBJECT'`.
 Report the actual output and errors. Do not run serve interactively.""")
-    write(out / "README.md", f"""# {src.stem} · Linux stdio
+    extra = ("Requires glibc 2.28+, an executable temporary directory and space for the unpacked runtime. "
+             "Dependencies and their notices are inside the runtime archive. No global installation."
+             if kind else "")
+    write(out / "README.md", f"""# {meta.get('entry', src.stem)} · Linux stdio
 
 Built with [mcp-pack](https://github.com/MauricioPerera/mcp-pack) from {meta['source']}.
 See manifest.json for provenance and licenses/ for notices.
@@ -184,6 +209,7 @@ The catalog snapshot and tools/ shortcuts reflect build time. The CLI discovers 
 
 Requires Linux ({', '.join(opt.arch)}), sh, dirname, uname and executable files.
 If download lost file permissions, run `chmod +x bin/*`. Check integrity with `sha256sum -c SHA256SUMS`.
+{extra}
 External service requirements of the original server still apply.""")
     write(out / "SHA256SUMS", "\n".join(f"{v}  {k}" for k, v in checksums(out).items()))
     print(probe(out, "test"))
@@ -193,9 +219,14 @@ def main():
     parser = argparse.ArgumentParser()
     subs = parser.add_subparsers(dest="action", required=True)
     p = subs.add_parser("build")
-    p.add_argument("source", help="GitHub URL, local Go module or static ELF")
+    p.add_argument("source", help="GitHub URL, project directory, static ELF, npm:name@version or pypi:name==version")
     p.add_argument("--ref", default="HEAD")
     p.add_argument("--package")
+    p.add_argument("--subdir", help="Project directory inside the repository")
+    p.add_argument("--adapter", choices=["python", "node"])
+    p.add_argument("--entry", help="Python console script or npm bin name")
+    p.add_argument("--require", action="append", default=[], help="Additional Python requirement")
+    p.add_argument("--cache", type=Path, default=Path.home() / ".cache" / "mcp-pack")
     p.add_argument("--arch", action="append", choices=MACHINES)
     p.add_argument("--arg", action="append", default=[], help="server argument, repeatable")
     p.add_argument("--license", type=Path)
