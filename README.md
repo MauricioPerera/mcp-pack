@@ -53,7 +53,18 @@ El verificador exige que solo exista la interfaz local, ejecuta `test`, `list` y
 * **Time** consulta la hora de Ciudad de México, convierte 12:00 UTC a Tokio, 18:30 de Madrid a Ciudad de México y 23:45 de Nueva York a Londres. Valida las fechas y desfases con la base de zonas horarias y comprueba hace 2 h 30 min. La revisión histórica de la prueba de recuperación carece de `get_time_ago` y omite solo esa llamada.
 * **Sequential Thinking** registra A–E por stdio en un proceso, exige los contadores 1–5, cierra el proceso y exige 1 al registrar F en otro proceso.
 
-Para servidores arbitrarios no se invocan operaciones que podrían modificar datos. Los servidores oficiales Time y Sequential Thinking también ejecutan herramientas concretas con datos de prueba. La validación genérica acredita el arranque y el catálogo, sin asegurar el funcionamiento de cada operación externa.
+#### Pruebas generadas para cada servidor
+
+En cada arquitectura, [el generador](automation/generated.py) usa el catálogo vivo de `tools/list` en una sesión independiente. Se ejecuta para todas las conversiones sin modelos, embeddings ni plantillas por servidor. Las pruebas de Time y Sequential Thinking se conservan como comprobaciones adicionales de resultados concretos.
+
+1. Selecciona herramientas de solo lectura o declaradas a la vez no destructivas y sin interacción externa. Excluye operaciones marcadas como destructivas o abiertas al exterior, efectos sin especificar y algunos campos sensibles. Estas anotaciones las declara el servidor. La prueba se ejecuta sin acceso a la red, sin credenciales del publicador y en una copia desechable.
+2. Genera una entrada mínima y, para consultas, otra con campos opcionales. Usa constantes, valores predeterminados, ejemplos, enumeraciones, límites, tipos, formatos habituales y referencias locales. Descarta duplicados y argumentos que no cumplen `inputSchema`. El límite es de 32 llamadas positivas por sesión.
+3. Ejecuta `tools/call` por stdio. Un error, una respuesta mal formada o un `structuredContent` que incumple el `outputSchema` declarado bloquean la publicación. Además comprueba que el servidor rechace una herramienta inexistente.
+4. Revisa `GENERATED`, `SKIP` y `Generated functional coverage` en el registro de cada ejecutor. Si ninguna herramienta admite un ejemplo seguro, se ejecutan las comprobaciones de protocolo y la prueba negativa. En ese caso, la cobertura funcional positiva es cero.
+
+Un esquema puede aceptar argumentos sin sentido para el dominio. Una llamada que los rechace requiere revisar el registro. Pasar la prueba confirma el contrato probado y no garantiza la exactitud de un cálculo, el comportamiento con credenciales reales ni las integraciones externas.
+
+El verificador prepara `jsonschema==4.23.0` en su imagen de CI antes de aislar la red. Esta dependencia queda fuera de los paquetes de Dot. Para probar el generador localmente con esa dependencia disponible, ejecuta `python -m unittest test_generated`.
 
 Si una arquitectura falla, la otra sigue ejecutándose para completar el diagnóstico. Un fallo, una cancelación o una validación omitida bloquea la publicación. Los trabajos de compilación y pruebas solo tienen permisos de lectura. La publicación se ejecuta en un entorno independiente y no inicia el servidor.
 
