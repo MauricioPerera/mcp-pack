@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import sys
 from urllib.parse import urlsplit
@@ -54,15 +55,16 @@ def launch(url):
         raise ValueError("Invalid revision")
     workflow = render(source, revision, subdir, pack_sha)
     name = (subdir or source).split("/")[-1][:70].rstrip(".") + "-dot"
+    spec = {"name": name, "private": False,
+            "description": f"Portable MCP for Dot from {source} ({revision[:10]})"}
     try:
-        dest = api("user/repos", {"name": name, "private": False,
-                                  "description": f"Portable MCP for Dot from {source} ({revision[:10]})"})
-    except subprocess.CalledProcessError:
-        # A second conversion must never push into a pre-existing repository.
-        import secrets
+        dest = api("user/repos", spec)
+    except subprocess.CalledProcessError as exc:
+        # Only retry name collisions. A network failure may have created the repo.
+        if b"already exists" not in (exc.output or b"").lower():
+            raise
         name += "-" + secrets.token_hex(4)
-        dest = api("user/repos", {"name": name, "private": False,
-                                  "description": f"Portable MCP for Dot from {source} ({revision[:10]})"})
+        dest = api("user/repos", {**spec, "name": name})
     target = dest["html_url"]
     print("New repository:", target, flush=True)
     api("repos/" + dest["full_name"] + "/contents/.github/workflows/bundle.yml", {
@@ -79,8 +81,8 @@ def launch(url):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("url", help="Public GitHub URL or /tree/REF/DIRECTORY")
+    parser.add_argument("url", nargs="?", help="Public GitHub URL or /tree/REF/DIRECTORY")
     try:
-        launch(parser.parse_args().url)
+        launch(parser.parse_args().url or input("URL del servidor MCP en GitHub: "))
     except (ValueError, subprocess.CalledProcessError, FileNotFoundError) as exc:
         sys.exit(str(exc))

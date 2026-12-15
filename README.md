@@ -4,6 +4,31 @@ Convierte un servidor MCP por stdio en un directorio Linux listo para clonar y e
 
 **[Probar el paquete ya generado con Dot](https://github.com/MauricioPerera/mcp-time-portable)** · [Fuente de mcp-time](https://github.com/TheoBrigitte/mcp-time/tree/275571e41cb5da687c623df96023f292d18ca563)
 
+## Publicar con una URL
+
+En Windows abre **Publicar.cmd** y pega la URL. También puedes ejecutar desde la raíz de mcp-pack:
+
+~~~sh
+python publish.py https://github.com/TheoBrigitte/mcp-time
+~~~
+
+En Linux o macOS usa `./mcp-pack publish URL`. El lanzador solo necesita Python 3.10+ y GitHub CLI autenticado con permisos para crear repositorios públicos y escribir workflows. No descarga ni ejecuta el servidor en tu equipo. Compila y publica en GitHub Actions. El ejemplo de arriba generó [mcp-time-dot](https://github.com/MauricioPerera/mcp-time-dot) en [esta ejecución](https://github.com/MauricioPerera/mcp-time-dot/actions/runs/49616698195).
+
+1. Introduce la URL de un repositorio público de confianza que tengas permiso para redistribuir. Para un monorepo usa `https://github.com/OWNER/REPO/tree/REF/DIRECTORIO` con una referencia sin barras, como un SHA.
+2. El lanzador fija los commits del servidor y del convertidor, crea un repositorio público con el sufijo `-dot` e incorpora el flujo de construcción. Si el nombre está ocupado, genera uno nuevo. No reemplaza paquetes existentes.
+3. Actions construye para Linux amd64 y arm64. Prueba stdio y el catálogo en amd64, sin llamar automáticamente a operaciones de terceros. Otro job revisa la procedencia y los hashes, restaura los permisos y publica. El código externo solo se ejecuta en el job de lectura.
+4. Espera a que **Convert and publish MCP** termine en verde en la URL de Actions impresa. Dale a Dot la URL pública del destino y la tarea. Si la conversión falla, el repositorio conserva el workflow y los registros de diagnóstico. No se publica el paquete fallido.
+
+### Formulario de GitHub sin terminal
+
+El formulario [Publicar MCP para Dot](https://github.com/MauricioPerera/mcp-pack/actions/workflows/publish.yml) usa el mismo lanzador. Solo puede iniciarlo el propietario desde main. En **Run workflow** el único dato es la URL. El resumen enlaza a la segunda ejecución en el destino. El primer check confirma el lanzamiento, el segundo confirma la publicación.
+
+La opción web requiere configurar una vez el [secreto de Actions](https://github.com/MauricioPerera/mcp-pack/settings/secrets/actions/new) `MCP_PACK_PUBLISH_TOKEN`. El [token integrado](https://docs.github.com/en/actions/concepts/security/github_token) no puede crear otro repositorio. Usa una credencial dedicada con fecha de expiración que permita [crear un repositorio personal](https://docs.github.com/en/rest/repos/repos#create-a-repository-for-the-authenticated-user) y [añadir un workflow](https://docs.github.com/en/rest/repos/contents#create-or-update-file-contents) en el nuevo destino. Un token de permisos específicos requiere Administration, Contents y Workflows con escritura y acceso a los repositorios nuevos. Configúralo directamente en GitHub, nunca como entrada del formulario. El secreto solo se usa en el lanzador. Si prefieres no conceder ese acceso, usa el lanzador local con gh.
+
+### Qué URL funciona
+
+Admite proyectos autónomos que arranquen con stdio sin argumentos obligatorios ni credenciales. Detecta Go, Python con pyproject.toml y Node.js con package.json y un bin JS ya construido. Requiere un único punto de entrada identificable. Para proyectos ambiguos, servidores que requieren secretos, repositorios privados o procesos de compilación especiales usa la construcción local con los parámetros adecuados. El flujo no decide si la licencia permite redistribuir el código.
+
 ## Paquetes listos para Dot
 
 | Servidor | Intérprete incluido | Prueba |

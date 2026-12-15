@@ -218,6 +218,8 @@ External service requirements of the original server still apply.""")
 def main():
     parser = argparse.ArgumentParser()
     subs = parser.add_subparsers(dest="action", required=True)
+    publish = subs.add_parser("publish", help="Launch a new public GitHub Actions conversion")
+    publish.add_argument("url", help="Public GitHub source URL")
     p = subs.add_parser("build")
     p.add_argument("source", help="GitHub URL, project directory, static ELF, npm:name@version or pypi:name==version")
     p.add_argument("--ref", default="HEAD")
@@ -233,11 +235,18 @@ def main():
     p.add_argument("-o", "--output", type=Path, required=True)
     subs.add_parser("verify").add_argument("bundle", type=Path)
     opt = parser.parse_args()
+    if opt.action == "publish":
+        from publish import launch
+        launch(opt.url)
+        return
     if opt.action == "verify":
         root = opt.bundle.resolve()
         expected = {k:v for v,k in (line.split("  ",1) for line in
                     (root / "SHA256SUMS").read_text().splitlines())}
-        if expected != checksums(root):
+        actual = checksums(root)
+        # This file belongs to the destination repository, outside the artifact.
+        actual.pop(".github/workflows/bundle.yml", None)
+        if expected != actual:
             raise ValueError("Checksum mismatch")
         original = json.loads((root / "catalog.json").read_text(encoding="utf-8"))
         current = json.loads(probe(root, "catalog"))
