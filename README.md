@@ -256,6 +256,45 @@ Servidores MCP stdio con herramientas. Se admiten Go sin CGO, ELF estáticos, Py
 
 La construcción, verificación y ejecución inician código de terceros con los permisos del proceso. Usa fuentes de confianza en entornos aislados. Revisa el catálogo, las licencias y el contenido antes de redistribuir. Los argumentos se guardan en texto plano en manifest.json. No incluyas secretos. Los hashes comprueban la integridad respecto del manifiesto local, no la identidad del editor.
 
+## Marketplace
+
+En [Publica tu MCP](https://mcp-pack.automators.work/#publicar) elige el código
+fuente o un paquete ya generado. El autor confirma las operaciones en GitHub con
+su cuenta personal. El sitio solo consulta repositorios públicos. No solicita
+claves ni registra credenciales. La API pública de GitHub puede limitar las
+consultas desde una misma dirección.
+
+1. Para convertir, indica la URL del repositorio y tu usuario. Crea el destino
+   público con README en main. Revisa y pega el flujo generado en
+   `.github/workflows/bundle.yml`. Usa un repositorio nuevo sin secretos y revisa
+   que puedas redistribuir el software. También puedes usar `python publish.py URL`.
+2. Cuando termine la publicación en tu cuenta, comprueba la URL del paquete en
+   el formulario. Abre la solicitud, describe los permisos y servicios necesarios
+   y envíala desde la cuenta propietaria. El título debe empezar por `[Marketplace] `.
+   Mantén abierta la solicitud mientras quieras aparecer.
+3. El mantenedor revisa licencias, código, permisos, origen, versión y resultados.
+   Para admitir una versión comenta en la solicitud, en una sola línea,
+   `/aprobar usuario/proyecto-dot@SHA_COMPLETO` con el hash de 40 caracteres
+   de la publicación. Solo se procesa la aprobación de MauricioPerera para el
+   propio repositorio de quien abrió la solicitud. Si cambia el paquete, solicita
+   en el mismo hilo una nueva revisión del commit. La actualización del repositorio
+   sigue siendo automática. La ficha comunitaria y su prompt se fijan al commit
+   aprobado hasta que se apruebe otro.
+4. Para retirar la ficha, el mantenedor comenta `/retirar` o el autor cierra la
+   solicitud. Los comentarios de moderación disparan el flujo. Los cierres se
+   recogen en el siguiente barrido. El respaldo estático omite paquetes de terceros.
+
+El indexador comprueba el flujo fijado a mcp-pack, los trabajos de Actions,
+el manifiesto y los hashes de metadatos sin ejecutar código de terceros.
+Las comprobaciones funcionales no son una auditoría de seguridad. Los paquetes
+comunitarios muestran la solicitud de revisión, las pruebas y la versión.
+GitHub aporta el historial y las estrellas. Los favoritos son locales al navegador.
+
+El [JSON para agentes](https://raw.githubusercontent.com/MauricioPerera/mcp-pack/refs/heads/main/site/catalog.json?market=1)
+incluye `url`, `commit`, `source`, `tools`, `description` y `task`. Comprueba el
+origen y usa la revisión indicada en un entorno aislado. El campo `demo` identifica
+el ejemplo original, sin manifiesto portátil.
+
 ## Catálogo de la landing
 
 Al crear un destino público en MauricioPerera, publish.py solicita una ejecución de

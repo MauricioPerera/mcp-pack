@@ -399,6 +399,13 @@ def main():
     rows = collect(json.loads(OUTPUT.read_text(encoding="utf8")) if OUTPUT.exists() else [])
     if not rows:
         raise ValueError("Refusing to replace the catalog with an empty response")
+    # The original demo predates portable manifests. Mark it separately in the public feed.
+    demo = f"https://github.com/{OWNER}/dot-mcp-demo"
+    rows.append(dict(slug="dot-mcp-demo", name="Análisis de texto", url=demo, source=demo,
+                     commit="5ba3eb07f4178cd95ebd114769dc41d67074c05f", language="Go", demo=True,
+                     descriptionVersion=DESCRIPTION_VERSION, tools=["text_stats", "top_words"],
+                     description="Cuenta palabras y detecta los términos más frecuentes de un texto.",
+                     task="Usa text_stats y top_words con el texto «Luna, sol y luna»."))
     existing = {row["url"].lower() for row in rows}
     rows.extend(row for row in community() if row["url"].lower() not in existing)
     OUTPUT.write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf8", newline="\n")

@@ -27,3 +27,33 @@ dialog{border:1.5px solid var(--ink);border-radius:22px;width:min(580px,94vw);co
 @media(max-width:580px){.wrap{width:89%}.hero{padding-top:42px}h1{font-size:clamp(48px,13.75vw,76px);margin:18px 0 20px}.hero p{font-size:17px}.tag{font-size:11px}.actions{gap:10px;margin-top:23px;flex-wrap:wrap}.actions .btn{font-size:14px;height:48px;padding:0 12px;gap:7px}.compat{flex-wrap:wrap;gap:5px 10px;font-size:11px;margin-top:21px}.cards{grid-template-columns:1fr}article{padding:22px}.filters button{padding:6px 13px}.art{margin-top:15px}.line{gap:18px}.build h3{font-size:25px}footer span{display:none}footer .bar{font-size:13px}dialog{padding:26px 18px}textarea{font-size:16px}dialog .actions .btn{flex:1}.git span{display:none}}
 @media(max-width:380px){.hero .actions .btn{width:100%}.compat{font-size:10px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
+
+.links{display:flex;gap:10px 18px;flex-wrap:wrap;font-size:14px;color:#3048db;margin-top:22px}#status{overflow-wrap:anywhere}.searchbar,.counter,.credits{display:flex;align-items:center;gap:14px}
+.searchbar input,select,.wizard input{font:inherit;min-width:0;border:1px solid #cdd2e2;border-radius:12px;background:white;color:var(--ink);padding:12px 14px;height:50px;font-size:15px}
+.searchbar select{padding-right:28px;cursor:pointer}
+.search{position:relative;flex:1}.searchbar input{width:100%;padding-left:46px}.search svg{position:absolute;left:16px;top:15px;fill:none;stroke:var(--muted);stroke-width:2;stroke-linecap:round}
+.counter{justify-content:space-between;font-size:14px;margin:17px 0 21px;color:var(--muted)}.counter a,.credits a:hover,article small a{color:#3048db;font-weight:650}
+.credits{font-size:13px;flex-wrap:wrap;gap:4px 12px;color:#505871;margin:0 0 15px}
+article h3{margin-bottom:5px}article{min-width:0}article p{margin-bottom:17px}
+article .save{margin:0;padding:5px;border:0}article .save svg{height:22px;width:22px;background:none;padding:0;stroke:#48526e;border-radius:0}
+.save[aria-pressed=true] svg{fill:#e74772;stroke:#b62050}
+article details{padding:0;margin-bottom:15px;border:0}
+article summary{font-size:14px;justify-content:flex-start;align-items:center;gap:8px}
+article summary:after{font-size:17px}
+.tools{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;max-height:150px;overflow:auto}
+.tools code{font-size:12px;background:#f0f2fc;border-radius:6px;padding:3px 6px;max-width:100%}
+article small{margin-bottom:14px}
+#empty{text-align:center;padding:33px 0}#empty button{margin:20px auto 0}
+.build{display:grid;grid-template-columns:1fr 1.1fr;gap:50px;align-items:start}
+.build .kicker{color:#adbbff}.build h2{margin:14px 0 18px}.build .fine{font-size:14px;margin:20px 0}
+.build .docs{color:white;text-decoration:underline;text-underline-offset:4px}
+.wizard{background:var(--paper);color:var(--ink);padding:26px;border-radius:16px;min-width:0;overflow-wrap:anywhere}
+.wizard label{display:block;font-size:14px;font-weight:640;margin-bottom:6px}
+.wizard input,.wizard select{width:100%;margin-bottom:17px}
+.wizard .btn{width:100%;font-size:15px;padding:0 8px;margin-top:6px;color:white}
+.wizard h3{font-size:22px}.wizard li{margin-bottom:12px}.wizard ol{font-size:15px;padding-left:20px}
+.wizard li a,.wizard li button,#back{color:#233ed7;text-decoration:underline;text-underline-offset:3px;font-weight:600}
+#back{margin-top:18px;font-size:14px}.wizard p,#progress{color:#454d67;font-size:14px;margin:14px 0}#progress:empty{display:none}
+@media(max-width:900px){.build{grid-template-columns:1fr;gap:26px}.searchbar{display:grid;grid-template-columns:1fr 1fr;gap:10px}.search{grid-column:span 2}}
+@media(max-width:580px){.searchbar select,.searchbar input{font-size:13px}.searchbar select{padding:5px}.searchbar input{padding-left:36px}.search svg{left:10px}.counter{font-size:13px}.build{padding:22px 14px}.build>div:first-child{padding:5px}.wizard{padding:15px}.wizard input,.wizard select{font-size:14px;padding:6px}.wizard .btn{font-size:14px}.build h2{font-size:31px}footer .bar{gap:9px;font-size:12px}footer .logo{font-size:17px}}
+@media(max-width:370px){.searchbar{grid-template-columns:1fr}.search{grid-column:auto}.wizard .btn{white-space:normal}}

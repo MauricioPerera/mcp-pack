@@ -12,13 +12,43 @@ const featuredCount=entries.length;
 function escapeText(value){
  return value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 }
-function render(filter){
- $('#cards').innerHTML=entries.map(([name,slug,group,lang,desc,,icon],i)=>filter==='Todas'||group===filter?
- `<article class="c${i}"><div class="top"><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${escapeText(lang)}</span><a aria-label="GitHub de ${escapeText(name)}" href="${root+slug}"><img alt="" width="19" src="github.svg"></a></div><h3>${escapeText(name)}</h3><p>${escapeText(desc)}</p><button data-open="${i}" aria-label="Ver prompt de ${escapeText(name)}">Ver prompt <span>→</span></button></article>`:'').join('');
+const info=new Map(), favoriteKey='mcp-pack-favorites';
+let saved=new Set();
+try{saved=new Set(JSON.parse(localStorage.getItem(favoriteKey)||'[]'))}catch{}
+const urlFor=slug=>info.get(slug)?.url||root+slug;
+const normalize=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+function render(){
+ const filter=$('.filters [aria-pressed="true"]').textContent;
+ const query=normalize($('#query').value.trim()).split(/\s+/);
+ const origin=$('#origin').value,runtime=$('#runtime').value;
+ let count=0;
+ $('#cards').innerHTML=entries.map(([name,slug,group,lang,desc,,icon],i)=>{
+  const row=info.get(slug),url=urlFor(slug),owner=row?.publisher||'MauricioPerera',source=row?.source||url;
+  const tools=row?.tools||(slug==='dot-mcp-demo'?['text_stats','top_words']:[]);
+  const terms=normalize([name,slug,group,lang,desc,source,owner,...tools].join(' '));
+  if((filter!=='Todas'&&group!==filter)||(runtime&&runtime!==lang)||(origin==='Comunidad'&&!row?.community)||
+     (origin==='Favoritos'&&!saved.has(url))||!query.every(word=>terms.includes(word)))return '';
+  count++;
+  const title=escapeText(name),fav=saved.has(url);
+  const validation=row?.community?`<a href="${row.validation}">Comunidad · Pruebas ↗</a>`:'';
+  return `<article class="c${i}"><div class="top"><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${escapeText(lang)}</span>
+   <a aria-label="GitHub de ${title}" href="${url}"><img alt="" width="19" src="github.svg"></a>
+   <button class="save" data-save="${i}" aria-label="Favorito · ${title}" aria-pressed="${fav}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21 3.4 12.4C-2 6.9 5.5-1 12 6c6.5-7 14 1 8.6 6.4Z"/></svg></button></div>
+   <h3>${title}</h3><div class="credits"><a href="${source}">@${source.split('/')[3]}</a> ${validation}</div>
+   <p>${escapeText(desc)}</p>
+   ${row?.community?`<small>Publicado por @${owner} · <a href="${url}/tree/${row.commit}">${row.commit.slice(0,8)} ↗</a> · ★ ${Number(row.stars)}</small>`:''}
+   ${tools.length?`<details><summary>${tools.length} ${tools.length===1?'herramienta':'herramientas'}</summary><div class="tools">${tools.map(t=>'<code>'+escapeText(t)+'</code>').join('')}</div></details>`:''}
+   <button data-open="${i}" aria-label="Ver prompt de ${title}">Ver prompt <span>→</span></button></article>`;
+ }).join('');
+ $('#results').textContent=count+' de '+entries.length+' paquetes';
+ $('#empty').hidden=!!count;
+ $('#empty p').textContent=origin==='Favoritos'&&!saved.size?'Guarda un MCP con el corazón para encontrarlo aquí.':origin==='Comunidad'&&!Array.from(info.values()).some(r=>r.community)?'Aún no hay paquetes de la comunidad. Puedes presentar el primero.':'No encontramos paquetes con estos filtros.';
 }
-render('Todas');
+for(const id of ['#query','#origin','#runtime'])$(id).oninput=render;
+$('#reset').onclick=()=>{$('#query').value=$('#runtime').value=$('#origin').value='';$('.filters button').click()};
+render();
 async function loadCatalog(){
- const remote='https://raw.githubusercontent.com/MauricioPerera/mcp-pack/refs/heads/main/site/catalog.json?lang=es';
+ const remote='https://raw.githubusercontent.com/MauricioPerera/mcp-pack/refs/heads/main/site/catalog.json?market=1';
  for(const url of [remote,'/catalog.json']){
   try{
    const response=await fetch(url,{signal:AbortSignal.timeout(5500)});
@@ -26,15 +56,25 @@ async function loadCatalog(){
    const rows=await response.json();
    if(!Array.isArray(rows)||!rows.length)continue;
    if(!rows.every(row=>row?.descriptionVersion?.startsWith('es-')))continue;
-   const known=new Set(entries.map(row=>row[1]));
    const icon='<path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/>';
    for(const row of rows){
+    // Never restore withdrawn third-party releases from the static backup.
+    if(url==='/catalog.json'&&row?.community)continue;
     if(!row||![row.slug,row.name,row.description,row.language,row.task].every(v=>typeof v==='string'&&v.length))continue;
-    if(!/^[A-Za-z0-9_][A-Za-z0-9_.-]*-dot(?:-[a-f0-9]{8})?$/.test(row.slug)||row.url!==root+row.slug||known.has(row.slug))continue;
-    entries.push([row.name,row.slug,'Utilidades',row.language,row.description,row.task,icon]);
-    known.add(row.slug);
+    if(!/^[A-Za-z0-9_][A-Za-z0-9_.-]*-dot(?:-[a-f0-9]{8})?$/.test(row.slug))continue;
+    if(!/^https:\/\/github\.com\/[a-z0-9-]+\/[\w.-]+$/i.test(row.source)||!/^[a-f0-9]{40}$/.test(row.commit))continue;
+    if(row.community){
+     if(!/^[a-z0-9-]+$/i.test(row.publisher)||row.url!=='https://github.com/'+row.publisher+'/'+row.slug||
+       !row.validation?.startsWith(row.url+'/actions/runs/')||!/^https:\/\/github\.com\/[\w-]+\/[\w.-]+\/actions\/runs\/\d+$/.test(row.validation))continue;
+    }else if(row.url!==root+row.slug)continue;
+    const key=row.community?row.publisher+'/'+row.slug:row.slug;
+    if(info.has(key))continue;
+    info.set(key,row);
+    if(entries.some(entry=>entry[1]===key))continue;
+    const group=row.tools?.some(t=>/^(read_graph|create_entities|save_note|store_memory)$/.test(t))?'Memoria':'Utilidades';
+    entries.push([row.name,key,group,row.language,row.description,row.task,icon]);
    }
-   render($('.filters [aria-pressed="true"]').textContent);
+   render();
    return;
   }catch{ /* Try the snapshot bundled with Pages if GitHub is unavailable. */ }
  }
@@ -42,17 +82,36 @@ async function loadCatalog(){
 loadCatalog();
 const dialog=$('#demo'), field=$('textarea');
 document.addEventListener('click',e=>{
+ const save=e.target.closest('[data-save]');
+ if(save){
+  const url=urlFor(entries[save.dataset.save][1]);
+  if(saved.has(url))saved.delete(url);else saved.add(url);
+  try{localStorage.setItem(favoriteKey,JSON.stringify([...saved]))}catch{}
+  render();document.querySelector('[data-save="'+save.dataset.save+'"]')?.focus({preventScroll:true});
+  return;
+ }
  const opener=e.target.closest('[data-open]');
  if(opener){
   const [name,slug,,,,task]=entries[opener.dataset.open];
   $('#title').textContent=name;
-  $('#repo').href=root+slug;
-  field.value=`En tu entorno Linux clona con git clone --depth 1 ${root+slug}.git en una carpeta nueva. Entra en ella y revisa AGENTS.md y el lanzador mcp. ${slug==='dot-mcp-demo'?'':'Verifica sha256sum --strict -c SHA256SUMS antes de ejecutar el paquete. '}No instales ni compiles nada ni cambies tu configuración MCP. Usa solo los ejecutables incluidos.\n\nEjecuta sh mcp test, sh mcp list y sh mcp describe para las herramientas necesarias. ${Number(opener.dataset.open)<featuredCount?'Haz llamadas reales a través del cliente incluido o por stdio.':'Respeta los límites de la prueba que sigue.'}\n\n${task}\n\nInforma del resultado real y cualquier error. Si no puedes ejecutarlo, indícalo sin simular respuestas.`;
+  const row=info.get(slug),url=urlFor(slug);
+  $('#repo').href=url;
+  $('#history').href=url+'/commits';
+  $('#checks').hidden=slug==='dot-mcp-demo';
+  $('#checks').href=row?.validation||url+'/actions';
+  $('#review').hidden=!row?.community;
+  $('#review').href=root+'mcp-pack/issues/'+Number(row?.issue);
+  $('#copyUrl').onclick=async()=>{
+   try{await navigator.clipboard.writeText(url);$('#status').textContent='URL copiada.'}
+   catch{$('#status').textContent=url}
+  };
+  $('#demo p').textContent=row?.community?'Paquete comunitario de @'+row.publisher+'. Las pruebas funcionales no son una auditoría de seguridad.':'Edita la tarea si quieres y pega el texto en tu agente.';
+  field.value=row?.community?`En un entorno Linux aislado sin credenciales, descarga únicamente la revisión ${row.commit} de ${url}.git en una carpeta temporal nueva mediante git init, git fetch --depth 1 y git checkout --detach FETCH_HEAD. Verifica que git rev-parse HEAD coincide con esa revisión. Desactiva la red antes de ejecutar el paquete. Si no puedes aislarlo, detente. Revisa los archivos y ejecuta sha256sum --strict -c SHA256SUMS. No instales nada ni modifiques tu configuración. Ejecuta sh mcp test y sh mcp list. ${task} Informa del resultado real.`:`En tu entorno Linux clona con git clone --depth 1 ${root+slug}.git en una carpeta nueva. Entra en ella y revisa AGENTS.md y el lanzador mcp. ${slug==='dot-mcp-demo'?'':'Verifica sha256sum --strict -c SHA256SUMS antes de ejecutar el paquete. '}No instales ni compiles nada ni cambies tu configuración MCP. Usa solo los ejecutables incluidos.\n\nEjecuta sh mcp test, sh mcp list y sh mcp describe para las herramientas necesarias. ${Number(opener.dataset.open)<featuredCount?'Haz llamadas reales a través del cliente incluido o por stdio.':'Respeta los límites de la prueba que sigue.'}\n\n${task}\n\nInforma del resultado real y cualquier error. Si no puedes ejecutarlo, indícalo sin simular respuestas.`;
   $('#status').textContent='';dialog.showModal();$('#close').focus();
  }
  if(e.target.closest('.filters button')){
   document.querySelectorAll('.filters button').forEach(b=>b.setAttribute('aria-pressed',b===e.target));
-  render(e.target.textContent);
+  render();
  }
  if(e.target.closest('nav a, #menu')){
   const open=e.target.id==='menu'&&!$('#nav').classList.contains('open');

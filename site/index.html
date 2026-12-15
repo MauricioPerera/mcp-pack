@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>mcp-pack · Herramientas MCP desde GitHub para Dot y otros agentes</title>
+<title>mcp-pack · Marketplace de MCP desde GitHub para Dot y otros agentes</title>
 <meta name="description" content="Copia un prompt y deja que Dot use herramientas MCP desde GitHub. Paquetes para Linux con todo incluido, sin instalar dependencias ni configurar el agente.">
 <meta name="theme-color" content="#faf9f5">
 <link rel="canonical" href="https://mcp-pack.automators.work/">
@@ -15,13 +15,13 @@
 <body>
 <header><div class="wrap bar">
 <a class="logo" href="./"><img src="mark.svg" width="32" alt="">mcp-pack</a>
-<nav id="nav"><a href="#catalogo">Herramientas</a><a href="#guia">Cómo funciona</a><a href="#preguntas">Preguntas</a></nav>
+<nav id="nav"><a href="#catalogo">Catálogo</a><a href="#guia">Cómo funciona</a><a href="#publicar">Publicar mi MCP</a></nav>
 <a class="btn git" href="https://github.com/MauricioPerera/mcp-pack"><img src="github.svg" width="19" alt="">GitHub <span aria-hidden="true">↗</span></a>
 <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menú">☰</button>
 </div></header>
 <main>
 <section class="hero wrap">
-<div><div class="tag"><span></span> MCP PORTÁTIL PARA AGENTES</div>
+<div><div class="tag"><span></span> MARKETPLACE DE MCP PORTÁTILES</div>
 <h1>De GitHub<br> a tu <em>agente.</em></h1>
 <p>Dale a Dot una URL y una tarea. Tu agente clona el repositorio y usa las herramientas MCP sin instalar paquetes ni cambiar su configuración.</p>
 <div class="actions"><a class="btn blue" href="#catalogo">Ver herramientas <span aria-hidden="true">↓</span></a><button class="btn" data-open="0"><span class="terminal" aria-hidden="true">›_</span> Probar con Dot</button></div>
@@ -29,9 +29,16 @@
 <img class="art" width="600" height="466" src="package.svg" alt="Un paquete MCP viaja de GitHub a un agente">
 </section>
 <section id="catalogo"><div class="wrap">
-<div class="kicker">01 / CATÁLOGO</div>
-<div class="line"><h2>Herramientas listas para usar</h2><div class="filters" role="group" aria-label="Filtrar herramientas"><button aria-pressed="true">Todas</button><button aria-pressed="false">Memoria</button><button aria-pressed="false">Utilidades</button></div></div>
+<div class="kicker">01 / MARKETPLACE</div>
+<div class="line"><h2>Explora los MCP</h2><div class="filters" role="group" aria-label="Filtrar herramientas"><button aria-pressed="true">Todas</button><button aria-pressed="false">Memoria</button><button aria-pressed="false">Utilidades</button></div></div>
+<div class="searchbar">
+<label class="search"><svg viewBox="0 0 24 24" width="20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="query" aria-label="Buscar MCP" placeholder="Buscar por nombre, herramienta o autor"></label>
+<select id="runtime" aria-label="Lenguaje"><option value="">Todos los lenguajes</option><option>Python</option><option>Node.js</option><option>Go</option></select>
+<select id="origin" aria-label="Colección"><option value="">Todo el catálogo</option><option>Comunidad</option><option>Favoritos</option></select>
+</div>
+<div class="counter"><span id="results" role="status"></span><a href="#publicar">+ Publicar mi MCP</a></div>
 <div class="cards" id="cards"></div>
+<div id="empty" hidden><p></p><button class="btn" id="reset">Ver todo</button></div>
 <noscript>Consulta los <a href="https://github.com/MauricioPerera/mcp-pack">paquetes en GitHub</a> o activa JavaScript para copiar prompts.</noscript>
 <p class="note">¹ Los paquetes incluyen sus dependencias. Algunas herramientas necesitan Internet para consultar servicios externos. El agente necesita Git, una consola Linux con glibc y permiso para ejecutar archivos.</p>
 </div></section>
@@ -43,17 +50,48 @@
 <div><b>02</b><h3>Pega el prompt en Dot</h3><p>Dot clona el repositorio en su entorno Linux, revisa la integridad de los archivos y descubre las herramientas disponibles.</p></div>
 <div><b>03</b><h3>Recibe el resultado</h3><p>El cliente incluido habla con el servidor MCP por stdio. La tarea se ejecuta donde trabaja tu agente.</p></div>
 </div>
-<div class="build"><div><h3>¿Quieres empaquetar tu propio MCP?</h3><p>mcp-pack convierte servidores compatibles de Python, Node.js y Go. GitHub Actions prueba cada actualización sin red en AMD64 y ARM64 antes de publicarla.</p></div><a class="btn" href="https://github.com/MauricioPerera/mcp-pack#publicar-con-una-url">Ver el convertidor ↗</a></div>
+<div class="build" id="publicar">
+<div><div class="kicker">PARA DESARROLLADORES</div>
+<h2>Publica tu MCP</h2>
+<p>Conserva el paquete en tu cuenta de GitHub. GitHub Actions lo prepara y lo prueba en Linux AMD64 y ARM64. Después, solicita su inclusión en la comunidad.</p>
+<p class="fine">Para servidores públicos por stdio en Python, Node.js o Go. Confirma los cambios en GitHub y usa un repositorio nuevo sin secretos. Elige solo código que puedas revisar y redistribuir. No necesitas compartir tokens.</p>
+<a class="docs" href="https://github.com/MauricioPerera/mcp-pack#marketplace">Guía de publicación ↗</a></div>
+<div class="wizard">
+<form id="publish">
+<label for="mode">¿Qué quieres publicar?</label>
+<select id="mode"><option value="build">Un MCP desde el código fuente</option><option value="ready">Un paquete de mcp-pack</option></select>
+<label for="source" id="sourceLabel">Repositorio original</label>
+<input id="source" type="url" required placeholder="https://github.com/autor/proyecto" autocomplete="off">
+<div id="accountBox"><label for="account">Tu usuario de GitHub</label>
+<input id="account" required pattern="[A-Za-z0-9][A-Za-z0-9-]{0,38}" placeholder="Tu cuenta personal" autocomplete="off"></div>
+<button class="btn blue" id="prepare">Preparar publicación →</button>
+</form>
+<div id="progress" role="status"></div>
+<div id="guide" hidden>
+<h3 id="destination"></h3>
+<ol id="instructions">
+<li><a id="createRepo" target="_blank" rel="noopener">Crea el repositorio público ↗</a> en tu cuenta. Usa el nombre propuesto, la rama main y añade un README.</li>
+<li><button id="copyWorkflow">Copia el flujo</button> o <a id="download" download="bundle.yml">descarga bundle.yml</a>.</li>
+<li><a id="newFile" target="_blank" rel="noopener">Abre el editor de GitHub ↗</a>, pega el flujo en <code>.github/workflows/bundle.yml</code>, revísalo y confirma el cambio en main.</li>
+<li>Espera a que <a id="runLink" target="_blank" rel="noopener">GitHub Actions ↗</a> publique el paquete y vuelve aquí.</li>
+</ol>
+<button class="btn blue" id="checkPackage">Comprobar paquete</button>
+<div id="submitBox" hidden><p>GitHub abrirá una solicitud pública. Envíala desde la cuenta propietaria del paquete. La revisión es manual y se aplica a esta versión.</p><a class="btn blue" id="submitPackage" target="_blank" rel="noopener">Solicitar revisión ↗</a></div>
+<button id="back">← Cambiar repositorio</button></div>
+</div></div>
 </section>
 <section id="preguntas"><div class="wrap faq">
 <div><div class="kicker">03 / PREGUNTAS</div><h2>Antes de empezar</h2></div>
 <div>
+<details><summary>¿Cómo se revisan los paquetes de la comunidad?</summary><p>Comprobamos el flujo de publicación y las pruebas de ambas arquitecturas para una versión concreta. Una prueba funcional no garantiza que el código sea seguro. Revisa el código antes de ejecutarlo y usa un entorno aislado.</p></details>
+<details><summary>¿Cómo guardo o valoro un MCP?</summary><p>El corazón guarda favoritos en este navegador. Para recomendar un paquete abre su repositorio y dale una estrella en GitHub.</p></details>
 <details><summary>¿Funciona con otros agentes?</summary><p>Sí, si pueden clonar desde GitHub y ejecutar comandos en Linux AMD64 o ARM64 con glibc. Un chat sin acceso a una consola no puede ejecutar estos paquetes.</p></details>
 <details><summary>¿Tengo que registrar un servidor MCP?</summary><p>No. GitHub aloja los archivos. El agente arranca el servidor localmente y se comunica por entrada y salida estándar. La URL sirve para clonar el paquete.</p></details>
 <details><summary>¿Dónde se guardan mis datos?</summary><p>En el entorno del agente. Los ejemplos con memoria usan una carpeta de prueba aislada. Para conservar datos al cerrar la nube necesitas un volumen persistente y reutilizar la misma ruta.</p></details>
 <details><summary>¿Qué debo revisar antes de ejecutar un paquete?</summary><p>Comprueba el autor, el código, la revisión y los permisos. Los hashes ayudan a detectar cambios en los archivos. Usa repositorios de confianza, un entorno aislado y datos de prueba.</p></details>
 </div></div></section>
 </main>
-<footer><div class="wrap bar"><a class="logo" href="./"><img src="mark.svg" width="25" alt="">mcp-pack</a><span>Automators</span><a href="https://github.com/MauricioPerera/mcp-pack">Código en GitHub ↗</a></div></footer>
-<dialog id="demo" aria-labelledby="title"><button id="close" aria-label="Cerrar">×</button><div class="kicker">PROMPT PARA DOT</div><h2 id="title"></h2><p>Edita la tarea si quieres y pega el texto en tu agente.</p><textarea aria-label="Prompt editable" spellcheck="false"></textarea><div class="actions"><button class="btn blue" id="copy">Copiar prompt</button><a id="repo" class="btn">Repositorio ↗</a></div><div role="status" id="status"></div></dialog>
+<footer><div class="wrap bar"><a class="logo" href="./"><img src="mark.svg" width="25" alt="">mcp-pack</a><span>Automators</span><a href="https://raw.githubusercontent.com/MauricioPerera/mcp-pack/refs/heads/main/site/catalog.json?market=1">JSON ↗</a><a href="https://github.com/MauricioPerera/mcp-pack">Código en GitHub ↗</a></div></footer>
+<dialog id="demo" aria-labelledby="title"><button id="close" aria-label="Cerrar">×</button><div class="kicker">PROMPT PARA DOT</div><h2 id="title"></h2><p>Edita la tarea si quieres y pega el texto en tu agente.</p><textarea aria-label="Prompt editable" spellcheck="false"></textarea><div class="actions"><button class="btn blue" id="copy">Copiar prompt</button><a id="repo" class="btn">Repositorio ↗</a></div><div class="links"><button id="copyUrl">Copiar URL</button><a id="history" target="_blank" rel="noopener">Historial ↗</a><a id="checks" target="_blank" rel="noopener">Pruebas ↗</a><a id="review" target="_blank" rel="noopener">Solicitud ↗</a></div><div role="status" id="status"></div></dialog>
+<script defer src="/publish.js"></script>
 </body></html>
