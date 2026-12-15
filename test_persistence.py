@@ -42,6 +42,27 @@ class PersistenceTests(unittest.TestCase):
             probe.recover(server(storage))
         self.assertEqual(storage, [])
 
+    def test_linked_record(self):
+        probe = Probe(tools())
+        records = {}
+
+        def invoke(name, args):
+            if name == "put":
+                records["item:1"] = args["data"]
+                return {"content": [{"type": "resource_link", "uri": "item:1"}]}
+            return {"content": [], "structuredContent": {"count": len(records)}}
+
+        def resources(uri=None):
+            return set(records) if uri is None else [records[uri]]
+
+        probe.write(invoke, resources)
+        probe.reopen(invoke, resources)
+        probe.control(invoke, lambda: set())
+        probe.recover(invoke, resources)
+        records["item:1"] = "changed"
+        with self.assertRaisesRegex(ValueError, "missing after negative control"):
+            probe.recover(invoke, resources)
+
     def test_changed_contract(self):
         probe = Probe(tools())
         current = tools()
