@@ -1,0 +1,128 @@
+"""Offline write/read/restart probes inferred from the MCP catalog."""
+import json
+from pathlib import PurePosixPath
+import re
+import secrets
+import tarfile
+
+if __package__:
+    from . import generated
+else:
+    import generated
+
+
+def storage_variable(root, manifest, arch):
+    """Look only in the bundled application, never evaluate its configuration."""
+    kind = manifest.get("adapter")
+    if kind not in ("node", "python"):
+        return None
+    names = set()
+    with tarfile.open(root / "bin" / f"runtime-{arch}.tar.gz", "r:gz") as archive:
+        script = manifest["script"]
+        if kind == "node":
+            prefix = str(PurePosixPath(script).parent) + "/"
+        else:
+            entry = archive.extractfile(script).read(8192)
+            module = re.search(rb"import_module\(['\"](\w+)", entry)
+            if not module:
+                return None
+            prefix = "python/lib/python3.12/site-packages/" + module[1].decode()
+        remaining = 4_000_000
+        for item in archive:
+            if not item.isfile() or not item.name.endswith((".js", ".mjs", ".cjs", ".py")):
+                continue
+            if not item.name.startswith(prefix) or item.size > remaining:
+                continue
+            remaining -= item.size
+            source = archive.extractfile(item).read().decode("utf8", "replace")
+            names.update(re.findall(
+                r"""(?:process\.env\.|(?:process\.env|os\.environ)\[['"]|(?:os\.getenv|os\.environ\.get)\(['"])([A-Z][A-Z0-9_]+)\b""",
+                source))
+    keys = [key for key in names if re.fullmatch(
+        r"(?:[A-Z0-9]+_)*(?:DB|DATABASE|DATA|STATE|STORAGE|STORE|MEMORY|SQLITE)(?:_FILE_PATH|_FILE|_PATH|_DIR)", key)]
+    return keys[0] if len(keys) == 1 else None
+
+
+def environment(base, directory, variable):
+    directory.mkdir(exist_ok=True)
+    env = dict(base, HOME=str(directory), XDG_DATA_HOME=str(directory / "data"),
+               XDG_STATE_HOME=str(directory / "state"))
+    if variable:
+        env[variable] = str(directory if variable.endswith("_DIR") else directory / "records")
+    return env
+
+
+def mark(value, token):
+    if isinstance(value, dict):
+        return {k: mark(v, token) for k, v in value.items()}
+    if isinstance(value, list):
+        return [mark(v, token) for v in value]
+    return token if value == "sample" else value
+
+
+def plan(tools, token):
+    writer = None
+    readers = []
+    for tool in tools:
+        hints = tool.get("annotations") or {}
+        examples, _ = generated.cases(tool)
+        if not examples:
+            continue
+        args = examples[0]
+        marked = mark(args, token)
+        if not generated.validator(tool["inputSchema"]).is_valid(marked):
+            continue
+        if hints.get("readOnlyHint") is True:
+            readers.append((tool, marked))
+        elif (writer is None and hints.get("readOnlyHint") is False and marked != args
+              and hints.get("destructiveHint") is False and hints.get("openWorldHint") is False):
+            writer = (tool, marked)
+    if writer and readers:
+        return writer, sorted(readers, key=lambda pair: len(pair[1]))[:6]
+    return None
+
+
+class Probe:
+    def __init__(self, tools):
+        self.token = "probe" + secrets.token_hex(10)
+        self.plan = plan(tools, self.token)
+        self.reader = None
+
+    def check_live(self, tools):
+        live = {tool["name"]: tool for tool in tools}
+        writer, readers = self.plan
+        for tool, args in [writer, *readers]:
+            current = live[tool["name"]]
+            if (current.get("annotations") != tool.get("annotations")
+                    or not generated.validator(current["inputSchema"]).is_valid(args)):
+                raise ValueError("Persistence tool contract changed")
+
+    def contains(self, pair, invoke):
+        tool, args = pair
+        result = invoke(tool["name"], args)
+        generated.check_result(tool, result)
+        payload = result.get("structuredContent", result["content"])
+        return self.token in json.dumps(payload)
+
+    def write(self, invoke):
+        writer, readers = self.plan
+        # Establish absence first. An echo of a search argument is not storage.
+        available = [pair for pair in readers if not self.contains(pair, invoke)]
+        if not available:
+            raise ValueError("No unambiguous baseline for persistence")
+        self.contains(writer, invoke)
+        self.reader = next((pair for pair in available if self.contains(pair, invoke)), None)
+        if not self.reader:
+            raise ValueError("Write was not observable through a generated read")
+        print("Persistence baseline absent -> present", writer[0]["name"], self.reader[0]["name"],
+              self.token, flush=True)
+
+    def reopen(self, invoke):
+        if not self.contains(self.reader, invoke):
+            raise ValueError("Persistent data missing after server restart")
+        print("Persistence recovered after restart", self.token, flush=True)
+
+    def control(self, invoke):
+        if self.contains(self.reader, invoke):
+            raise ValueError("Marker also visible in empty storage")
+        print("Persistence negative control: absent in fresh storage", flush=True)

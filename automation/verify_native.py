@@ -82,7 +82,7 @@ def schemas(tools):
     return result
 
 
-def session(proc, protocol, profile="generic", restart=False, expected=None):
+def session(proc, protocol, profile="generic", restart=False, expected=None, probe=None):
     def send(message):
         print(json.dumps({"jsonrpc": "2.0", **message}), file=proc.stdin, flush=True)
 
@@ -136,16 +136,20 @@ def session(proc, protocol, profile="generic", restart=False, expected=None):
                 print("tools/call", name, arguments, data, flush=True)
                 return data
 
-            if profile == "generated":
+            def invoke(name, arguments):
+                nonlocal seq
+                if name not in actual:
+                    raise ValueError("Tool missing after restart")
+                seq += 1
+                return request(seq, "tools/call", {"name": name, "arguments": arguments})
+
+            if probe:
+                probe(invoke, found)
+            elif profile == "generated":
                 if __package__:
                     from . import generated
                 else:
                     import generated
-
-                def invoke(name, arguments):
-                    nonlocal seq
-                    seq += 1
-                    return request(seq, "tools/call", {"name": name, "arguments": arguments})
 
                 generated.exercise(found, invoke)
                 missing = "mcp_pack_missing_tool"
@@ -179,7 +183,8 @@ def verify(root, arch, work, profile):
     start = monotonic()
     manifest = json.loads((root / "manifest.json").read_text())
     check_target(root, arch, manifest)
-    expected = schemas(json.loads((root / "catalog.json").read_text()))
+    catalog = json.loads((root / "catalog.json").read_text())
+    expected = schemas(catalog)
     for name in ("sh", "uname", "dirname"):
         (work / name).symlink_to("/usr/bin/" + name)
     env = {"PATH": str(work), "HOME": str(work), "TMPDIR": str(work),
@@ -205,18 +210,46 @@ def verify(root, arch, work, profile):
         sessions.append((profile, False))
     if profile == "node":
         sessions.append((profile, True))
-    for suite, restart in sessions:
+
+    def run(suite, restart, environment, probe=None, cwd=root):
         with subprocess.Popen(cmd + ["serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              text=True, env=env, cwd=root) as proc:
+                              text=True, env=environment, cwd=cwd) as proc:
             try:
-                actual = session(proc, status["protocol"], suite, restart, expected)
+                actual = session(proc, status["protocol"], suite, restart, expected, probe)
                 proc.stdin.close()
                 if proc.wait(timeout=20) != 0:
                     raise RuntimeError("Non-zero exit after closing stdin")
-                print("Clean exit 0, restart =", restart, flush=True)
+                print("Clean exit 0, pid =", proc.pid, "restart =", restart, flush=True)
+                return actual
             finally:
                 if proc.poll() is None:
                     proc.kill()
+
+    for suite, restart in sessions:
+        actual = run(suite, restart, env)
+
+    if __package__:
+        from . import persistence
+    else:
+        import persistence
+    probe = persistence.Probe(catalog)
+    if probe.plan:
+        variable = persistence.storage_variable(root, manifest, arch)
+        print("Persistence storage:", variable or "isolated HOME and working directory", flush=True)
+        for callback, folder in [(probe.write, "original"), (probe.reopen, "original"),
+                                 (probe.control, "empty")]:
+            directory = work / folder
+            isolated = persistence.environment(env, directory, variable)
+            with tempfile.TemporaryDirectory(dir=work) as scratch:
+                isolated["TMPDIR"] = scratch
+                def checked(invoke, found):
+                    probe.check_live(found)
+                    callback(invoke)
+
+                run("persistence", callback != probe.write, isolated, checked, directory)
+        print("PASS persistence", arch, "three clean processes", flush=True)
+    else:
+        print("SKIP persistence: no eligible writer with marker and reader", flush=True)
     print(f"Elapsed {monotonic() - start:.2f}s")
     if list(work.glob("mcp-pack-*")):
         raise RuntimeError("Runtime directories left behind")
