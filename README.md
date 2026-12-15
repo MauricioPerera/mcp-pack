@@ -110,6 +110,25 @@ Usa `--arch amd64` si solo quieres Linux x86-64. Los paquetes publicados incluye
 - Para directorios o repositorios GitHub, elige el proyecto con `--subdir` y el adaptador con `--adapter python` o `--adapter node` si la detección es ambigua. Un paquete de monorepo debe poder compilarse de forma independiente.
 - Las versiones transitivas resueltas se registran por arquitectura en manifest.json. Pueden cambiar en una reconstrucción. El manifiesto no sustituye un archivo de bloqueo. Verifica licencias y requisitos nativos de cada dependencia antes de publicar.
 
+### Recuperación automática de dependencias
+
+Las conversiones nuevas permiten hasta dos reintentos durante el descubrimiento por stdio. El lanzador y Actions lo activan por defecto. No hace falta editar la URL ni cambiar el commit del servidor. Para limitar o desactivar los intentos extra en una construcción local usa `--retries 1` o `--retries 0`.
+
+* **Python.** Si falla una importación de un símbolo o submódulo, el conversor busca su distribución en los registros RECORD de las ruedas instaladas. Solo actúa cuando encuentra un único propietario. Consulta las versiones de producción de uv.lock con uv export --frozen. Si el bloqueo indica una rama mayor anterior, intenta la versión más reciente permitida de esa rama y luego la versión exacta. Sin una versión de bloqueo inequívoca, puede probar la rama mayor inmediatamente anterior a partir de la versión 2. Respeta las restricciones del paquete y excluye las distribuciones indicadas en --require.
+* **Node.js.** Ante una exportación ausente o una subruta no exportada, intenta instalar la versión exacta identificada en package-lock.json del subproyecto. No fuerza versiones mediante overrides ni ignora requisitos de pares.
+* **Comprobación.** Cada intento usa directorios nuevos y aplica las restricciones a todas las arquitecturas. Se comprueban el catálogo y la negociación sobre la arquitectura del constructor. La sección resolution de manifest.json registra los intentos, la dependencia, la versión fallida y la regla aplicada. Las versiones resultantes figuran en dependencies por arquitectura.
+
+Los errores de red, compilación, autenticación, dependencias imposibles de resolver o fallos sin una causa identificable detienen el flujo. El mecanismo no corrige cambios de API que solo aparezcan al invocar una herramienta. No se publica un paquete que falle la validación. Los repositorios ya generados conservan el commit del convertidor que se fijó al crearlos.
+
+**Prueba de regresión.** Ejecuta [Dependency recovery regression](https://github.com/MauricioPerera/mcp-pack/actions/workflows/compat.yml) para reconstruir MCP Time en la revisión que importaba McpError del SDK 1.x. Esta prueba no publica el resultado ni requiere el secreto de publicación. Para repetirla localmente:
+
+~~~sh
+./mcp-pack build https://github.com/modelcontextprotocol/servers \
+  --ref c8f8779f7769797ceb26c1e5dac58b045f6b51cd --subdir src/time -o dist/legacy
+./mcp-pack verify dist/legacy
+python3 test_portable.py dist/legacy
+~~~
+
 ### Prueba de integración
 
 En Linux con Python **en el equipo de pruebas**, ejecuta desde este repositorio:
@@ -150,7 +169,7 @@ if test -f bin/server-amd64 || test -f bin/server-arm64; then git update-index -
 
 Cada orden CLI abre una sesión nueva de hasta 60 segundos. Los servidores con estado en memoria requieren un cliente persistente. Los accesos directos reflejan el catálogo inicial. Las llamadas de la CLI utilizan el servidor en vivo.
 
-## Alcance de la versión 0.2
+## Alcance de la versión 0.3
 
 Servidores MCP stdio con herramientas. Se admiten Go sin CGO, ELF estáticos, Python y Node.js bajo las condiciones anteriores. El paquete no proporciona servicios externos, credenciales, permisos especiales ni componentes del sistema requeridos por terceros. Los ejemplos usan glibc y se probaron en Linux x86-64. Los servidores HTTP sin transporte stdio quedan fuera del alcance.
 
