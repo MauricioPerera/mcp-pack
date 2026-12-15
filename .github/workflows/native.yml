@@ -49,22 +49,32 @@ jobs:
           merge-multiple: true
           digest-mismatch: error
           path: incoming
-      - name: Check integrity and run the CLI and stdio server
+      - name: Verify candidate from a fresh clone without network access
         env:
           SOURCE: ${{ inputs.source }}
           REVISION: ${{ inputs.revision }}
+          SUBDIR: ${{ inputs.subdir }}
           ARCH: ${{ matrix.arch }}
         run: |
-          mkdir bundle
-          python3 -I pack/automation/stage.py incoming bundle
-          timeout 240s python3 -I pack/automation/verify_native.py bundle "$ARCH"
-      - name: Exercise known reference tools in one session
-        if: >-
-          inputs.source == 'https://github.com/modelcontextprotocol/servers' &&
-          (inputs.subdir == 'src/time' || inputs.subdir == 'src/sequentialthinking')
-        run: timeout 240s python3 -I pack/test_portable.py bundle
+          profile=generic
+          if [[ "$SOURCE" == https://github.com/modelcontextprotocol/servers ]]; then
+            case "$SUBDIR" in
+              src/time)
+                profile=time
+                if [[ "$REVISION" == c8f8779f7769797ceb26c1e5dac58b045f6b51cd ]]; then profile=legacy; fi ;;
+              src/sequentialthinking) profile=node ;;
+            esac
+          fi
+          echo "Destination $GITHUB_SHA | upstream $REVISION | $ARCH | $profile"
+          image=python:3.12-bookworm
+          docker pull "$image"
+          docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,size=3g -e HOME=/tmp -e SOURCE -e REVISION -e SUBDIR \
+            -v "$PWD/pack/automation:/pack/automation:ro" -v "$PWD/incoming:/incoming:ro" \
+            "$image" timeout 420s bash /pack/automation/offline.sh "$ARCH" "$profile"
       - name: Record native check
         env:
           ARTIFACT_ID: ${{ inputs.artifact_id }}
           ARCH: ${{ matrix.arch }}
-        run: echo "Verified artifact $ARTIFACT_ID on Linux $ARCH ($(uname -m))" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "Offline clone, CLI, stdio and clean checkout verified for artifact $ARTIFACT_ID on Linux $ARCH ($(uname -m))" >> "$GITHUB_STEP_SUMMARY"

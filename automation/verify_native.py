@@ -1,5 +1,6 @@
 """Run the staged Linux bundle on its actual target CPU, without invoking arbitrary tools."""
 import json
+from time import monotonic
 import os
 from pathlib import Path
 import platform
@@ -8,6 +9,12 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+
+if __package__:
+    from . import dot_cases
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import dot_cases
 
 TARGETS = {"amd64": ("x86_64", 62), "arm64": ("aarch64", 183)}
 RUNTIMES = {"python": "python/bin/python3.12", "node": "node"}
@@ -75,7 +82,7 @@ def schemas(tools):
     return result
 
 
-def session(proc, protocol):
+def session(proc, protocol, profile="generic", restart=False, expected=None):
     def send(message):
         print(json.dumps({"jsonrpc": "2.0", **message}), file=proc.stdin, flush=True)
 
@@ -108,7 +115,30 @@ def session(proc, protocol):
         found.extend(page["tools"])
         cursor = page.get("nextCursor")
         if not cursor:
-            return schemas(found)
+            actual = schemas(found)
+            if expected is not None and actual != expected:
+                raise ValueError("Live stdio tool names or schemas differ from catalog.json")
+            seq = i + 2
+
+            def call(name, **arguments):
+                nonlocal seq
+                if name not in actual:
+                    raise ValueError(f"Missing tool {name}")
+                seq += 1
+                reply = request(seq, "tools/call", {"name": name, "arguments": arguments})
+                if reply.get("isError", False) is not False:
+                    raise ValueError(f"Tool error: {reply}")
+                data = json.loads(reply["content"][0]["text"])
+                print("tools/call", name, arguments, data, flush=True)
+                return data
+
+            if profile in ("time", "legacy"):
+                dot_cases.time_cases(call, profile == "legacy")
+            elif profile == "node":
+                dot_cases.history(call, restart)
+            elif profile != "generic":
+                raise ValueError("Unknown test profile")
+            return actual
         if cursor in cursors:
             raise ValueError("Repeated tools/list cursor")
         cursors.add(cursor)
@@ -116,30 +146,50 @@ def session(proc, protocol):
     raise ValueError("Too many catalog pages")
 
 
-def verify(root, arch, work):
+def verify(root, arch, work, profile):
+    if os.geteuid() == 0:
+        raise RuntimeError("Expected an unprivileged runner")
+    devices = {line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]}
+    if devices != {"lo"}:
+        raise RuntimeError(f"Expected isolated network: {devices}")
+    print("Offline interfaces:", devices, flush=True)
+    start = monotonic()
     manifest = json.loads((root / "manifest.json").read_text())
     check_target(root, arch, manifest)
     expected = schemas(json.loads((root / "catalog.json").read_text()))
     for name in ("sh", "uname", "dirname"):
         (work / name).symlink_to("/usr/bin/" + name)
     env = {"PATH": str(work), "HOME": str(work), "TMPDIR": str(work),
-           "LANG": "C.UTF-8", "TZ": "UTC"}
+           "LANG": "C.UTF-8", "TZ": "UTC", "DISABLE_THOUGHT_LOGGING": "true"}
     cmd = [str(root / "mcp")]
     status = json.loads(subprocess.check_output(cmd + ["test"], cwd=root, env=env, timeout=90))
     if status.get("ok") is not True or status["tools"] != len(expected):
         raise ValueError("CLI self-test or tool count mismatch")
-    with subprocess.Popen(cmd + ["serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          text=True, env=env, cwd=root) as proc:
-        try:
-            actual = session(proc, status["protocol"])
-            proc.stdin.close()
-            if proc.wait(timeout=20) != 0:
-                raise RuntimeError("Non-zero exit after closing stdin")
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-    if expected != actual:
-        raise ValueError("Live stdio tool names or schemas differ from catalog.json")
+    print("MCP test", status, "runtime", manifest.get("runtimeVersion"), flush=True)
+
+    def cli(*args):
+        return subprocess.check_output(cmd + list(args), cwd=root, env=env, timeout=90)
+
+    names = cli("list").decode().splitlines()
+    if len(names) != len(expected) or set(names) != set(expected):
+        raise ValueError("CLI list mismatch")
+    for name in names:
+        if schemas([json.loads(cli("describe", name))]) != {name: expected[name]}:
+            raise ValueError(f"CLI schema mismatch for {name}")
+    print("CLI list and describe", names, flush=True)
+    for restart in ([False, True] if profile == "node" else [False]):
+        with subprocess.Popen(cmd + ["serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True, env=env, cwd=root) as proc:
+            try:
+                actual = session(proc, status["protocol"], profile, restart, expected)
+                proc.stdin.close()
+                if proc.wait(timeout=20) != 0:
+                    raise RuntimeError("Non-zero exit after closing stdin")
+                print("Clean exit 0, restart =", restart, flush=True)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+    print(f"Elapsed {monotonic() - start:.2f}s")
     if list(work.glob("mcp-pack-*")):
         raise RuntimeError("Runtime directories left behind")
     print(f"PASS Linux {arch} ({platform.machine()}) MCP {status['protocol']} "
@@ -148,4 +198,4 @@ def verify(root, arch, work):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
-        verify(Path(sys.argv[1]).resolve(), sys.argv[2], Path(directory))
+        verify(Path(sys.argv[1]).resolve(), sys.argv[2], Path(directory), sys.argv[3])
