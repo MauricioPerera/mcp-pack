@@ -79,6 +79,40 @@ async function loadCatalog(){
   }catch{ /* Try the snapshot bundled with Pages if GitHub is unavailable. */ }
  }
 }
+// El catálogo y las fuentes pueden cambiar la posición durante el salto al formulario.
+function followPublishLink(){
+ const panel=$('#publicar');
+ let following=false,previousTop;
+ function align(){
+  if(!following||location.hash!=='#publicar')return;
+  const top=Math.round(panel.getBoundingClientRect().top+scrollY);
+  const end=$('footer').getBoundingClientRect().bottom+scrollY;
+  const space=Math.max(0,Math.ceil(top+innerHeight-end));
+  document.body.style.paddingBottom=space?space+'px':'';
+  if(previousTop!==undefined&&top!==previousTop){
+   panel.scrollIntoView({block:'start',behavior:'instant'});
+  }
+  previousTop=top;
+ }
+ function start(){
+  following=location.hash==='#publicar';
+  previousTop=undefined;
+  if(following)align();
+  else document.body.style.paddingBottom='';
+ }
+ for(const type of ['pointerdown','wheel','touchstart','keydown']){
+  window.addEventListener(type,()=>{following=false},{passive:true});
+ }
+ window.addEventListener('hashchange',start);
+ document.querySelectorAll('a[href="#publicar"]').forEach(link=>link.addEventListener('click',()=>{
+  if(location.hash==='#publicar')start();
+ }));
+ const observer=new ResizeObserver(align);
+ for(const section of ['#catalogo','#guia','.hero','#preguntas'])observer.observe($(section));
+ window.addEventListener('resize',align);
+ start();
+}
+followPublishLink();
 loadCatalog();
 const dialog=$('#demo'), field=$('textarea');
 document.addEventListener('click',e=>{
