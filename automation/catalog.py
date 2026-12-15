@@ -233,9 +233,9 @@ def spanish_description(tools):
     return f"{count} · {text}."
 
 
-def card(name, commit):
+def card(name, commit, owner=OWNER):
     sha = commit["sha"]
-    base = f"repos/{OWNER}/{name}/contents/"
+    base = f"repos/{owner}/{name}/contents/"
     sums = github(base + "SHA256SUMS?ref=" + sha, True).decode().splitlines()
 
     def read(path):
@@ -259,7 +259,8 @@ def card(name, commit):
     sample = next((t for t in tools if t["name"] in names and
                    (t.get("annotations") or {}).get("readOnlyHint") is True), tools[0])
     focus = sample["name"] if sample["name"] in names else "una herramienta disponible"
-    return dict(slug=name, url=f"https://github.com/{OWNER}/{name}", commit=sha,
+    return dict(slug=name, url=f"https://github.com/{owner}/{name}", commit=sha,
+                tools=names, revision=revision,
                 source=source, subdir=subdir, name=title,
                 language={"node": "Node.js", "python": "Python", "go": "Go"}[meta.get("adapter", "go")],
                 description=spanish_description(tools), descriptionVersion=DESCRIPTION_VERSION,
@@ -270,17 +271,115 @@ def card(name, commit):
 
 
 def collect(previous):
-    cache = {row["slug"]: row for row in previous}
+    cache = {row["slug"]: row for row in previous if not row.get("community")}
     result = {}
     for name in sorted(set(candidates()), key=lambda n: (n not in FEATURED, n.lower())):
         commit = latest(name)
         if not commit:
             continue
         entry = cache.get(name)
-        if (not entry or entry["commit"] != commit["sha"]
+        if (not entry or "tools" not in entry or entry["commit"] != commit["sha"]
                 or entry.get("descriptionVersion") != DESCRIPTION_VERSION):
             entry = card(name, commit)
         result.setdefault((entry["source"].lower(), entry["subdir"]), entry)
+    return list(result.values())
+
+
+def pages(path):
+    for page in range(1, 101):
+        data = github(f"{path}?per_page=100&page={page}")
+        yield from data
+        if len(data) < 100:
+            return
+    raise ValueError("Too many pages")
+
+
+def approval(issue, comments):
+    """The publisher owns the issue. Only the maintainer binds a repo and commit."""
+    author = issue["user"]["login"]
+    for comment in reversed(comments):
+        if comment["user"]["login"] != OWNER:
+            continue
+        body = comment["body"].strip()
+        if body == "/retirar":
+            return None
+        match = re.fullmatch(r"/aprobar ([A-Za-z0-9-]+)/([\w.-]+)@([0-9a-f]{40})", body, re.ASCII)
+        if match and author.lower() == match[1].lower() and DEST.fullmatch(match[2]):
+            return author, match[2], match[3]
+
+
+def community_card(author, name, sha, number):
+    base = f"repos/{author}/{name}"
+    repo = github(base)
+    if (repo["full_name"].lower() != f"{author}/{name}".lower() or repo["private"]
+            or repo["archived"] or repo["fork"]):
+        raise ValueError("Expected an active public repository")
+    commit = github(f"{base}/commits/{sha}")
+    if (commit["sha"] != sha or len(commit["parents"]) != 1
+            or (commit["author"] or {}).get("login") != "github-actions[bot]"):
+        raise ValueError("Expected a publication by GitHub Actions")
+    parent = commit["parents"][0]["sha"]
+    workflow = github(f"{base}/contents/.github/workflows/bundle.yml?ref={parent}", True).decode()
+    reference = re.search(r"uses: MauricioPerera/mcp-pack/\.github/workflows/native.yml@([a-f0-9]{40})\n", workflow)
+    if not reference:
+        raise ValueError("Missing pinned native workflow")
+    pack_sha = reference[1]
+    origin = f"repos/{OWNER}/mcp-pack"
+    if github(f"{origin}/compare/{pack_sha}...main?per_page=1")["status"] not in ("ahead", "identical"):
+        raise ValueError("Unknown converter revision")
+    template = github(f"{origin}/contents/automation/bundle.yml.in?ref={pack_sha}", True).decode()
+    expected = template.replace("@PACK_SHA@", pack_sha)
+    for variable, field, pattern in (("SOURCE", "SOURCE", r"https://github.com/[\w.-]+/[\w.-]+"),
+                                     ("INITIAL", "REVISION", "[a-f0-9]{40}"),
+                                     ("BRANCH", "BRANCH", r"[\w.-]*"),
+                                     ("SUBDIR", "SUBDIR", r"[\w./-]*")):
+        match = re.search(r"^ +" + variable + ": '(" + pattern + ")'$", workflow, re.M | re.ASCII)
+        if not match:
+            raise ValueError("Malformed converter parameters")
+        expected = expected.replace("@" + field + "@", match[1])
+    if expected.rstrip() != workflow.rstrip():
+        raise ValueError("Unexpected workflow changes")
+    when = commit["commit"]["committer"]["date"]
+    runs = github(f"{base}/actions/workflows/bundle.yml/runs?head_sha={parent}&status=success")
+    required = {"validate / Linux " + arch + " · native stdio" for arch in ("amd64", "arm64")}
+    for run in runs["workflow_runs"]:
+        if (run["head_sha"] != parent or run["head_branch"] != repo["default_branch"]
+                or not run["run_started_at"] <= when <= run["updated_at"]):
+            continue
+        jobs = github(f"{base}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
+        passed = {job["name"] for job in jobs if job["conclusion"] == "success"}
+        if not required.union({"build", "publish"}).issubset(passed):
+            continue
+        row = card(name, commit, author)
+        if f"SOURCE: '{row['source']}'" not in workflow or f"SUBDIR: '{row['subdir']}'" not in workflow:
+            raise ValueError("Mismatched package origin")
+        row.update(community=True, publisher=author, issue=number,
+                   validation=f"{row['url']}/actions/runs/{run['id']}", stars=repo["stargazers_count"])
+        # Never insert text or identifiers supplied by community packages in agent instructions.
+        row["task"] = ("Usa solo datos ficticios y un HOME temporal vacío. Descubre las herramientas "
+                       "sin ejecutar operaciones que modifiquen datos. Explica qué hace una de ellas "
+                       "y muestra un ejemplo de argumentos.")
+        return row
+    raise ValueError("Missing successful native checks for this publication")
+
+
+def community():
+    result = {}
+    base = f"repos/{OWNER}/mcp-pack/issues"
+    for issue in pages(base):
+        if ("pull_request" in issue or issue["state"] != "open"
+                or not issue["title"].startswith("[Marketplace] ") or not issue["comments"]):
+            continue
+        number = issue["number"]
+        request = approval(issue, list(pages(f"{base}/{number}/comments")))
+        if not request:
+            continue
+        try:
+            row = community_card(*request, number)
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError, subprocess.CalledProcessError):
+            print(f"::warning::Could not verify marketplace issue #{number}")
+            continue
+        result.setdefault(row["url"].lower(), row)
     return list(result.values())
 
 
@@ -300,6 +399,8 @@ def main():
     rows = collect(json.loads(OUTPUT.read_text(encoding="utf8")) if OUTPUT.exists() else [])
     if not rows:
         raise ValueError("Refusing to replace the catalog with an empty response")
+    existing = {row["url"].lower() for row in rows}
+    rows.extend(row for row in community() if row["url"].lower() not in existing)
     OUTPUT.write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf8", newline="\n")
     print("Published packages:", ", ".join(row["slug"] for row in rows))
 

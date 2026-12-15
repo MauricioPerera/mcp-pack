@@ -1,21 +1,25 @@
-name: Catálogo de MCP para Dot
+name: CatÃ¡logo de MCP para Dot
 on:
+  issue_comment:
+    types: [created, deleted, edited]
   schedule:
     - cron: '7,27,47 * * * *'
   workflow_dispatch:
     inputs:
       package:
-        description: Repositorio recién creado (opcional)
+        description: Repositorio reciÃ©n creado (opcional)
         type: string
         required: false
 permissions:
   contents: write
+  issues: read
+  actions: read
 concurrency:
-  group: landing-catalog
+  group: ${{ github.event_name == 'issue_comment' && github.actor != github.repository_owner && github.run_id || 'landing-catalog' }}
   cancel-in-progress: false
 jobs:
   catalog:
-    if: github.repository == 'MauricioPerera/mcp-pack' && github.ref == 'refs/heads/main'
+    if: github.repository == 'MauricioPerera/mcp-pack' && github.ref == 'refs/heads/main' && (github.event_name != 'issue_comment' || (github.actor == github.repository_owner && startsWith(github.event.issue.title, '[Marketplace] ')))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -27,7 +31,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PACKAGE: ${{ inputs.package }}
         run: python3 -I automation/catalog.py --wait "$PACKAGE"
-      - name: Publicar únicamente los cambios del catálogo
+      - name: Publicar Ãºnicamente los cambios del catÃ¡logo
         run: |
           git add -- site/catalog.json
           if git diff --cached --quiet; then exit 0; fi
