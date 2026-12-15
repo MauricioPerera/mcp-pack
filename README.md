@@ -1,6 +1,6 @@
 # mcp-pack
 
-[Explorar herramientas y copiar prompts para Dot](https://remote.automators.work/) · [Código de la página](site/)
+[Explorar herramientas y copiar prompts para Dot](https://mcp-pack.automators.work/) · [Código de la página](site/)
 
 Convierte un servidor MCP por stdio en un directorio Linux listo para clonar y ejecutar. El cliente incluido habla JSON-RPC por tuberías con el **servidor original**. No replica sus funciones. Sin FUSE ni instalación en destino.
 
