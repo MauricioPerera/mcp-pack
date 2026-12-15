@@ -82,5 +82,17 @@
     "description": "5 herramientas · Convierte horarios entre zonas horarias.",
     "descriptionVersion": "es-1",
     "task": "Examina el esquema de add_time. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
+  },
+  {
+    "slug": "mcp-unit-converter-dot",
+    "url": "https://github.com/MauricioPerera/mcp-unit-converter-dot",
+    "commit": "38b761c7dc933614efd716871c212642392eadc9",
+    "source": "https://github.com/sfo007/mcp-unit-converter",
+    "subdir": "",
+    "name": "MCP Unit Converter",
+    "language": "Python",
+    "description": "4 herramientas · Acepta texto y números como entrada.",
+    "descriptionVersion": "es-1",
+    "task": "Examina el esquema de convert_length. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
   }
 ]
