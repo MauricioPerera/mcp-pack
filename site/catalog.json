@@ -7,7 +7,8 @@
     "subdir": "",
     "name": "MCP Knowledge Server",
     "language": "Python",
-    "description": "6 herramientas · Full-text search over note titles, content and tags (ranked by BM25). Args: query: words to look for, e.g. \"postgres connection pooling\" …",
+    "description": "6 herramientas · Busca notas.",
+    "descriptionVersion": "es-1",
     "task": "Examina el esquema de search_notes. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
   },
   {
@@ -18,7 +19,8 @@
     "subdir": "src/memory",
     "name": "Memory",
     "language": "Node.js",
-    "description": "9 herramientas · Read the entire knowledge graph: every entity with its observations, and every relation. The result grows with the graph, so use this onl…",
+    "description": "9 herramientas · Consulta entidades y relaciones en un grafo de conocimiento.",
+    "descriptionVersion": "es-1",
     "task": "Examina el esquema de read_graph. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
   },
   {
@@ -29,7 +31,8 @@
     "subdir": "src/sequentialthinking",
     "name": "Sequentialthinking",
     "language": "Node.js",
-    "description": "1 herramienta · A detailed tool for dynamic and reflective problem-solving through thoughts. Each thought can build on, question, or revise previous insi…",
+    "description": "1 herramienta · Organiza el razonamiento en pasos sucesivos.",
+    "descriptionVersion": "es-1",
     "task": "Examina el esquema de sequentialthinking. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
   },
   {
@@ -40,7 +43,8 @@
     "subdir": "src/time",
     "name": "Time",
     "language": "Python",
-    "description": "3 herramientas · Get current time in a specific timezone",
+    "description": "3 herramientas · Convierte horarios.",
+    "descriptionVersion": "es-1",
     "task": "Examina el esquema de get_current_time. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
   },
   {
@@ -51,7 +55,8 @@
     "subdir": "",
     "name": "Unconventional Thinking",
     "language": "Node.js",
-    "description": "3 herramientas · Search for thought IDs by metadata. Returns only matching IDs and metadata, not full content. Enables efficient filtering.",
+    "description": "3 herramientas · Explora alternativas a partir de una idea.",
+    "descriptionVersion": "es-1",
     "task": "Examina el esquema de search_thoughts. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
   },
   {
@@ -62,7 +67,8 @@
     "subdir": "",
     "name": "MCP Calculator",
     "language": "Node.js",
-    "description": "101 herramientas · 执行两个数字的加法运算",
+    "description": "101 herramientas · Realiza operaciones aritméticas, cálculos trigonométricos, análisis estadísticos y operaciones con matrices.",
+    "descriptionVersion": "es-1",
     "task": "Examina el esquema de add. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
   },
   {
@@ -73,7 +79,8 @@
     "subdir": "",
     "name": "MCP Time",
     "language": "Go",
-    "description": "5 herramientas · Adds or subtracts a duration from a given time.",
+    "description": "5 herramientas · Convierte horarios entre zonas horarias.",
+    "descriptionVersion": "es-1",
     "task": "Examina el esquema de add_time. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
   }
 ]
