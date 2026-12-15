@@ -1,0 +1,151 @@
+"""Run the staged Linux bundle on its actual target CPU, without invoking arbitrary tools."""
+import json
+import os
+from pathlib import Path
+import platform
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+TARGETS = {"amd64": ("x86_64", 62), "arm64": ("aarch64", 183)}
+RUNTIMES = {"python": "python/bin/python3.12", "node": "node"}
+
+
+def check_elf(stream, arch):
+    header = stream.read(20)
+    if (len(header) != 20 or header[:6] != b"\x7fELF\x02\x01"
+            or struct.unpack_from("<H", header, 18)[0] != TARGETS[arch][1]):
+        raise ValueError(f"Expected Linux {arch} executable")
+
+
+def check_target(root, arch, manifest):
+    if sys.platform != "linux" or platform.machine() != TARGETS[arch][0]:
+        raise ValueError(f"Expected Linux {arch}, got {sys.platform} {platform.machine()}")
+    if sorted(manifest["architectures"]) != sorted(TARGETS):
+        raise ValueError("Both Linux architectures must be included")
+    binaries = root / "bin"
+    with (binaries / f"client-{arch}").open("rb") as stream:
+        check_elf(stream, arch)
+    adapter = manifest.get("adapter")
+    if adapter:
+        with tarfile.open(binaries / f"runtime-{arch}.tar.gz", "r:gz") as archive:
+            member = archive.getmember(RUNTIMES[adapter])
+            if not member.isfile():
+                raise ValueError("Missing runtime executable")
+            with archive.extractfile(member) as stream:
+                check_elf(stream, arch)
+    else:
+        with (binaries / f"server-{arch}").open("rb") as stream:
+            check_elf(stream, arch)
+
+
+def signature(schema):
+    """Ignore prose and required-key order, preserving properties named description."""
+    if not isinstance(schema, dict):
+        return schema
+    result = dict(schema)
+    result.pop("description", None)
+    if isinstance(result.get("required"), list):
+        result["required"] = sorted(result["required"])
+    for key in ("properties", "patternProperties", "definitions", "$defs"):
+        if isinstance(result.get(key), dict):
+            result[key] = {k: signature(v) for k, v in result[key].items()}
+    for key in ("items", "additionalProperties", "not"):
+        if key in result:
+            result[key] = signature(result[key])
+    for key in ("allOf", "anyOf", "oneOf", "prefixItems"):
+        if isinstance(result.get(key), list):
+            result[key] = [signature(item) for item in result[key]]
+    return result
+
+
+def schemas(tools):
+    result = {}
+    for tool in tools:
+        name = tool["name"]
+        if not isinstance(name, str) or not name or name in result:
+            raise ValueError("Invalid or duplicate tool name")
+        if not isinstance(tool["inputSchema"], dict):
+            raise ValueError("Invalid input schema")
+        result[name] = (signature(tool["inputSchema"]), signature(tool.get("outputSchema")))
+    if not result:
+        raise ValueError("Empty catalog")
+    return result
+
+
+def session(proc, protocol):
+    def send(message):
+        print(json.dumps({"jsonrpc": "2.0", **message}), file=proc.stdin, flush=True)
+
+    def request(seq, method, params):
+        send({"id": seq, "method": method, "params": params})
+        for line in proc.stdout:
+            reply = json.loads(line)
+            if reply.get("jsonrpc") != "2.0":
+                raise ValueError("Invalid JSON-RPC version")
+            if "method" in reply:
+                if "id" not in reply:
+                    continue
+                if reply["method"] == "ping":
+                    send({"id": reply["id"], "result": {}})
+                    continue
+                raise ValueError("Unsupported server request")
+            if reply.get("id") != seq or "error" in reply:
+                raise ValueError(f"Unexpected response to {method}")
+            return reply["result"]
+        raise RuntimeError(f"Server exited during {method}")
+
+    hello = request(1, "initialize", {"protocolVersion": protocol, "capabilities": {},
+                                     "clientInfo": {"name": "native-check", "version": "1"}})
+    if hello["protocolVersion"] != protocol or "tools" not in hello["capabilities"]:
+        raise ValueError("Protocol or tools capability mismatch")
+    send({"method": "notifications/initialized"})
+    found, cursors, params = [], set(), {}
+    for i in range(1000):
+        page = request(i + 2, "tools/list", params)
+        found.extend(page["tools"])
+        cursor = page.get("nextCursor")
+        if not cursor:
+            return schemas(found)
+        if cursor in cursors:
+            raise ValueError("Repeated tools/list cursor")
+        cursors.add(cursor)
+        params = {"cursor": cursor}
+    raise ValueError("Too many catalog pages")
+
+
+def verify(root, arch, work):
+    manifest = json.loads((root / "manifest.json").read_text())
+    check_target(root, arch, manifest)
+    expected = schemas(json.loads((root / "catalog.json").read_text()))
+    for name in ("sh", "uname", "dirname"):
+        (work / name).symlink_to("/usr/bin/" + name)
+    env = {"PATH": str(work), "HOME": str(work), "TMPDIR": str(work),
+           "LANG": "C.UTF-8", "TZ": "UTC"}
+    cmd = [str(root / "mcp")]
+    status = json.loads(subprocess.check_output(cmd + ["test"], cwd=root, env=env, timeout=90))
+    if status.get("ok") is not True or status["tools"] != len(expected):
+        raise ValueError("CLI self-test or tool count mismatch")
+    with subprocess.Popen(cmd + ["serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          text=True, env=env, cwd=root) as proc:
+        try:
+            actual = session(proc, status["protocol"])
+            proc.stdin.close()
+            if proc.wait(timeout=20) != 0:
+                raise RuntimeError("Non-zero exit after closing stdin")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    if expected != actual:
+        raise ValueError("Live stdio tool names or schemas differ from catalog.json")
+    if list(work.glob("mcp-pack-*")):
+        raise RuntimeError("Runtime directories left behind")
+    print(f"PASS Linux {arch} ({platform.machine()}) MCP {status['protocol']} "
+          f"tools={len(actual)} CLI + stdio + clean shutdown", flush=True)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as directory:
+        verify(Path(sys.argv[1]).resolve(), sys.argv[2], Path(directory))

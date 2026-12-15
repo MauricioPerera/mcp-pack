@@ -1,0 +1,74 @@
+name: Verify portable MCP
+on:
+  workflow_call:
+    inputs:
+      artifact_id:
+        type: string
+        required: true
+      pack_sha:
+        type: string
+        required: true
+      source:
+        type: string
+        required: true
+      revision:
+        type: string
+        required: true
+      subdir:
+        type: string
+        default: ''
+permissions:
+  contents: read
+jobs:
+  native:
+    name: Linux ${{ matrix.arch }} · native stdio
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: MauricioPerera/mcp-pack
+          ref: ${{ inputs.pack_sha }}
+          persist-credentials: false
+          path: pack
+      - name: Require a single artifact
+        env:
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
+        run: '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ inputs.artifact_id }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: incoming
+      - name: Check integrity and run the CLI and stdio server
+        env:
+          SOURCE: ${{ inputs.source }}
+          REVISION: ${{ inputs.revision }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir bundle
+          python3 -I pack/automation/stage.py incoming bundle
+          timeout 240s python3 -I pack/automation/verify_native.py bundle "$ARCH"
+      - name: Exercise known reference tools in one session
+        if: >-
+          inputs.source == 'https://github.com/modelcontextprotocol/servers' &&
+          ((inputs.subdir == 'src/time' &&
+            (inputs.revision == 'c8f8779f7769797ceb26c1e5dac58b045f6b51cd' ||
+             inputs.revision == '55eba5daa219984bba8a2923f5c66696fbd600e1')) ||
+           (inputs.subdir == 'src/sequentialthinking' &&
+            inputs.revision == '2d18c2308dfb2c751bc31498edfbefe103849b7c'))
+        run: timeout 240s python3 -I pack/test_portable.py bundle
+      - name: Record native check
+        env:
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
+          ARCH: ${{ matrix.arch }}
+        run: echo "Verified artifact $ARTIFACT_ID on Linux $ARCH ($(uname -m))" >> "$GITHUB_STEP_SUMMARY"

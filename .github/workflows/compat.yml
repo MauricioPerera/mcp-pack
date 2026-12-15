@@ -1,12 +1,20 @@
 name: Dependency recovery regression
+run-name: Native recovery checks (negative control = ${{ inputs.negative }})
 on:
   workflow_dispatch:
+    inputs:
+      negative:
+        description: Corrupt only the ARM64 test fixture to demonstrate a blocked release
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   legacy-time:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -19,13 +27,13 @@ jobs:
         with:
           enable-cache: false
       - name: Unit tests
-        run: python3 -m unittest test_compat test_publish test_node_source
+        run: python3 -m unittest test_compat test_publish test_node_source test_native
       - name: Convert the original failing revision without overrides
         run: |
           python3 pack.py build https://github.com/modelcontextprotocol/servers \
             --ref c8f8779f7769797ceb26c1e5dac58b045f6b51cd --subdir src/time -o dist/legacy
           python3 pack.py verify dist/legacy
-      - name: Check evidence, selected versions and two stdio calls
+      - name: Check evidence and selected versions
         run: |
           python3 - <<'PY'
           import json, pathlib
@@ -40,4 +48,38 @@ jobs:
               print(arch, installed)
               assert installed.startswith("1.")
           PY
-          python3 test_portable.py dist/legacy
+      - name: Negative control for the regression fixture only
+        if: inputs.negative
+        working-directory: dist/legacy
+        run: |
+          cp bin/client-amd64 bin/client-arm64
+          sha256sum bin/client-arm64 > replacement
+          sed -i '/  bin\/client-arm64$/d' SHA256SUMS
+          sed -i '/  bin\/client-amd64$/r replacement' SHA256SUMS
+          rm replacement
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: legacy-${{ github.run_attempt }}
+          path: dist/legacy/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  validate:
+    needs: legacy-time
+    uses: ./.github/workflows/native.yml
+    with:
+      artifact_id: ${{ needs.legacy-time.outputs.artifact_id }}
+      pack_sha: ${{ github.sha }}
+      source: https://github.com/modelcontextprotocol/servers
+      revision: c8f8779f7769797ceb26c1e5dac58b045f6b51cd
+      subdir: src/time
+
+  release-check:
+    needs: [legacy-time, validate]
+    if: success() && needs.legacy-time.result == 'success' && needs.validate.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo 'Both architectures passed. Regression only, nothing published.'
