@@ -8,7 +8,7 @@
     "name": "MCP Knowledge Server",
     "language": "Python",
     "description": "6 herramientas · Busca notas.",
-    "descriptionVersion": "es-2",
+    "descriptionVersion": "es-3",
     "task": "Examina el esquema de search_notes. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
   },
   {
@@ -20,7 +20,7 @@
     "name": "Memory",
     "language": "Node.js",
     "description": "9 herramientas · Consulta entidades y relaciones en un grafo de conocimiento.",
-    "descriptionVersion": "es-2",
+    "descriptionVersion": "es-3",
     "task": "Examina el esquema de read_graph. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
   },
   {
@@ -32,7 +32,7 @@
     "name": "Sequentialthinking",
     "language": "Node.js",
     "description": "1 herramienta · Organiza el razonamiento en pasos sucesivos.",
-    "descriptionVersion": "es-2",
+    "descriptionVersion": "es-3",
     "task": "Examina el esquema de sequentialthinking. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
   },
   {
@@ -44,7 +44,7 @@
     "name": "Time",
     "language": "Python",
     "description": "3 herramientas · Consulta horarios.",
-    "descriptionVersion": "es-2",
+    "descriptionVersion": "es-3",
     "task": "Examina el esquema de get_current_time. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
   },
   {
@@ -56,7 +56,7 @@
     "name": "Unconventional Thinking",
     "language": "Node.js",
     "description": "3 herramientas · Explora alternativas a partir de una idea.",
-    "descriptionVersion": "es-2",
+    "descriptionVersion": "es-3",
     "task": "Examina el esquema de search_thoughts. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
   },
   {
@@ -68,8 +68,20 @@
     "name": "MCP Calculator",
     "language": "Node.js",
     "description": "101 herramientas · Realiza operaciones aritméticas, cálculos trigonométricos, análisis estadísticos y operaciones con matrices.",
-    "descriptionVersion": "es-2",
+    "descriptionVersion": "es-3",
     "task": "Examina el esquema de add. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
+  },
+  {
+    "slug": "mcp-server-diff-python-dot",
+    "url": "https://github.com/MauricioPerera/mcp-server-diff-python-dot",
+    "commit": "2925d4ba4b6a3c4233b42705ac152c2f2791fcae",
+    "source": "https://github.com/tatn/mcp-server-diff-python",
+    "subdir": "",
+    "name": "MCP Server Diff Python",
+    "language": "Python",
+    "description": "1 herramienta · Compara dos textos.",
+    "descriptionVersion": "es-3",
+    "task": "Examina el esquema de get-unified-diff. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
   },
   {
     "slug": "mcp-time-dot",
@@ -80,7 +92,7 @@
     "name": "MCP Time",
     "language": "Go",
     "description": "5 herramientas · Convierte horarios entre zonas horarias.",
-    "descriptionVersion": "es-2",
+    "descriptionVersion": "es-3",
     "task": "Examina el esquema de add_time. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
   },
   {
@@ -92,7 +104,7 @@
     "name": "MCP Unit Converter",
     "language": "Python",
     "description": "4 herramientas · Convierte unidades de longitud, peso y temperatura.",
-    "descriptionVersion": "es-2",
+    "descriptionVersion": "es-3",
     "task": "Examina el esquema de convert_length. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
   }
 ]
