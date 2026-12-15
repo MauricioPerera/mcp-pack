@@ -1,0 +1,236 @@
+"""Package trusted Go or static ELF stdio servers. Builder only."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parent
+MACHINES = {"amd64": 62, "arm64": 183}
+
+
+def run(*args, cwd=None, env=None):
+    return subprocess.check_output(args, cwd=cwd, env=env, text=True,
+                                   encoding="utf-8").strip()
+
+
+def write(path, value, executable=False):
+    path.write_text(value + "\n", encoding="utf-8", newline="\n")
+    if executable:
+        path.chmod(0o755)
+
+
+def save(path, data):
+    write(path, json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True))
+
+
+def check_elf(path, arch):
+    with path.open("rb") as f:
+        header = f.read(64)
+        if (len(header) != 64 or header[:6] != b"\x7fELF\x02\x01"
+                or struct.unpack_from("<H", header, 18)[0] != MACHINES[arch]):
+            raise ValueError(f"{path.name}: expected Linux ELF64 {arch}")
+        offset, = struct.unpack_from("<Q", header, 32)
+        size, count = struct.unpack_from("<HH", header, 54)
+        for i in range(count):
+            f.seek(offset + size * i)
+            if f.read(4) == b"\x03\0\0\0":
+                raise ValueError(f"{path.name}: dynamic loader detected")
+
+
+def compile_go(root, package, arch, dest):
+    env = dict(os.environ, GOOS="linux", GOARCH=arch, CGO_ENABLED="0", GOWORK="off")
+    run("go", "build", "-trimpath", "-buildvcs=false", "-mod=readonly",
+        "-ldflags=-s -w", "-o", dest, package, cwd=root, env=env)
+    check_elf(dest, arch)
+    dest.chmod(0o755)
+    return env
+
+
+def notices(root, target, name):
+    found = False
+    for f in root.iterdir():
+        if f.is_file() and not f.is_symlink() and f.name.lower().startswith(
+                ("license", "copyright", "notice", "copying")):
+            folder = target / re.sub(r"[^A-Za-z0-9_-]", "_", name)
+            folder.mkdir(exist_ok=True)
+            shutil.copyfile(f, folder / f.name)
+            found = True
+    if not found:
+        print("Review missing notices:", name, file=sys.stderr)
+
+
+def discover_package(src):
+    if (src / "main.go").is_file():
+        return "."
+    choices = sorted((src / "cmd").glob("*/main.go"))
+    if len(choices) == 1:
+        return "./" + choices[0].parent.relative_to(src).as_posix()
+    raise ValueError("Ambiguous Go entry point. Set --package ./cmd/name")
+
+
+def probe(bundle, *args):
+    cmd = ["sh", "mcp", *args]
+    if os.name == "nt":
+        cmd = ["wsl.exe", "-d", os.getenv("MCP_PACK_WSL", "Ubuntu"), "--exec", *cmd]
+    return run(*cmd, cwd=bundle)
+
+
+def wrappers(bundle, tools):
+    used = set()
+    for t in tools:
+        name = t["name"]
+        if not isinstance(name, str) or not name or "\0" in name:
+            raise ValueError("Invalid tool name")
+        slug = re.sub(r"[^A-Za-z0-9_.-]", "_", name)[:100]
+        if (not slug[0].isalnum() or slug.casefold() in used
+                or re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?", slug)
+                or slug.endswith(".")):
+            slug = "tool-" + hashlib.sha256(name.encode()).hexdigest()[:20]
+        if slug.casefold() in used:
+            raise ValueError("Duplicate tool")
+        used.add(slug.casefold())
+        write(bundle / "tools" / slug, '#!/bin/sh\nexec sh "$(dirname "$0")/../mcp" call '
+              + shlex.quote(name) + ' "$@"', True)
+
+
+def checksums(root):
+    return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(root.rglob("*")) if p.is_file()
+            and p != root / "SHA256SUMS" and ".git" not in p.relative_to(root).parts}
+
+
+def build(opt, tmp, out):
+    for folder in ("bin", "tools", "licenses"):
+        (out / folder).mkdir()
+    meta = dict(transport="stdio", args=opt.arg, architectures=opt.arch,
+                generator="mcp-pack/0.1.0")
+    src = Path(opt.source).resolve()
+    if opt.source.startswith("https://"):
+        if not re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+", opt.source):
+            raise ValueError("Expected a public GitHub repository URL")
+        src = tmp / "source"
+        run("git", "init", "-q", src)
+        run("git", "fetch", "-q", "--depth=1", "--", opt.source, opt.ref, cwd=src)
+        run("git", "checkout", "-q", "--detach", "FETCH_HEAD", cwd=src)
+        meta.update(source=opt.source, revision=run("git", "rev-parse", "HEAD", cwd=src))
+    else:
+        meta["source"] = src.name
+    if src.is_dir() and (src / "go.mod").exists():
+        meta["package"] = opt.package or discover_package(src)
+        if meta["package"] != "." and not re.fullmatch(r"\./[\w./-]+", meta["package"]):
+            raise ValueError("Expected a local Go package")
+        if not (src / meta["package"]).resolve().is_relative_to(src):
+            raise ValueError("Package outside module")
+    elif not src.is_file() or len(opt.arch) != 1:
+        raise ValueError("Expected Go module or one static Linux binary with --arch")
+    meta["compiler"] = run("go", "version").split()[2]
+    notices(Path(run("go", "env", "GOROOT")), out / "licenses", "Go")
+    modules = {}
+    for arch in opt.arch:
+        print("Building Linux", arch, flush=True)
+        compile_go(ROOT, ".", arch, out / "bin" / ("client-" + arch))
+        server = out / "bin" / ("server-" + arch)
+        if src.is_file():
+            check_elf(src, arch)
+            shutil.copyfile(src, server)
+            server.chmod(0o755)
+            if opt.license:
+                shutil.copyfile(opt.license, out / "licenses" / "SERVER-LICENSE")
+            else:
+                print("Supply server notices before redistribution", file=sys.stderr)
+            continue
+        env = compile_go(src, meta["package"], arch, server)
+        fmt = "{{if .Module}}{{.Module.Path}}|{{.Module.Version}}|{{.Module.Dir}}{{end}}"
+        deps = run("go", "list", "-mod=readonly", "-deps", "-f", fmt,
+                   meta["package"], env=env, cwd=src)
+        for line in set(deps.splitlines()):
+            if not line:
+                continue
+            name, version, directory = line.split("|")
+            if name not in modules:
+                notices(Path(directory), out / "licenses", name)
+                modules[name] = version
+    meta["modules"] = modules
+    save(out / "manifest.json", meta)
+    shutil.copyfile(ROOT / "mcp", out / "mcp")
+    (out / "mcp").chmod(0o755)
+    write(out / ".gitattributes", "* -text\nbin/* binary")
+    print("Discovering tools over stdio", flush=True)
+    catalog = json.loads(probe(out, "catalog"))
+    save(out / "catalog.json", catalog)
+    wrappers(out, catalog)
+    write(out / "AGENTS.md", """# Run in Linux
+Use the included executables. Do not install packages, compile, mount or register anything.
+Run `sh mcp test` and `sh mcp list`. Inspect `sh mcp describe NAME` before calling a tool.
+Run only the requested operations using `sh mcp call NAME 'JSON_OBJECT'`.
+Report the actual output and errors. Do not run serve interactively.""")
+    write(out / "README.md", f"""# {src.stem} · Linux stdio
+
+Built with [mcp-pack](https://github.com/MauricioPerera/mcp-pack) from {meta['source']}.
+See manifest.json for provenance and licenses/ for notices.
+
+Run `sh mcp test` then `sh mcp list`, `sh mcp search QUERY` or `sh mcp describe NAME`.
+Call with `sh mcp call NAME '{{}}'` or pass JSON on stdin with `sh mcp call NAME -`.
+Each CLI command starts the original server. Use `sh mcp serve` for a persistent stdio client.
+The catalog snapshot and tools/ shortcuts reflect build time. The CLI discovers live tools.
+
+Requires Linux ({', '.join(opt.arch)}), sh, dirname, uname and executable files.
+If download lost file permissions, run `chmod +x bin/*`. Check integrity with `sha256sum -c SHA256SUMS`.
+External service requirements of the original server still apply.""")
+    write(out / "SHA256SUMS", "\n".join(f"{v}  {k}" for k, v in checksums(out).items()))
+    print(probe(out, "test"))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    subs = parser.add_subparsers(dest="action", required=True)
+    p = subs.add_parser("build")
+    p.add_argument("source", help="GitHub URL, local Go module or static ELF")
+    p.add_argument("--ref", default="HEAD")
+    p.add_argument("--package")
+    p.add_argument("--arch", action="append", choices=MACHINES)
+    p.add_argument("--arg", action="append", default=[], help="server argument, repeatable")
+    p.add_argument("--license", type=Path)
+    p.add_argument("-o", "--output", type=Path, required=True)
+    subs.add_parser("verify").add_argument("bundle", type=Path)
+    opt = parser.parse_args()
+    if opt.action == "verify":
+        root = opt.bundle.resolve()
+        expected = {k:v for v,k in (line.split("  ",1) for line in
+                    (root / "SHA256SUMS").read_text().splitlines())}
+        if expected != checksums(root):
+            raise ValueError("Checksum mismatch")
+        original = json.loads((root / "catalog.json").read_text(encoding="utf-8"))
+        current = json.loads(probe(root, "catalog"))
+        if sorted(t["name"] for t in original) != sorted(t["name"] for t in current):
+            raise ValueError("Tool names differ from catalog")
+        print(probe(root, "test"))
+        return
+    opt.arch = opt.arch or ["amd64", "arm64"]
+    out = opt.output.resolve()
+    if out.exists():
+        parser.error("output already exists")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out.parent) as name:
+        tmp = Path(name)
+        bundle = tmp / "bundle"
+        bundle.mkdir()
+        build(opt, tmp, bundle)
+        if os.name == "nt":
+            # WSL may briefly hold a handle on its working directory.
+            shutil.copytree(bundle, out)
+        else:
+            bundle.rename(out)
+    print(out)
+
+
+if __name__ == "__main__":
+    main()
