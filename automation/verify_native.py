@@ -144,7 +144,24 @@ def session(proc, protocol, profile="generic", restart=False, expected=None, pro
                 return request(seq, "tools/call", {"name": name, "arguments": arguments})
 
             if probe:
-                probe(invoke, found)
+                def resources(uri=None):
+                    nonlocal seq
+                    if uri is not None:
+                        seq += 1
+                        result = request(seq, "resources/read", {"uri": uri})
+                        return [item["text"] for item in result["contents"]
+                                if item["uri"] == uri and isinstance(item.get("text"), str)]
+                    params, uris = {}, set()
+                    for _ in range(32):
+                        seq += 1
+                        result = request(seq, "resources/list", params)
+                        uris.update(item["uri"] for item in result["resources"])
+                        if not result.get("nextCursor"):
+                            return uris
+                        params = {"cursor": result["nextCursor"]}
+                    raise ValueError("Too many resource pages")
+
+                probe(invoke, found, resources if "resources" in hello["capabilities"] else None)
             elif profile == "generated":
                 if __package__:
                     from . import generated
@@ -242,9 +259,9 @@ def verify(root, arch, work, profile):
             isolated = persistence.environment(env, directory, variable)
             with tempfile.TemporaryDirectory(dir=work) as scratch:
                 isolated["TMPDIR"] = scratch
-                def checked(invoke, found):
+                def checked(invoke, found, resources):
                     probe.check_live(found)
-                    callback(invoke)
+                    callback(invoke, resources)
 
                 run("persistence", callback != probe.write, isolated, checked, directory)
         print("PASS persistence", arch, "four clean processes", flush=True)

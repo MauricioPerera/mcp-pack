@@ -137,18 +137,21 @@ def exercise(tools, invoke):
         return ((tool.get("annotations") or {}).get("readOnlyHint") is True and
                 any(k == "id" or k.endswith("_id") for k in tool["inputSchema"].get("required", [])))
 
-    record_id = None
+    identifiers = {}
     for tool in sorted(tools, key=lookup):
         name = tool["name"]
         if count >= LIMIT:
             print("SKIP", repr(name), "case limit")
             continue
         examples, reason = cases(tool)
-        if examples and lookup(tool) and record_id is not None:
-            required = tool["inputSchema"]["required"]
+        if examples and identifiers:
+            required = tool["inputSchema"].get("required", [])
+            bindings = {k: identifiers[k] for k in required if k in identifiers}
             keys = [k for k in required if k == "id" or k.endswith("_id")]
-            if len(keys) == 1:
-                bound = {**examples[0], keys[0]: record_id}
+            if lookup(tool) and len(keys) == 1 and "id" in identifiers:
+                bindings.setdefault(keys[0], identifiers["id"])
+            if bindings:
+                bound = {**examples[0], **bindings}
                 if validator(tool["inputSchema"]).is_valid(bound):
                     examples = [bound]
         if not examples:
@@ -160,8 +163,10 @@ def exercise(tools, invoke):
             check_result(tool, result)
             data = result.get("structuredContent")
             if ((tool.get("annotations") or {}).get("readOnlyHint") is False
-                    and isinstance(data, dict) and type(data.get("id")) in (int, str)):
-                record_id = data["id"]
+                    and isinstance(data, dict)):
+                for key, value in data.items():
+                    if (key == "id" or key.endswith(("_id", "Id"))) and type(value) in (int, str):
+                        identifiers[key] = value
             count += 1
         covered += 1
     print(f"Generated functional coverage: {covered}/{len(tools)} tools, {count} calls", flush=True)

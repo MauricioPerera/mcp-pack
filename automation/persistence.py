@@ -89,16 +89,17 @@ class Probe:
         self.token = "probe" + secrets.token_hex(10)
         self.plan = plan(tools, self.token)
         self.reader = None
+        self.uri = None
 
     def sessions(self):
         return ((self.write, "original"), (self.reopen, "original"),
                 (self.control, "empty"), (self.recover, "original"))
 
-    def recover(self, invoke):
-        if not self.contains(self.reader, invoke):
+    def recover(self, invoke, resources=None):
+        if not self.present(invoke, resources):
             raise ValueError("Original marker missing after negative control")
         print("Persistence recovered from original storage after negative control",
-              self.reader[0]["name"], self.token, flush=True)
+              self.read_method(), self.token, flush=True)
 
     def check_live(self, tools):
         live = {tool["name"]: tool for tool in tools}
@@ -116,25 +117,50 @@ class Probe:
         payload = result.get("structuredContent", result["content"])
         return self.token in json.dumps(payload)
 
-    def write(self, invoke):
+    def read_method(self):
+        return "resources/read" if self.uri else self.reader[0]["name"]
+
+    def present(self, invoke, resources):
+        if self.uri is None:
+            return self.contains(self.reader, invoke)
+        if resources is None:
+            raise ValueError("Missing resource capability after restart")
+        if self.uri not in resources():
+            return False
+        return any(self.token in text for text in resources(self.uri))
+
+    def write(self, invoke, resources=None):
         writer, readers = self.plan
         # Establish absence first. An echo of a search argument is not storage.
         available = [pair for pair in readers if not self.contains(pair, invoke)]
         if not available:
             raise ValueError("No unambiguous baseline for persistence")
-        self.contains(writer, invoke)
+        before = resources() if resources else set()
+        tool, args = writer
+        reply = invoke(tool["name"], args)
+        generated.check_result(tool, reply)
         self.reader = next((pair for pair in available if self.contains(pair, invoke)), None)
-        if not self.reader:
+        if not self.reader and resources:
+            # Only follow links returned by this write and newly listed by the server.
+            added = resources() - before
+            links = [b.get("uri") for b in reply["content"] if b["type"] == "resource_link"]
+            for uri in links[:8]:
+                if uri in added and any(self.token in text for text in resources(uri)):
+                    self.uri = uri
+                    break
+        if not self.reader and not self.uri:
             raise ValueError("Write was not observable through a generated read")
-        print("Persistence baseline absent -> present", writer[0]["name"], self.reader[0]["name"],
+        print("Persistence baseline absent -> present", writer[0]["name"], self.read_method(),
               self.token, flush=True)
 
-    def reopen(self, invoke):
-        if not self.contains(self.reader, invoke):
+    def reopen(self, invoke, resources=None):
+        if not self.present(invoke, resources):
             raise ValueError("Persistent data missing after server restart")
         print("Persistence recovered after restart", self.token, flush=True)
 
-    def control(self, invoke):
-        if self.contains(self.reader, invoke):
+    def control(self, invoke, resources=None):
+        if self.uri and (resources is None or self.uri in resources()):
+            raise ValueError("Expected resource absent in fresh storage")
+        if not self.uri and self.present(invoke, resources):
             raise ValueError("Marker also visible in empty storage")
         print("Persistence negative control: absent in fresh storage", flush=True)
