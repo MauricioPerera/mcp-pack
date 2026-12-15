@@ -72,10 +72,21 @@ El verificador prepara `jsonschema==4.23.0` en su imagen de CI antes de aislar l
 
 Cada ejecutor, sin red y con datos desechables, arranca cuatro procesos sucesivos mediante `mcp serve`. Cada uno negocia MCP y enumera sus herramientas. Debe terminar con código cero antes del siguiente arranque.
 
-1. Comprueba que el marcador no está presente, lo escribe por `tools/call` y exige que una consulta lo devuelva.
-2. Con el mismo almacenamiento y otro directorio temporal, repite únicamente la consulta y exige recuperar el marcador.
-3. Con un almacenamiento nuevo, exige que la misma consulta deje de devolverlo.
-4. Vuelve al almacenamiento original en otro proceso y repite únicamente la lectura. Si falta el marcador inicial, se bloquea la publicación. El registro debe mostrar `PASS persistence` y `four clean processes`.
+1. [El generador de registros](automation/records.py) crea tres registros con marcadores aleatorios distintos. Comprueba la ausencia de cada marcador antes de escribirlo, crea los vínculos compatibles y guarda huellas SHA-256 del contenido recuperado.
+2. Reinicia el servidor con los mismos datos, vuelve a leer los tres registros y comprueba los vínculos y las huellas.
+3. Con almacenamiento vacío, exige que ninguno de los tres marcadores o recursos aparezca.
+4. Vuelve al almacenamiento original y repite las lecturas sin escribir. La pérdida o alteración de datos y vínculos bloquea la publicación.
+
+La prueba selecciona una modalidad según los esquemas y las anotaciones del catálogo, sin modelos ni configuración por servidor.
+
+| Modalidad | Comprobación |
+| --- | --- |
+| `directed` | Crea A → B y B → C. Comprueba los extremos, la dirección y la existencia de los tres nodos. |
+| `parent` | Usa el identificador devuelto por cada escritura como referencia al antecesor del siguiente registro. Comprueba las referencias en los datos recuperados. |
+| `shared-labels` | A y B comparten una etiqueta, B y C otra. Comprueba la pertenencia exacta de cada registro. Este caso acredita agrupación, sin afirmar que existan enlaces directos. |
+| `unavailable` | Comprueba los registros e informa de cero vínculos verificables. |
+
+Los registros de Actions muestran `Records write`, `Records restart`, `Records control` y `Records recovery`. Las huellas se comparan completas y se muestran abreviadas. Las respuestas con valores cambiantes o esquemas ambiguos pueden requerir revisión.
 
 Si la consulta solo devuelve metadatos, el verificador puede recuperar el texto por MCP. Solo sigue enlaces `resource_link` devueltos por la escritura y añadidos a `resources/list` en esa sesión. Exige encontrar el marcador en `resources/read` al escribir, al reiniciar y al recuperar el almacenamiento original. En el control negativo exige que el URI no aparezca en el catálogo vacío. El generador también reutiliza identificadores de salida con sufijos `Id` y `_id` en argumentos obligatorios del mismo nombre.
 
