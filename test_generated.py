@@ -14,6 +14,19 @@ def tool(properties, **extra):
 
 
 class GeneratedTests(unittest.TestCase):
+    def test_lookup_binds_generated_id(self):
+        read = tool({"record_id": {"type": "integer"}})
+        write = tool({}, name="write", annotations={"readOnlyHint": False,
+                     "destructiveHint": False, "openWorldHint": False})
+        calls = []
+
+        def invoke(name, args):
+            calls.append((name, args))
+            return {"content": [], "structuredContent": {"id": 57}}
+
+        exercise([read, write], invoke)
+        self.assertEqual(calls, [("write", {}), ("lookup", {"record_id": 57})])
+
     def test_nested(self):
         spec = tool({"a": {"$ref": "#/$defs/x"}, "b": {"enum": ["one", "two"]},
                      "c": {"type": "array", "items": {"const": 4}},

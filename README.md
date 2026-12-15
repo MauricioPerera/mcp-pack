@@ -59,7 +59,7 @@ En cada arquitectura, [el generador](automation/generated.py) usa el catálogo v
 
 1. Selecciona herramientas de solo lectura o declaradas a la vez no destructivas y sin interacción externa. Excluye operaciones marcadas como destructivas o abiertas al exterior, efectos sin especificar y algunos campos sensibles. Estas anotaciones las declara el servidor. La prueba se ejecuta sin acceso a la red, sin credenciales del publicador y en una copia desechable.
 2. Genera una entrada mínima y, para consultas, otra con campos opcionales. Usa constantes, valores predeterminados, ejemplos, enumeraciones, límites, tipos, formatos habituales y referencias locales. Descarta duplicados y argumentos que no cumplen `inputSchema`. El límite es de 32 llamadas positivas por sesión.
-3. Ejecuta `tools/call` por stdio. Un error, una respuesta mal formada o un `structuredContent` que incumple el `outputSchema` declarado bloquean la publicación. Además comprueba que el servidor rechace una herramienta inexistente.
+3. Aplaza consultas que requieren un identificador (`id` o `*_id`). Si una escritura devuelve un `id` en `structuredContent`, intenta reutilizarlo en consultas compatibles. Ejecuta `tools/call` por stdio. Un error, una respuesta mal formada o un `structuredContent` que incumple el `outputSchema` declarado bloquean la publicación. Además comprueba que el servidor rechace una herramienta inexistente.
 4. Revisa `GENERATED`, `SKIP` y `Generated functional coverage` en el registro de cada ejecutor. Si ninguna herramienta admite un ejemplo seguro, se ejecutan las comprobaciones de protocolo y la prueba negativa. En ese caso, la cobertura funcional positiva es cero.
 
 Un esquema puede aceptar argumentos sin sentido para el dominio. Una llamada que los rechace requiere revisar el registro. Pasar la prueba confirma el contrato probado y no garantiza la exactitud de un cálculo, el comportamiento con credenciales reales ni las integraciones externas.
@@ -92,7 +92,7 @@ La opción web requiere configurar una vez el [secreto de Actions](https://githu
 
 ### Qué URL funciona
 
-Admite proyectos autónomos que arranquen con stdio sin argumentos obligatorios ni credenciales. Detecta Go, Python con pyproject.toml y Node.js con package.json y un bin JS ya construido o un script build que lo genere. Requiere un único punto de entrada identificable. Para proyectos ambiguos, servidores que requieren secretos, repositorios privados o procesos de compilación especiales usa la construcción local con los parámetros adecuados. El flujo no decide si la licencia permite redistribuir el código.
+Admite proyectos autónomos que arranquen con stdio sin argumentos obligatorios ni credenciales. Detecta Go, Python con pyproject.toml o requirements.txt y Node.js con package.json y un bin JS ya construido o un script build que lo genere. Requiere un único punto de entrada identificable. Para proyectos ambiguos, servidores que requieren secretos, repositorios privados o procesos de compilación especiales usa la construcción local con los parámetros adecuados. El flujo no decide si la licencia permite redistribuir el código.
 
 ## Paquetes listos para Dot
 
@@ -170,7 +170,7 @@ curl -fsSL https://raw.githubusercontent.com/modelcontextprotocol/servers/2d18c2
 
 Usa `--arch amd64` si solo quieres Linux x86-64. Los paquetes publicados incluyen también ARM64. La construcción local comprueba la arquitectura del equipo que la ejecuta. La publicación automática exige ambas.
 
-- **Python** admite paquetes PyPI con versión exacta y ruedas compatibles con CPython 3.12, o proyectos pyproject.toml que produzcan una rueda universal. El punto de entrada se toma de console_scripts. Puedes indicar `--entry nombre` y repetir `--require` para acotar dependencias. Los proyectos fuente se construyen con uv build.
+- **Python** admite paquetes PyPI con versión exacta y ruedas compatibles con CPython 3.12, o proyectos pyproject.toml que produzcan una rueda universal. El punto de entrada se toma de console_scripts. Puedes indicar `--entry nombre` y repetir `--require` para acotar dependencias. Los proyectos con pyproject.toml se construyen con uv build. Si solo hay requirements.txt y un paquete en la raíz con __init__.py y __main__.py, el adaptador instala los requisitos en el artefacto e incluye el paquete para ejecutarlo como módulo.
 - **Node.js** admite paquetes npm con versión exacta y proyectos package.json con un campo bin. En las copias temporales de GitHub, si falta el archivo bin, el constructor instala las dependencias de desarrollo del subproyecto y ejecuta su script build una vez. Los proyectos locales se empaquetan con npm pack. Deben contener el JavaScript compilado y publicado. El constructor omite scripts de instalación y no compila extensiones nativas. Usa `--entry nombre` para elegir un bin entre varios.
 - Para directorios o repositorios GitHub, elige el proyecto con `--subdir` y el adaptador con `--adapter python` o `--adapter node` si la detección es ambigua. Un paquete de monorepo debe poder compilarse de forma independiente.
 - Las versiones transitivas resueltas se registran por arquitectura en manifest.json. Pueden cambiar en una reconstrucción. El manifiesto no sustituye un archivo de bloqueo. Verifica licencias y requisitos nativos de cada dependencia antes de publicar.
