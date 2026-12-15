@@ -266,5 +266,21 @@
     "description": "4 herramientas · Convierte unidades de longitud, peso y temperatura.",
     "descriptionVersion": "es-3",
     "task": "Examina el esquema de convert_length. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
+  },
+  {
+    "slug": "dot-mcp-demo",
+    "name": "Análisis de texto",
+    "url": "https://github.com/MauricioPerera/dot-mcp-demo",
+    "source": "https://github.com/MauricioPerera/dot-mcp-demo",
+    "commit": "5ba3eb07f4178cd95ebd114769dc41d67074c05f",
+    "language": "Go",
+    "demo": true,
+    "descriptionVersion": "es-3",
+    "tools": [
+      "text_stats",
+      "top_words"
+    ],
+    "description": "Cuenta palabras y detecta los términos más frecuentes de un texto.",
+    "task": "Usa text_stats y top_words con el texto «Luna, sol y luna»."
   }
 ]
