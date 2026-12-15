@@ -43,7 +43,128 @@ def latest(name):
 
 
 # Bump when the phrasing rules change to regenerate even unchanged packages.
-DESCRIPTION_VERSION = "es-1"
+DESCRIPTION_VERSION = "es-2"
+
+# Independent vocabularies: an action can be combined with any compatible object.
+ACTIONS = (
+    ("convert conversion transform convertir", "Convierte"),
+    ("translate translation traducir", "Traduce"),
+    ("search find lookup buscar", "Busca"), ("list enumerate listar", "Enumera"),
+    ("read get fetch consultar leer", "Consulta"), ("create insert crear", "Crea"),
+    ("update edit modify actualizar", "Actualiza"), ("delete remove eliminar", "Elimina"),
+    ("extract extraer", "Extrae"), ("summarize resumir", "Resume"),
+    ("validate verify validar", "Valida"), ("resize redimensionar", "Redimensiona"),
+    ("compare comparar", "Compara"), ("export exportar", "Exporta"),
+    ("import importar", "Importa"), ("generate generar", "Genera"),
+)
+OBJECTS = (
+    ("note notes nota notas", "notas"), ("file files archivo archivos", "archivos"),
+    ("document documents documento documentos", "documentos"),
+    ("event events evento eventos", "eventos"), ("task tasks tarea tareas", "tareas"),
+    ("record records registro registros", "registros"), ("message messages mensaje mensajes", "mensajes"),
+    ("issue issues", "incidencias"), ("image images imagen imagenes", "imágenes"),
+    ("text texto", "texto"), ("audio", "audio"), ("video videos", "vídeos"),
+    ("currency currencies divisa divisas", "divisas"), ("unit units unidad unidades", "unidades"),
+    ("format formats formato formatos", "formatos"), ("contact contacts", "contactos"),
+    ("time hora horario", "horarios"), ("date dates fecha fechas", "fechas"),
+    ("language languages idioma idiomas", "idiomas"), ("link links url urls", "enlaces"),
+)
+DIMENSIONS = (
+    ("length distance longitud distancia", "longitud"), ("weight peso", "peso"),
+    ("mass masa", "masa"), ("temperature temperatura", "temperatura"),
+    ("speed velocity velocidad", "velocidad"), ("area superficie", "superficie"),
+    ("volume volumen", "volumen"), ("energy energia", "energía"),
+    ("pressure presion", "presión"), ("duration duracion", "duración"),
+    ("angle angulo", "ángulo"), ("power potencia", "potencia"),
+)
+
+
+def tokens(identifier):
+    identifier = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", identifier)
+    identifier = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", identifier)
+    return re.findall("[a-z]+", identifier.lower())
+
+
+def labels(parts, vocabulary):
+    return [label for aliases, label in vocabulary if parts.intersection(aliases.split())]
+
+
+def join(items):
+    if len(items) == 1:
+        return items[0]
+    conjunction = " e " if items[-1].startswith(("i", "hi")) else " y "
+    return ", ".join(items[:-1]) + conjunction + items[-1]
+
+
+def paired_concepts(fields):
+    """Match the same concept in distinct source and destination fields."""
+    origins = {"from", "source", "input", "origen"}
+    targets = {"to", "target", "output", "destino"}
+    left, right = set(), set()
+    for field in fields:
+        if field & origins and not field & targets:
+            left.update(field - origins)
+        if field & targets and not field & origins:
+            right.update(field - targets)
+    return left & right
+
+
+def enum_dimensions(props):
+    terms = set()
+    for key, spec in props.items():
+        if not set(tokens(key)) & {"dimension", "quantity", "category", "magnitud"}:
+            continue
+        values = spec.get("enum") if isinstance(spec, dict) else None
+        if isinstance(values, list):
+            terms.update(t for value in values if isinstance(value, str) for t in tokens(value))
+    return labels(terms, DIMENSIONS)
+
+
+def purpose(tools):
+    """Infer action and object within each tool, then rank by independent support."""
+    groups = {}
+    for tool in tools:
+        parts = set(tokens(tool["name"]))
+        props = (tool.get("inputSchema") or {}).get("properties") or {}
+        fields = [set(tokens(key)) for key in props]
+        actions = labels(parts, ACTIONS)
+        pair = paired_concepts(fields)
+        if not actions and pair & {"unit", "unidad", "currency", "divisa", "timezone"}:
+            if any(f & {"value", "amount", "time", "valor", "cantidad"} for f in fields):
+                actions = ["Convierte"]
+        if len(actions) != 1:
+            continue
+        verb = actions[0]
+        objects = labels(parts, OBJECTS)
+        if not objects:
+            objects = labels(pair, OBJECTS)
+        if not objects:
+            ids = set().union(*(f for f in fields if "id" in f))
+            objects = labels(ids, OBJECTS)
+        family = ""
+        if verb == "Convierte":
+            dimensions = labels(parts, DIMENSIONS)
+            if pair & {"timezone"} or parts & {"timezone", "timezones"} or {"time", "zone"} <= parts:
+                objects = ["horarios entre zonas horarias"]
+            elif dimensions and (not objects or objects == ["unidades"]):
+                family, objects = "unidades de ", dimensions
+            elif "unidades" in objects:
+                dimensions = enum_dimensions(props)
+                if dimensions:
+                    family, objects = "unidades de ", dimensions
+        if not objects:
+            continue
+        support, nouns = groups.setdefault((verb, family), (set(), set()))
+        support.add(tool["name"])
+        nouns.update(objects)
+
+    if not groups:
+        return None
+    order = [label for _, label in ACTIONS]
+    verb, family = min(groups, key=lambda key: (-len(groups[key][0]), order.index(key[0]), key[1]))
+    nouns = groups[verb, family][1]
+    ordered = [label for _, label in DIMENSIONS if label in nouns] if family else sorted(nouns)
+    return verb + " " + family + join(ordered[:4])
 
 
 def spanish_description(tools):
@@ -59,9 +180,6 @@ def spanish_description(tools):
             if isinstance(spec, dict) and isinstance(spec.get("type"), str):
                 kinds.add(spec["type"])
 
-    def join(items):
-        return ", ".join(items[:-1]) + " y " + items[-1] if len(items) > 1 else items[0]
-
     # Require corroborating identifiers for broad capabilities.
     operations = []
     if len(names & {"add", "subtract", "multiply", "divide", "sum", "sqrt", "power"}) >= 2:
@@ -74,10 +192,6 @@ def spanish_description(tools):
         operations.append("operaciones con matrices")
     if operations:
         text = "Realiza " + join(operations)
-    elif names & {"convert_timezone", "convert_time_zone", "convert_timezones"}:
-        text = "Convierte horarios entre zonas horarias"
-    elif "convert_time" in names:
-        text = "Convierte horarios"
     elif {"graph", "relations"} <= words and words & {"read", "search"}:
         text = "Consulta entidades y relaciones en un grafo de conocimiento"
     elif "sequentialthinking" in names or {"sequential", "thinking"} <= words:
@@ -85,23 +199,8 @@ def spanish_description(tools):
     elif words & {"thought", "thoughts"} and "branch" in words:
         text = "Explora alternativas a partir de una idea"
     else:
-        verbs = (("search find", "Busca"), ("list", "Enumera"), ("read get", "Consulta"),
-                 ("create", "Crea"), ("update", "Actualiza"), ("delete", "Elimina"))
-        objects = (("note notes", "notas"), ("file files", "archivos"),
-                   ("document documents", "documentos"), ("event events", "eventos"),
-                   ("task tasks", "tareas"), ("record records", "registros"),
-                   ("message messages", "mensajes"), ("issue issues", "incidencias"))
-        matches = []
-        for name in names:
-            parts = set(re.findall("[a-z]+", name))
-            for i, (actions, verb) in enumerate(verbs):
-                if parts.intersection(actions.split()):
-                    for nouns, noun in objects:
-                        if parts.intersection(nouns.split()):
-                            matches.append((i, verb + " " + noun))
-        if matches:
-            text = min(matches)[1]
-        else:
+        text = purpose(tools)
+        if not text:
             types = [label for keys, label in (("string", "texto"), ("integer number", "números"),
                      ("boolean", "valores lógicos"), ("array", "listas"), ("object", "objetos"))
                      if kinds.intersection(keys.split())]

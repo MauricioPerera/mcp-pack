@@ -275,8 +275,11 @@ guarda site/catalog.json cuando cambia. Se puede regenerar con
 [La landing](https://mcp-pack.automators.work/#catalogo) consulta el JSON público al
 abrirse. Conserva los ejemplos personalizados y añade las fichas nuevas a Utilidades
 con una descripción y una tarea en español para Dot. La descripción se genera con
-reglas sobre los identificadores de las herramientas y los tipos de entrada de
-JSON Schema. Si la función es desconocida, se indican los tipos admitidos o se
+vocabularios independientes de acciones, objetos y magnitudes. Para cada herramienta
+se combinan el identificador, los campos de entrada y las opciones enumeradas de
+JSON Schema. Los pares de origen y destino deben compartir un concepto dentro
+de la misma herramienta. Se prioriza la acción con más herramientas distintas y
+se resumen hasta cuatro objetos. Si faltan indicios, se indican los tipos admitidos o se
 invita a consultar las operaciones en Dot. El texto de origen se ignora. Al cambiar
 las reglas, incrementa DESCRIPTION_VERSION para renovar las fichas existentes.
 La caché de GitHub puede añadir unos minutos. Si GitHub no responde, usa la copia

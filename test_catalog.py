@@ -60,6 +60,47 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(catalog.collect(rows), rows)
             generate.assert_called_once()
 
+    def test_group_capabilities_without_server_metadata(self):
+        tools = [{"name": name} for name in (
+            "v2.convertLength", "convert_weight", "convert-temperature", "list_units")]
+        expected = "4 herramientas · Convierte unidades de longitud, peso y temperatura."
+        self.assertEqual(catalog.spanish_description(tools), expected)
+        self.assertEqual(catalog.spanish_description(tools[::-1]), expected)
+
+    def test_schema_supports_opaque_names(self):
+        for concept, expected in [("Currency", "divisas"), ("Unit", "unidades"),
+                                  ("Timezone", "horarios entre zonas horarias")]:
+            props = {"source" + concept: {}, "target" + concept: {}, "amount": {}}
+            self.assertEqual(catalog.purpose([dict(name="op", inputSchema={"properties": props})]),
+                             "Convierte " + expected)
+
+    def test_schema_enum_and_unknown_labels(self):
+        props = {"from_unit": {}, "to_unit": {}, "value": {},
+                 "category": {"enum": ["speed", "pressure", "unknown"]}}
+        self.assertEqual(catalog.purpose([dict(name="x", inputSchema={"properties": props})]),
+                         "Convierte unidades de velocidad y presión")
+
+    def test_independent_actions_and_objects(self):
+        for names, expected in [
+                (["resizeImage", "listFiles"], "Enumera archivos"),
+                (["findDocuments", "searchMessages", "readFiles"], "Busca documentos y mensajes"),
+                (["exportImages"], "Exporta imágenes"),
+                (["validarArchivo"], "Valida archivos")]:
+            self.assertEqual(catalog.purpose([dict(name=name) for name in names]), expected)
+        self.assertEqual(catalog.purpose([dict(name="get", inputSchema={
+            "properties": {"contactId": {}}})]), "Consulta contactos")
+
+    def test_avoid_cross_tool_and_unrelated_field_matches(self):
+        self.assertIsNone(catalog.purpose([
+            dict(name="a", inputSchema={"properties": {"from_unit": {}, "value": {}}}),
+            dict(name="b", inputSchema={"properties": {"to_unit": {}, "value": {}}})]))
+        self.assertIsNone(catalog.purpose([dict(name="op", inputSchema={
+            "properties": {"sourceCurrency": {}, "targetUnit": {}, "value": {}}})]))
+        self.assertFalse(catalog.paired_concepts([{"from", "to", "unit"}]))
+        self.assertIsNone(catalog.purpose([dict(name="get_length"), dict(name="convert")]))
+        self.assertEqual(catalog.purpose([dict(name="convert_image", inputSchema={
+            "properties": {"maxLength": {}}})]), "Convierte imágenes")
+
     def test_pending(self):
         with patch.object(catalog, "github", return_value=[]):
             self.assertIsNone(catalog.latest("empty-dot"))
