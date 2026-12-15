@@ -132,19 +132,36 @@ def check_result(tool, reply):
 
 def exercise(tools, invoke):
     count = covered = 0
-    # Keep the advertised order: earlier calls may establish state for later ones.
-    for tool in tools:
+    # Defer record lookups until a writer can supply an ID, preserving other order.
+    def lookup(tool):
+        return ((tool.get("annotations") or {}).get("readOnlyHint") is True and
+                any(k == "id" or k.endswith("_id") for k in tool["inputSchema"].get("required", [])))
+
+    record_id = None
+    for tool in sorted(tools, key=lookup):
         name = tool["name"]
         if count >= LIMIT:
             print("SKIP", repr(name), "case limit")
             continue
         examples, reason = cases(tool)
+        if examples and lookup(tool) and record_id is not None:
+            required = tool["inputSchema"]["required"]
+            keys = [k for k in required if k == "id" or k.endswith("_id")]
+            if len(keys) == 1:
+                bound = {**examples[0], keys[0]: record_id}
+                if validator(tool["inputSchema"]).is_valid(bound):
+                    examples = [bound]
         if not examples:
             print("SKIP", repr(name), reason)
             continue
         for args in islice(examples, LIMIT - count):
             print("GENERATED", repr(name), "fields", sorted(args), flush=True)
-            check_result(tool, invoke(name, args))
+            result = invoke(name, args)
+            check_result(tool, result)
+            data = result.get("structuredContent")
+            if ((tool.get("annotations") or {}).get("readOnlyHint") is False
+                    and isinstance(data, dict) and type(data.get("id")) in (int, str)):
+                record_id = data["id"]
             count += 1
         covered += 1
     print(f"Generated functional coverage: {covered}/{len(tools)} tools, {count} calls", flush=True)

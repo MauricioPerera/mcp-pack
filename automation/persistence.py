@@ -23,7 +23,7 @@ def storage_variable(root, manifest, arch):
             prefix = str(PurePosixPath(script).parent) + "/"
         else:
             entry = archive.extractfile(script).read(8192)
-            module = re.search(rb"import_module\(['\"](\w+)", entry)
+            module = re.search(rb"(?:import_module|run_module)\(['\"](\w+)", entry)
             if not module:
                 return None
             prefix = "python/lib/python3.12/site-packages/" + module[1].decode()
@@ -73,7 +73,9 @@ def plan(tools, token):
         if not generated.validator(tool["inputSchema"]).is_valid(marked):
             continue
         if hints.get("readOnlyHint") is True:
-            readers.append((tool, marked))
+            # An invented record identifier cannot establish absence before creation.
+            if not any(k == "id" or k.endswith("_id") for k in tool["inputSchema"].get("required", [])):
+                readers.append((tool, marked))
         elif (writer is None and hints.get("readOnlyHint") is False and marked != args
               and hints.get("destructiveHint") is False and hints.get("openWorldHint") is False):
             writer = (tool, marked)

@@ -102,12 +102,23 @@ def choose(entries, entry):
     return entry, entries[entry]
 
 
+def python_modules(src):
+    return {p.name: p for p in src.iterdir()
+            if p.name.isidentifier() and not p.is_symlink()
+            and (p / "__main__.py").is_file() and (p / "__init__.py").is_file()}
+
+
 def python_server(opt, src, work, arch, tar, constraints):
+    module_path = None
     if opt.source.startswith("pypi:"):
         spec = opt.source[5:]
         if not re.fullmatch(r"[\w][\w.-]*==[\w.+-]+", spec):
             raise ValueError("Expected pypi:name==version")
         name = spec.split("==")[0]
+    elif not (src / "pyproject.toml").exists() and (src / "requirements.txt").is_file():
+        entry, module_path = choose(python_modules(src), opt.entry)
+        spec = str(src / "requirements.txt")
+        name = None
     else:
         subprocess.run(["uv", "build", "--wheel", "--out-dir", work, src], check=True)
         wheel, = work.glob("*-none-any.whl")
@@ -122,22 +133,29 @@ def python_server(opt, src, work, arch, tar, constraints):
         flags = ["--constraint", policy]
     subprocess.run(["uv", "pip", "install", "--target", deps, "--python-version", PYTHON,
                     "--python-platform", ARCH[arch][0] + "-manylinux_2_28",
-                    "--only-binary", ":all:", "--no-progress", *flags, spec, *opt.require], check=True)
+                    "--only-binary", ":all:", "--no-progress", *flags,
+                    *(["-r", spec] if module_path else [spec]), *opt.require], check=True)
     packages = {}
     entries = {}
     for dist in importlib.metadata.distributions(path=[str(deps)]):
         key = dist.metadata["Name"]
         packages[key] = dist.version
-        if re.sub("[-_.]+", "-", key.lower()) == re.sub("[-_.]+", "-", name.lower()):
+        if name and re.sub("[-_.]+", "-", key.lower()) == re.sub("[-_.]+", "-", name.lower()):
             entries = {ep.name: ep.value for ep in dist.entry_points if ep.group == "console_scripts"}
-    entry, function = choose(entries, opt.entry)
-    if not re.fullmatch(r"[\w.]+:[\w.]+", function):
-        raise ValueError("Expected module:callable")
-    module, attr = function.split(":")
-    script = (f"import importlib, sys\nsys.argv[0]={entry!r}\n"
-              f"target=importlib.import_module({module!r})\n"
-              f"for key in {attr!r}.split('.'): target=getattr(target,key)\n"
-              "sys.exit(target())\n")
+    if module_path:
+        if (deps / entry).exists():
+            raise ValueError("Module conflicts with installed dependency")
+        add_tree(tar, module_path, "python/lib/python3.12/site-packages/" + entry)
+        script = f"import runpy\nrunpy.run_module({entry!r}, run_name='__main__', alter_sys=True)\n"
+    else:
+        entry, function = choose(entries, opt.entry)
+        if not re.fullmatch(r"[\w.]+:[\w.]+", function):
+            raise ValueError("Expected module:callable")
+        module, attr = function.split(":")
+        script = (f"import importlib, sys\nsys.argv[0]={entry!r}\n"
+                  f"target=importlib.import_module({module!r})\n"
+                  f"for key in {attr!r}.split('.'): target=getattr(target,key)\n"
+                  "sys.exit(target())\n")
     shutil.rmtree(deps / "bin", ignore_errors=True)
     # Wheel installations can record a private builder path.
     for local_url in deps.glob("*.dist-info/direct_url.json"):

@@ -147,6 +147,8 @@ def build(opt, tmp, out):
             kind = "python"
         elif (src / "package.json").exists():
             kind = "node"
+        elif (src / "requirements.txt").is_file() and adapters.python_modules(src):
+            kind = "python"
     if kind:
         if src.is_dir():
             notices(src, out / "licenses", "server")
