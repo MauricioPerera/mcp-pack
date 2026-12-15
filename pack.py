@@ -1,7 +1,5 @@
-"""Package trusted Go, Python, Node.js or static ELF stdio servers. Builder only."""
+"""Author standard-library tools or package trusted Go, Python, Node.js and ELF servers."""
 import argparse
-import adapters
-import compat
 import platform
 import hashlib
 import json
@@ -16,6 +14,13 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
+if __name__ == "__main__" and sys.flags.isolated:
+    sys.path.insert(0, str(ROOT))
+
+import adapters
+import compat
+from authoring import accept, contract, project
+
 MACHINES = {"amd64": 62, "arm64": 183}
 
 
@@ -119,7 +124,7 @@ def build(opt, tmp, out):
     for folder in ("bin", "tools", "licenses"):
         (out / folder).mkdir()
     meta = dict(transport="stdio", args=opt.arg, architectures=opt.arch,
-                generator="mcp-pack/0.3.0")
+                generator="mcp-pack/0.4.0")
     src = Path(opt.source).resolve()
     if opt.source.startswith("https://"):
         if not re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+", opt.source):
@@ -138,6 +143,15 @@ def build(opt, tmp, out):
         notices(src, out / "licenses", "repository")
         src = sub
         meta["subdir"] = opt.subdir
+    if project.detect(src):
+        doc = project.prepare(src, out, meta, opt)
+        if (src / "LICENSE").is_file():
+            notices(src, out / "licenses", "server")
+        save(out / "manifest.json", meta)
+        finish(opt, out, src, meta, doc["tools"])
+        return
+    if opt.contract_sha256 is not None:
+        raise ValueError("--contract-sha256 requires an mcp-pack contract project")
     kind = opt.adapter
     if opt.source.startswith(("npm:", "pypi:")):
         kind = "python" if opt.source.startswith("pypi:") else "node"
@@ -192,9 +206,7 @@ def build(opt, tmp, out):
                 notices(Path(directory), out / "licenses", name)
                 modules[name] = version
     meta["modules"] = modules
-    shutil.copyfile(ROOT / "mcp", out / "mcp")
-    (out / "mcp").chmod(0o755)
-    write(out / ".gitattributes", "* -text\nbin/* binary")
+    launcher(out)
 
     def discover():
         save(out / "manifest.json", meta)
@@ -210,16 +222,40 @@ def build(opt, tmp, out):
         save(out / "manifest.json", meta)
     else:
         catalog = discover()
+    finish(opt, out, src, meta, catalog)
+
+
+def launcher(out):
+    shutil.copyfile(ROOT / "mcp", out / "mcp")
+    (out / "mcp").chmod(0o755)
+    write(out / ".gitattributes", "* -text\nbin/* binary")
+
+
+def acceptance(root, meta, catalog, pin):
+    digest = project.check_bundle(root, meta, catalog, pin)
+    if os.name == "nt":
+        print(probe(root, "accept"))
+    else:
+        accept.run(root, digest, bundle=True)
+
+
+def finish(opt, out, src, meta, catalog):
+    if "contractSha256" in meta:
+        launcher(out)
+        acceptance(out, meta, catalog, opt.contract_sha256)
     save(out / "catalog.json", catalog)
     wrappers(out, catalog)
+    instructions = ("Run sh mcp accept to replay the contract tests over stdio. "
+                    "See bin/capabilities.json for the frozen cases."
+                    if "contractSha256" in meta else "")
     write(out / "AGENTS.md", """# Run in Linux
 Use the included executables. Do not install packages, compile, mount or register anything.
 Run `sh mcp test` and `sh mcp list`. Inspect `sh mcp describe NAME` before calling a tool.
 Run only the requested operations using `sh mcp call NAME 'JSON_OBJECT'`.
-Report the actual output and errors. Do not run serve interactively.""")
+Report the actual output and errors. Do not run serve interactively.""" + ("\n" + instructions if instructions else ""))
     extra = ("Requires glibc 2.28+, an executable temporary directory and space for the unpacked runtime. "
              "Dependencies and their notices are inside the runtime archive. No global installation."
-             if kind else "")
+             if meta.get("adapter") else "")
     write(out / "README.md", f"""# {meta.get('entry', src.stem)} · Linux stdio
 
 Built with [mcp-pack](https://github.com/MauricioPerera/mcp-pack) from {meta['source']}.
@@ -233,14 +269,23 @@ The catalog snapshot and tools/ shortcuts reflect build time. The CLI discovers 
 Requires Linux ({', '.join(opt.arch)}), sh, dirname, uname and executable files.
 If download lost file permissions, run `chmod +x bin/*`. Check integrity with `sha256sum -c SHA256SUMS`.
 {extra}
-External service requirements of the original server still apply.""")
+External service requirements of the original server still apply.""" + ("\n" + instructions if instructions else ""))
     write(out / "SHA256SUMS", "\n".join(f"{v}  {k}" for k, v in checksums(out).items()))
     print(probe(out, "test"))
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(prog="mcp-pack")
     subs = parser.add_subparsers(dest="action", required=True)
+    init = subs.add_parser("init", help="Create a standard-library MCP project")
+    init.add_argument("directory", type=Path)
+    init.add_argument("--name", help="Server name (default: directory name)")
+    init.add_argument("--language", choices=["python"], default="python")
+    validate = subs.add_parser("validate", help="Check capabilities.json without running any implementation")
+    validate.add_argument("--digest", action="store_true", help="Print only the contract SHA-256")
+    test = subs.add_parser("test", help="Run source acceptance cases via MCP stdio")
+    for sub in (test, validate):
+        sub.add_argument("directory", type=Path, nargs="?", default=Path("."))
     publish = subs.add_parser("publish", help="Launch a new public GitHub Actions conversion")
     publish.add_argument("url", help="Public GitHub source URL")
     p = subs.add_parser("build")
@@ -258,8 +303,22 @@ def main():
     p.add_argument("--arg", action="append", default=[], help="server argument, repeatable")
     p.add_argument("--license", type=Path)
     p.add_argument("-o", "--output", type=Path, required=True)
-    subs.add_parser("verify").add_argument("bundle", type=Path)
+    verify = subs.add_parser("verify", help="Verify bundle integrity, stdio and any declared tests")
+    verify.add_argument("bundle", type=Path)
+    for sub in (validate, test, p, verify):
+        sub.add_argument("--contract-sha256", help="Require the exact SHA-256 from validate --digest")
     opt = parser.parse_args()
+    if opt.action == "init":
+        project.init(opt.directory, opt.name)
+        return
+    if opt.action == "validate":
+        doc, digest = contract.load(opt.directory, opt.contract_sha256)
+        print(digest if opt.digest else json.dumps({"ok": True, "contractSha256": digest,
+              "tools": len(doc["tools"]), "cases": len(doc["acceptance_tests"])}))
+        return
+    if opt.action == "test":
+        accept.run(opt.directory, opt.contract_sha256)
+        return
     if opt.action == "publish":
         from publish import launch
         launch(opt.url)
@@ -274,6 +333,10 @@ def main():
         if expected != actual:
             raise ValueError("Checksum mismatch")
         original = json.loads((root / "catalog.json").read_text(encoding="utf-8"))
+        meta = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+        if (opt.contract_sha256 is not None or "contractSha256" in meta or
+                (root / "bin" / "capabilities.json").exists()):
+            acceptance(root, meta, original, opt.contract_sha256)
         current = json.loads(probe(root, "catalog"))
         if sorted(t["name"] for t in original) != sorted(t["name"] for t in current):
             raise ValueError("Tool names differ from catalog")
@@ -282,8 +345,10 @@ def main():
     host = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine().lower(),
                                                       platform.machine().lower())
     opt.arch = sorted(dict.fromkeys(opt.arch or ["amd64", "arm64"]), key=lambda a: a != host)
+    if host not in opt.arch and os.name != "nt":
+        parser.error("include the local architecture to run the package before publishing it")
     out = opt.output.resolve()
-    if out.exists():
+    if opt.output.is_symlink() or out.exists():
         parser.error("output already exists")
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as name:
@@ -300,4 +365,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"mcp-pack: {exc}")

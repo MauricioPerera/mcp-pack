@@ -1,0 +1,14 @@
+{
+  "archives": {
+    "amd64": {
+      "sha256": "191b5188b42886fb8a14968d714571e8f3d1cef92ac7ad4c7e24cc4d0929b194",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260602/cpython-3.12.13%2B20260602-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+    },
+    "arm64": {
+      "sha256": "437c8514d7ebf42db9e989d73971ce49778fd466e5187d753c18234bbd28ad66",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260602/cpython-3.12.13%2B20260602-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz"
+    }
+  },
+  "go": "go1.26.4",
+  "python": "3.12.13"
+}

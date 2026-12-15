@@ -215,6 +215,14 @@ def verify(root, arch, work, profile):
     def cli(*args):
         return subprocess.check_output(cmd + list(args), cwd=root, env=env, timeout=90)
 
+    if "contractSha256" in manifest:
+        report = json.loads(cli("accept"))
+        if (report.get("ok") is not True or report.get("failed") != 0 or not report.get("passed")
+                or report["passed"] != manifest["acceptanceTests"]
+                or report["contractSha256"] != manifest["contractSha256"]):
+            raise ValueError("Declarative acceptance proof differs from manifest")
+        print("MCP acceptance", report, flush=True)
+
     names = cli("list").decode().splitlines()
     if len(names) != len(expected) or set(names) != set(expected):
         raise ValueError("CLI list mismatch")

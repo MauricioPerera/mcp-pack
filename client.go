@@ -108,7 +108,7 @@ func (c *client) run(args []string) error {
 		ServerInfo      object
 		Capabilities    map[string]raw
 	}
-	if err := c.rpc("initialize", object{"protocolVersion": "2025-11-25", "clientInfo": object{"name": "mcp-pack", "version": "0.3.0"}, "capabilities": object{}}, &init); err != nil {
+	if err := c.rpc("initialize", object{"protocolVersion": "2025-11-25", "clientInfo": object{"name": "mcp-pack", "version": "0.4.0"}, "capabilities": object{}}, &init); err != nil {
 		return err
 	}
 	switch init.ProtocolVersion {
@@ -191,7 +191,10 @@ func (c *client) run(args []string) error {
 	return nil
 }
 func run(args []string) error {
-	usage := "mcp test | list | catalog | search TEXT | describe TOOL | call TOOL [JSON|-] | serve"
+	if filepath.Base(os.Args[0]) == "mcp-pack-"+runtime.GOARCH {
+		return builder(args)
+	}
+	usage := "mcp test | accept | list | catalog | search TEXT | describe TOOL | call TOOL [JSON|-] | serve"
 	if len(args) == 0 || args[0] == "--help" {
 		fmt.Println(usage)
 		return nil
@@ -205,7 +208,7 @@ func run(args []string) error {
 		if len(args) != 2 {
 			return errors.New(usage)
 		}
-	case "serve", "list", "test", "catalog":
+	case "serve", "accept", "list", "test", "catalog":
 		if len(args) != 1 {
 			return errors.New(usage)
 		}
@@ -222,11 +225,18 @@ func run(args []string) error {
 		return err
 	}
 	var config struct {
-		Args            []string
-		Adapter, Script string
+		Args                            []string
+		Adapter, Script, ContractSHA256 string
 	}
 	if err := json.Unmarshal(manifest, &config); err != nil {
 		return err
+	}
+	contract := config.ContractSHA256 != ""
+	if contract && (config.Adapter != "python" || config.Script != "server.py" || len(config.Args) != 0) {
+		return errors.New("invalid contract manifest")
+	}
+	if args[0] == "accept" && !contract {
+		return errors.New("this bundle does not include declarative tests")
 	}
 	server := filepath.Join(root, "bin", "server-"+runtime.GOARCH)
 	if config.Adapter != "" {
@@ -245,14 +255,22 @@ func run(args []string) error {
 		switch config.Adapter {
 		case "python":
 			server = filepath.Join(dir, "python", "bin", "python3.12")
-			config.Args = append([]string{"-I", "-B", script}, config.Args...)
+			if contract {
+				entry := "server.py"
+				if args[0] == "accept" {
+					entry = "accept.py"
+				}
+				config.Args = []string{"-I", "-B", "-S", filepath.Join(root, "bin", entry)}
+			} else {
+				config.Args = append([]string{"-I", "-B", script}, config.Args...)
+			}
 		case "node":
 			server = filepath.Join(dir, "node")
 			config.Args = append([]string{script}, config.Args...)
 		default:
 			return errors.New("unknown runtime")
 		}
-		if args[0] == "serve" {
+		if args[0] == "serve" || args[0] == "accept" {
 			process := exec.Command(server, config.Args...)
 			process.Stdin, process.Stdout, process.Stderr = os.Stdin, os.Stdout, os.Stderr
 			return process.Run()
@@ -291,6 +309,10 @@ func run(args []string) error {
 }
 func main() {
 	if err := run(os.Args[1:]); err != nil {
+		var status *exec.ExitError
+		if errors.As(err, &status) {
+			os.Exit(status.ExitCode())
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

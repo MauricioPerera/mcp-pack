@@ -6,6 +6,26 @@ Convierte un servidor MCP por stdio en un directorio Linux listo para clonar y e
 
 **[Probar el paquete ya generado con Dot](https://github.com/MauricioPerera/mcp-time-portable)** · [Fuente de mcp-time](https://github.com/TheoBrigitte/mcp-time/tree/275571e41cb5da687c623df96023f292d18ca563)
 
+## Crear un MCP desde cero
+
+Dot puede definir una herramienta nueva en `capabilities.json`, fijar sus pruebas antes de programarla y escribir solo `implementation.py`. El kit incluye CPython y el cliente para Linux AMD64 y ARM64. Tras clonar el repositorio, todo el recorrido de creación con la biblioteca estándar funciona sin Internet, instalaciones, compilación ni registro MCP.
+
+**[Instrucciones para Dot](DOT.md)** · [Formato del contrato y ejemplo completo](AUTHORING.md)
+
+```sh
+sh mcp-pack init mi-mcp --language python
+# Sustituye el ejemplo en capabilities.json y conserva la huella fuera del proyecto.
+sh mcp-pack validate mi-mcp --digest > contrato.sha256
+HASH=$(cat contrato.sha256)
+# Implementa call(tool, args) y conserva las pruebas originales.
+sh mcp-pack test mi-mcp --contract-sha256 "$HASH"
+sh mcp-pack build mi-mcp -o mi-paquete --contract-sha256 "$HASH"
+sh mcp-pack verify mi-paquete --contract-sha256 "$HASH"
+(cd mi-paquete && sh mcp accept)
+```
+
+El contrato es opcional para servidores existentes. La conversión de proyectos con dependencias externas conserva los requisitos de construcción que se detallan más abajo.
+
 ## Publicar con una URL
 
 En Windows abre **Publicar.cmd** y pega la URL. También puedes ejecutar desde la raíz de mcp-pack:

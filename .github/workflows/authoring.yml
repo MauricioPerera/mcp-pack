@@ -1,0 +1,29 @@
+name: Test offline MCP authoring
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  offline:
+    name: Offline authoring on ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check contract validation and failure paths
+        run: python3 -B -m unittest test_authoring -v
+      - name: Create, test, package and use an MCP without network access
+        run: |
+          sudo unshare --net -- sudo -u "$(id -un)" -- env -i PATH=/usr/bin:/bin \
+            bash "$PWD/automation/authoring.sh"
+          git diff --exit-code
+          test -z "$(git status --porcelain)"
