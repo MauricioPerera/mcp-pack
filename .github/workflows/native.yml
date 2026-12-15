@@ -61,11 +61,7 @@ jobs:
       - name: Exercise known reference tools in one session
         if: >-
           inputs.source == 'https://github.com/modelcontextprotocol/servers' &&
-          ((inputs.subdir == 'src/time' &&
-            (inputs.revision == 'c8f8779f7769797ceb26c1e5dac58b045f6b51cd' ||
-             inputs.revision == '55eba5daa219984bba8a2923f5c66696fbd600e1')) ||
-           (inputs.subdir == 'src/sequentialthinking' &&
-            inputs.revision == '2d18c2308dfb2c751bc31498edfbefe103849b7c'))
+          (inputs.subdir == 'src/time' || inputs.subdir == 'src/sequentialthinking')
         run: timeout 240s python3 -I pack/test_portable.py bundle
       - name: Record native check
         env:

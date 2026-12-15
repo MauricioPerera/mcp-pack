@@ -63,7 +63,7 @@ class StageTests(unittest.TestCase):
             dest.mkdir()
             for sub in ("bin", "tools", "licenses"):
                 (src / sub).mkdir()
-            for name in ("mcp", "bin/client-amd64", "tools/hello", "README.md", "AGENTS.md"):
+            for name in ("mcp", "licenses/LICENSE", "bin/client-amd64", "tools/hello", "README.md", "AGENTS.md"):
                 (src / name).write_bytes(b"example")
             (src / "catalog.json").write_text('[{"name":"hello"}]')
             (src / "manifest.json").write_text(json.dumps(
@@ -81,6 +81,26 @@ class StageTests(unittest.TestCase):
             self.assertEqual((dest / "tools/hello").read_bytes(), b"example")
             with self.assertRaises(ValueError):
                 stage(src, dest, "test", "123")
+            (dest / ".github").mkdir()
+            (dest / "notes").write_bytes(b"keep")
+            (src / "tools/hello").rename(src / "tools/new")
+            (src / "manifest.json").write_text(json.dumps(
+                dict(transport="stdio", source="test", revision="456")))
+            (src / "SHA256SUMS").unlink()
+            (src / "SHA256SUMS").write_text("".join(
+                f"{v}  {k}\n" for k, v in checksums(src).items()))
+            (dest / "mcp").write_bytes(b"manual edit")
+            with self.assertRaisesRegex(ValueError, "integrity"):
+                stage(src, dest, "test", "456", "123", "")
+            self.assertTrue((dest / "tools/hello").exists())
+            (dest / "mcp").write_bytes(b"example")
+            with self.assertRaisesRegex(ValueError, "provenance"):
+                stage(src, dest, "test", "456", "stale", "")
+            stage(src, dest, "test", "456", "123", "")
+            self.assertFalse((dest / "tools/hello").exists())
+            self.assertTrue((dest / "tools/new").exists())
+            self.assertTrue((dest / ".github").exists())
+            self.assertEqual((dest / "notes").read_bytes(), b"keep")
 
 
 if __name__ == "__main__":

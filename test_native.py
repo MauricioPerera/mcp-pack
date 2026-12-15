@@ -11,7 +11,7 @@ class NativeTests(unittest.TestCase):
         workflow = publish.render("org/name", "a"*40, "", "b"*40)
         self.assertIn("native.yml@" + "b"*40, workflow)
         self.assertIn("TZ: UTC", workflow)
-        self.assertIn("needs: [build, validate]", workflow)
+        self.assertIn("needs: [check, build, validate]", workflow)
         self.assertIn("needs.validate.result == 'success'", workflow)
         self.assertEqual(workflow.count("needs.build.outputs.artifact_id"), 2)
         native = (Path(__file__).parent / ".github/workflows/native.yml").read_text(encoding="utf8")

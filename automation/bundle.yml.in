@@ -3,14 +3,47 @@ on:
   push:
     paths: ['.github/workflows/bundle.yml']
   workflow_dispatch:
+  schedule:
+    - cron: '17 */6 * * *'
 permissions:
   contents: read
 concurrency:
   group: mcp-pack
   cancel-in-progress: false
 jobs:
-  build:
+  check:
     if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.resolve.outputs.changed }}
+      revision: ${{ steps.resolve.outputs.revision }}
+      previous: ${{ steps.resolve.outputs.previous }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: published
+          sparse-checkout: /manifest.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: MauricioPerera/mcp-pack
+          ref: '@PACK_SHA@'
+          path: pack
+          persist-credentials: false
+      - id: resolve
+        env:
+          SOURCE: '@SOURCE@'
+          INITIAL: '@REVISION@'
+          SUBDIR: '@SUBDIR@'
+          BRANCH: '@BRANCH@'
+          GIT_TERMINAL_PROMPT: '0'
+        run: python3 -I pack/automation/upstream.py
+
+  build:
+    needs: check
+    if: needs.check.outputs.changed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -27,7 +60,7 @@ jobs:
           cache: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: '22'
+          node-version: '24.24.0'
           package-manager-cache: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
@@ -35,7 +68,7 @@ jobs:
       - name: Package pinned public source and test stdio
         env:
           SOURCE: '@SOURCE@'
-          REVISION: '@REVISION@'
+          REVISION: ${{ needs.check.outputs.revision }}
           SUBDIR: '@SUBDIR@'
           GIT_TERMINAL_PROMPT: '0'
           TZ: UTC
@@ -54,17 +87,17 @@ jobs:
           compression-level: 0
 
   validate:
-    needs: build
+    needs: [check, build]
     uses: MauricioPerera/mcp-pack/.github/workflows/native.yml@@PACK_SHA@
     with:
       artifact_id: ${{ needs.build.outputs.artifact_id }}
       pack_sha: '@PACK_SHA@'
       source: '@SOURCE@'
-      revision: '@REVISION@'
+      revision: ${{ needs.check.outputs.revision }}
       subdir: '@SUBDIR@'
 
   publish:
-    needs: [build, validate]
+    needs: [check, build, validate]
     if: success() && needs.build.result == 'success' && needs.validate.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -89,13 +122,15 @@ jobs:
       - name: Validate artifact without running it and publish to this repository
         env:
           SOURCE: '@SOURCE@'
-          REVISION: '@REVISION@'
+          REVISION: ${{ needs.check.outputs.revision }}
+          PREVIOUS: ${{ needs.check.outputs.previous }}
+          SUBDIR: '@SUBDIR@'
         run: |
           python3 -I pack/automation/stage.py incoming target
           cd target
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -f -- mcp bin tools licenses .gitattributes manifest.json catalog.json SHA256SUMS AGENTS.md README.md
+          git add -f -A -- mcp bin tools licenses .gitattributes manifest.json catalog.json SHA256SUMS AGENTS.md README.md
           git commit -m "Publish verified stdio bundle for $SOURCE at $REVISION"
           git push origin "HEAD:$GITHUB_REF"
           echo "Ready for Dot: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY" >> "$GITHUB_STEP_SUMMARY"

@@ -1,4 +1,4 @@
-"""Stage only a validated bundle in a fresh destination. Never import artifact code."""
+"""Stage only a validated bundle in a clean checkout. Never import artifact code."""
 import hashlib
 import json
 import os
@@ -11,14 +11,24 @@ FILES = {"manifest.json", "README.md", "AGENTS.md", "catalog.json",
          ".gitattributes", "SHA256SUMS", "mcp"}
 
 
-def stage(src, dest, source, revision):
-    if set(p.name for p in dest.iterdir()) - {".git", ".github"}:
-        raise ValueError("Refusing to replace existing content")
-    if set(p.name for p in src.iterdir()) != FILES | {"bin", "tools", "licenses"}:
+MANAGED = FILES | {"bin", "tools", "licenses"}
+
+
+def validate(src, source, revision, subdir, existing=False):
+    roots = set(p.name for p in src.iterdir())
+    if not MANAGED <= roots or (not existing and roots != MANAGED):
         raise ValueError("Unexpected bundle layout")
     sums = []
     files = []
-    for path in sorted(src.rglob("*")):
+    paths = []
+    for name in MANAGED:
+        root = src / name
+        if root.is_symlink() or root.is_file() != (name in FILES):
+            raise ValueError("Invalid managed root")
+        paths.append(root)
+        if root.is_dir():
+            paths.extend(root.rglob("*"))
+    for path in sorted(paths):
         rel = path.relative_to(src)
         if path.is_symlink() or any(s.startswith(".") and s != ".gitattributes"
                                     for s in rel.parts):
@@ -39,8 +49,23 @@ def stage(src, dest, source, revision):
     info = json.loads((src / "manifest.json").read_text())
     if info["source"] != source or info["revision"] != revision or info["transport"] != "stdio":
         raise ValueError("Unexpected provenance")
+    if subdir is not None and info.get("subdir", "") != subdir:
+        raise ValueError("Wrong source directory")
     if not json.loads((src / "catalog.json").read_text()):
         raise ValueError("No tools discovered")
+    return files
+
+
+def stage(src, dest, source, revision, previous="", subdir=None):
+    files = validate(src, source, revision, subdir)
+    if previous:
+        validate(dest, source, previous, subdir, existing=True)
+        # Only replace verified generated files in the disposable runner checkout.
+        for name in MANAGED - FILES:
+            shutil.rmtree(dest / name)
+            (dest / name).mkdir()
+    elif set(p.name for p in dest.iterdir()) - {".git", ".github"}:
+        raise ValueError("Refusing to replace existing content")
     for rel in files:
         target = dest / rel
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -51,4 +76,5 @@ def stage(src, dest, source, revision):
 
 
 if __name__ == "__main__":
-    stage(Path(sys.argv[1]), Path(sys.argv[2]), os.environ["SOURCE"], os.environ["REVISION"])
+    stage(Path(sys.argv[1]), Path(sys.argv[2]), os.environ["SOURCE"], os.environ["REVISION"],
+          os.getenv("PREVIOUS", ""), os.getenv("SUBDIR"))

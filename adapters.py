@@ -14,14 +14,14 @@ import urllib.request
 
 ARCH = {"amd64": ("x86_64", "x64"), "arm64": ("aarch64", "arm64")}
 PYTHON = "3.12.13"
-NODE = "22.24.0"
+NODE = "24.24.0"
 PY_SHA = {
     "amd64": "191b5188b42886fb8a14968d714571e8f3d1cef92ac7ad4c7e24cc4d0929b194",
     "arm64": "437c8514d7ebf42db9e989d73971ce49778fd466e5187d753c18234bbd28ad66",
 }
 NODE_SHA = {
-    "amd64": "vZYPlB3Ivt4JXaj4/JyQy3FOgL8BrEwEoNMhjDA5NgzfkuuoYq3alI41jqdAMjOXbTp1Uc4mLtkU4YJFeVkKIw==",
-    "arm64": "+QnrFxw9BR1/ucZqYz0vDhgTJ3twG6NC0w3zzOVRdeJvSGgE09t+FWRzTz2IRL2eNUkYx22WFoA28DKqe9mLHg==",
+    "amd64": "xYN4A7XAcYxmqIBttSk7fqc+bJzsZoID7vOkRt0Q15P21Sjc9NdoOQWk94YYs8LQNaCUhN7P0Kz0quC7Q6+/TA==",
+    "arm64": "pxQg6NSyNSbDkc/kp1M+AiVWL5piml+GwA7qVlho/cwdJ/7EHbxWGlyM4rnaDtsSN6opRIRQb3mt0tzoslDotQ==",
 }
 
 
@@ -38,7 +38,7 @@ def runtime(kind, arch, cache):
         digest = base64.b64decode(NODE_SHA[arch])
         algo = hashlib.sha512
     cache.mkdir(parents=True, exist_ok=True)
-    path = cache / f"{kind}-{arch}.tgz"
+    path = cache / (f"node-{NODE}-{arch}.tgz" if kind == "node" else f"{kind}-{arch}.tgz")
     if not path.exists():
         with urllib.request.urlopen(url, timeout=180) as response:
             data = response.read()

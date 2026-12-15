@@ -1,4 +1,4 @@
-"""Create a fresh public destination. Never execute the source on this machine."""
+"""Create or enable automatic updates for a public destination. Never execute the source on this machine."""
 import argparse
 import base64
 import json
@@ -37,11 +37,11 @@ def api(path, payload=None):
     return json.loads(subprocess.check_output(args, input=data))
 
 
-def render(repo, revision, subdir, pack_sha):
+def render(repo, revision, subdir, pack_sha, branch=""):
     template = (ROOT / "automation" / "bundle.yml.in").read_text(encoding="utf-8")
     return (template.replace("@SOURCE@", "https://github.com/" + repo)
             .replace("@REVISION@", revision).replace("@SUBDIR@", subdir)
-            .replace("@PACK_SHA@", pack_sha))
+            .replace("@PACK_SHA@", pack_sha).replace("@BRANCH@", branch))
 
 
 def launch(url):
@@ -53,10 +53,16 @@ def launch(url):
     pack_sha = os.environ.get("MCP_PACK_REVISION") or api(f"repos/{PACK}/commits/main")["sha"]
     if not all(re.fullmatch("[0-9a-f]{40}", s) for s in (revision, pack_sha)):
         raise ValueError("Invalid revision")
-    workflow = render(source, revision, subdir, pack_sha)
+    branch = ""
+    if ref and not re.fullmatch("[0-9a-fA-F]{7,40}", ref):
+        if any(
+                row["ref"] == "refs/heads/" + ref for row in
+                api(f"repos/{source}/git/matching-refs/heads/{ref}")):
+            branch = ref
+    workflow = render(source, revision, subdir, pack_sha, branch)
     name = (subdir or source).split("/")[-1][:70].rstrip(".") + "-dot"
     spec = {"name": name, "private": False,
-            "description": f"Portable MCP for Dot from {source} ({revision[:10]})"}
+            "description": f"Portable MCP for Dot from {source}"}
     try:
         dest = api("user/repos", spec)
     except subprocess.CalledProcessError as exc:
@@ -79,10 +85,46 @@ def launch(url):
                           f"Use {target} in Dot after publication succeeds.\n")
 
 
+def enable_updates(target):
+    if len(target.split("/")) != 2 or not all(SLUG.fullmatch(x) for x in target.split("/")):
+        raise ValueError("Expected OWNER/REPO")
+    base = f"repos/{target}/contents/"
+    path = base + ".github/workflows/bundle.yml"
+    current = api(path)
+    old = base64.b64decode(current["content"]).decode()
+    info = json.loads(base64.b64decode(api(base + "manifest.json")["content"]))
+    source, _, _ = parse_url(info["source"])
+    subdir = info.get("subdir", "")
+    if subdir and not all(SLUG.fullmatch(x) for x in subdir.split("/")):
+        raise ValueError("Invalid directory")
+    if (f"uses: {PACK}/.github/workflows/native.yml@" not in old or
+            f"SOURCE: 'https://github.com/{source}'" not in old or
+            f"SUBDIR: '{subdir}'" not in old or info["transport"] != "stdio"):
+        raise ValueError("Expected an existing mcp-pack native workflow and matching package")
+    pack_sha = api(f"repos/{PACK}/commits/main")["sha"]
+    if not all(re.fullmatch("[0-9a-f]{40}", x) for x in (info["revision"], pack_sha)):
+        raise ValueError("Invalid revision")
+    branch = re.search(r"^ +BRANCH: '([a-zA-Z0-9_.-]*)'$", old, re.M)
+    initial = re.search(r"^ +INITIAL: '([0-9a-f]{40})'$", old, re.M)
+    workflow = render(source, initial[1] if initial else info["revision"], subdir,
+                      pack_sha, branch[1] if branch else "")
+    if old != workflow:
+        api(path, {"message": "Enable verified in-place MCP updates with " + pack_sha[:12],
+                   "content": base64.b64encode(workflow.encode()).decode(), "sha": current["sha"]})
+    print(f"https://github.com/{target}/actions")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--enable-updates", metavar="OWNER/REPO")
     parser.add_argument("url", nargs="?", help="Public GitHub URL or /tree/REF/DIRECTORY")
     try:
-        launch(parser.parse_args().url or input("URL del servidor MCP en GitHub: "))
+        args = parser.parse_args()
+        if args.enable_updates:
+            if args.url:
+                parser.error("Choose either a source URL or --enable-updates")
+            enable_updates(args.enable_updates)
+        else:
+            launch(args.url or input("URL del servidor MCP en GitHub: "))
     except (ValueError, subprocess.CalledProcessError, FileNotFoundError) as exc:
         sys.exit(str(exc))
