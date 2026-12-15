@@ -51,9 +51,12 @@ def python_change(message, src, deps, requirements, previous):
     error = re.search(r"(?m)^ImportError: cannot import name '[\w]+' from '([\w.]+)'", message)
     if not error:
         error = re.search(r"(?m)^ModuleNotFoundError: No module named '(\w+\.[\w.]+)'", message)
-    if not error:
+    missing_handler = re.search(
+        r"(?m)^AttributeError: 'Server' object has no attribute '(?:list_tools|call_tool|"
+        r"list_resources|read_resource|list_prompts|get_prompt)'", message)
+    if not error and not missing_handler:
         return None
-    match = owner(deps, error[1])
+    match = owner(deps, error[1] if error else "mcp")
     if not match:
         return None
     name, version = match
@@ -63,6 +66,8 @@ def python_change(message, src, deps, requirements, previous):
     if not re.fullmatch(r"\d+\.\d+(?:\.\d+)?", version):
         return None
     locked = uv_pin(src, name)
+    if not error and (name != "mcp" or not locked):
+        return None
     major = int(version.split(".")[0])
     if locked and locked != version:
         target = int(locked.split(".")[0])

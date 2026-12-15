@@ -47,6 +47,17 @@ class CompatibilityTests(unittest.TestCase):
         self.assertEqual(self.calls, [{}, {"mcp": ">=1.0.0,<2"}, {"mcp": "==1.0.0"}])
         self.assertEqual(self.meta["resolution"]["attempts"], 3)
 
+    @patch("compat.uv_pin", return_value="1.2.0")
+    def test_server_handler_from_locked_sdk(self, _pin):
+        error = self.error("AttributeError: 'Server' object has no attribute 'list_tools'")
+        self.resolve(error, ["ok"])
+        self.assertEqual(self.calls, [{}, {"mcp": ">=1.2.0,<2"}])
+
+    def test_missing_handler_without_lock(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.resolve(self.error("AttributeError: 'Server' object has no attribute 'list_tools'"))
+        self.assertEqual(self.calls, [{}])
+
     def test_missing_lock(self):
         self.resolve(self.error(), ["ok"])
         self.assertEqual(self.calls, [{}, {"mcp": ">=1,<2"}])
