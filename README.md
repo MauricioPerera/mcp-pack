@@ -255,3 +255,25 @@ Cada orden CLI abre una sesión nueva de hasta 60 segundos. Los servidores con e
 Servidores MCP stdio con herramientas. Se admiten Go sin CGO, ELF estáticos, Python y Node.js bajo las condiciones anteriores. El paquete no proporciona servicios externos, credenciales, permisos especiales ni componentes del sistema requeridos por terceros. Los ejemplos de Python y Node.js usan glibc. Los servidores HTTP sin transporte stdio quedan fuera del alcance.
 
 La construcción, verificación y ejecución inician código de terceros con los permisos del proceso. Usa fuentes de confianza en entornos aislados. Revisa el catálogo, las licencias y el contenido antes de redistribuir. Los argumentos se guardan en texto plano en manifest.json. No incluyas secretos. Los hashes comprueban la integridad respecto del manifiesto local, no la identidad del editor.
+
+## Catálogo de la landing
+
+Al crear un destino público en MauricioPerera, publish.py solicita una ejecución de
+[Catálogo de MCP para Dot](https://github.com/MauricioPerera/mcp-pack/actions/workflows/catalog.yml).
+Espera hasta 20 minutos a que aparezca el commit de publicación. Cada 20 minutos
+otra ejecución recoge las actualizaciones y las conversiones más largas, incluso
+si el usuario que lanzó la conversión no tenía permiso para iniciar el flujo.
+GitHub puede retrasar los horarios programados.
+
+El índice lee los repositorios públicos activos con el nombre y la descripción
+que genera publish.py. Comprueba el commit de publicación, el manifiesto y los
+hashes de manifest.json y catalog.json sin ejecutar los paquetes. Agrupa por
+origen y subdirectorio, conservando los enlaces destacados. El flujo solo
+guarda site/catalog.json cuando cambia. Se puede regenerar con
+`python automation/catalog.py` y GitHub CLI autenticada.
+
+[La landing](https://mcp-pack.automators.work/#catalogo) consulta el JSON público al
+abrirse. Conserva los ejemplos personalizados y añade las fichas nuevas a Utilidades
+con la descripción original de una herramienta y una tarea en español para Dot.
+La caché de GitHub puede añadir unos minutos. Si GitHub no responde, usa la copia
+del último despliegue de Pages. No se necesitan modelos ni secretos de Cloudflare.

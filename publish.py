@@ -77,6 +77,13 @@ def launch(url):
         "message": f"Build {source} at {revision[:12]} using mcp-pack",
         "content": base64.b64encode(workflow.encode()).decode(),
     })
+    if dest["full_name"].split("/")[0] == PACK.split("/")[0]:
+        # A token without Actions write permission still benefits from the scheduled scan.
+        try:
+            subprocess.run(["gh", "workflow", "run", "catalog.yml", "--repo", PACK,
+                            "--ref", "main", "-f", "package=" + name], check=True, timeout=20)
+        except (subprocess.SubprocessError, OSError):
+            print("Catalog will refresh on the next scheduled scan.", file=sys.stderr)
     print("Actions:", target + "/actions")
     print("After the green check, give Dot this URL:", target)
     if "GITHUB_STEP_SUMMARY" in os.environ:

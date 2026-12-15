@@ -8,11 +8,37 @@ const entries=[
 ['Unconventional Thinking','Unconventional-thinking-dot','Memoria','Node.js','Explora alternativas a una idea y guarda las conexiones entre ellas.','Usa un HOME temporal nuevo fuera del repositorio para todas las llamadas. Crea un registro sobre cómo reducir el ruido en una oficina con generate_unreasonable_thought. Usa su ID y branch_thought para generar una alternativa opposite. Lee ambos recursos por resources/read en una sesión MCP por stdio y muestra los textos y su relación.','<path d="M6 18V7m0 9c8 0 12-2 12-9"/><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/>'],
 ['Análisis de texto','dot-mcp-demo','Utilidades','Go','Cuenta palabras y detecta los términos más frecuentes de un texto.','Usa text_stats y top_words con el texto «Luna, sol y luna». Devuelve el número de palabras y el término más frecuente con su conteo.','<path d="M4 8V5h16v3M12 5v14M8 19h8"/>']
 ];
+const featuredCount=entries.length;
+function escapeText(value){
+ return value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+}
 function render(filter){
  $('#cards').innerHTML=entries.map(([name,slug,group,lang,desc,,icon],i)=>filter==='Todas'||group===filter?
- `<article class="c${i}"><div class="top"><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${lang}</span><a aria-label="GitHub de ${name}" href="${root+slug}"><img alt="" width="19" src="github.svg"></a></div><h3>${name}</h3><p>${desc}</p><button data-open="${i}" aria-label="Ver prompt de ${name}">Ver prompt <span>→</span></button></article>`:'').join('');
+ `<article class="c${i}"><div class="top"><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${escapeText(lang)}</span><a aria-label="GitHub de ${escapeText(name)}" href="${root+slug}"><img alt="" width="19" src="github.svg"></a></div><h3>${escapeText(name)}</h3><p>${escapeText(desc)}</p><button data-open="${i}" aria-label="Ver prompt de ${escapeText(name)}">Ver prompt <span>→</span></button></article>`:'').join('');
 }
 render('Todas');
+async function loadCatalog(){
+ const remote='https://raw.githubusercontent.com/MauricioPerera/mcp-pack/main/site/catalog.json';
+ for(const url of [remote,'/catalog.json']){
+  try{
+   const response=await fetch(url,{signal:AbortSignal.timeout(5500)});
+   if(!response.ok)continue;
+   const rows=await response.json();
+   if(!Array.isArray(rows)||!rows.length)continue;
+   const known=new Set(entries.map(row=>row[1]));
+   const icon='<path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/>';
+   for(const row of rows){
+    if(!row||![row.slug,row.name,row.description,row.language,row.task].every(v=>typeof v==='string'&&v.length))continue;
+    if(!/^[A-Za-z0-9_][A-Za-z0-9_.-]*-dot(?:-[a-f0-9]{8})?$/.test(row.slug)||row.url!==root+row.slug||known.has(row.slug))continue;
+    entries.push([row.name,row.slug,'Utilidades',row.language,row.description,row.task,icon]);
+    known.add(row.slug);
+   }
+   render($('.filters [aria-pressed="true"]').textContent);
+   return;
+  }catch{ /* Try the snapshot bundled with Pages if GitHub is unavailable. */ }
+ }
+}
+loadCatalog();
 const dialog=$('#demo'), field=$('textarea');
 document.addEventListener('click',e=>{
  const opener=e.target.closest('[data-open]');
@@ -20,7 +46,7 @@ document.addEventListener('click',e=>{
   const [name,slug,,,,task]=entries[opener.dataset.open];
   $('#title').textContent=name;
   $('#repo').href=root+slug;
-  field.value=`En tu entorno Linux clona con git clone --depth 1 ${root+slug}.git en una carpeta nueva. Entra en ella y revisa AGENTS.md y el lanzador mcp. ${slug==='dot-mcp-demo'?'':'Verifica sha256sum --strict -c SHA256SUMS antes de ejecutar el paquete. '}No instales ni compiles nada ni cambies tu configuración MCP. Usa solo los ejecutables incluidos.\n\nEjecuta sh mcp test, sh mcp list y sh mcp describe para las herramientas necesarias. Haz llamadas reales a través del cliente incluido o por stdio.\n\n${task}\n\nInforma del resultado real y cualquier error. Si no puedes ejecutarlo, indícalo sin simular respuestas.`;
+  field.value=`En tu entorno Linux clona con git clone --depth 1 ${root+slug}.git en una carpeta nueva. Entra en ella y revisa AGENTS.md y el lanzador mcp. ${slug==='dot-mcp-demo'?'':'Verifica sha256sum --strict -c SHA256SUMS antes de ejecutar el paquete. '}No instales ni compiles nada ni cambies tu configuración MCP. Usa solo los ejecutables incluidos.\n\nEjecuta sh mcp test, sh mcp list y sh mcp describe para las herramientas necesarias. ${Number(opener.dataset.open)<featuredCount?'Haz llamadas reales a través del cliente incluido o por stdio.':'Respeta los límites de la prueba que sigue.'}\n\n${task}\n\nInforma del resultado real y cualquier error. Si no puedes ejecutarlo, indícalo sin simular respuestas.`;
   $('#status').textContent='';dialog.showModal();$('#close').focus();
  }
  if(e.target.closest('.filters button')){

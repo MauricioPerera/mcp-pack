@@ -1,0 +1,38 @@
+name: Catálogo de MCP para Dot
+on:
+  schedule:
+    - cron: '7,27,47 * * * *'
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Repositorio recién creado (opcional)
+        type: string
+        required: false
+permissions:
+  contents: write
+concurrency:
+  group: landing-catalog
+  cancel-in-progress: false
+jobs:
+  catalog:
+    if: github.repository == 'MauricioPerera/mcp-pack' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+      - name: Indexar publicaciones verificadas
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ${{ inputs.package }}
+        run: python3 -I automation/catalog.py --wait "$PACKAGE"
+      - name: Publicar únicamente los cambios del catálogo
+        run: |
+          git add -- site/catalog.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Refresh published MCP catalog"
+          git pull --rebase origin main
+          git push origin HEAD:main
