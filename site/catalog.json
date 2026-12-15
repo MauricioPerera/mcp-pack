@@ -55,6 +55,17 @@
     "task": "Examina el esquema de search_thoughts. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
   },
   {
+    "slug": "mcp-calculator-dot",
+    "url": "https://github.com/MauricioPerera/mcp-calculator-dot",
+    "commit": "27fe8d9e72142c2caff2f04be992cff92a16e9ee",
+    "source": "https://github.com/lulabs-org/mcp-calculator",
+    "subdir": "",
+    "name": "MCP Calculator",
+    "language": "Node.js",
+    "description": "101 herramientas · 执行两个数字的加法运算",
+    "task": "Examina el esquema de add. Usa un HOME temporal vacío y datos ficticios. Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento y muestra un ejemplo de argumentos sin ejecutarlo."
+  },
+  {
     "slug": "mcp-time-dot",
     "url": "https://github.com/MauricioPerera/mcp-time-dot",
     "commit": "d225e797d7fab1920b7fd11a1ddedc300f398667",
