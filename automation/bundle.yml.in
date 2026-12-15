@@ -38,6 +38,7 @@ jobs:
           REVISION: '@REVISION@'
           SUBDIR: '@SUBDIR@'
           GIT_TERMINAL_PROMPT: '0'
+          TZ: UTC
         run: |
           python3 pack.py build "$SOURCE" --ref "$REVISION" --subdir "$SUBDIR" -o dist/bundle
           python3 pack.py verify dist/bundle

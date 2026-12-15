@@ -29,6 +29,8 @@ jobs:
       - name: Unit tests
         run: python3 -m unittest test_compat test_publish test_node_source test_native
       - name: Convert the original failing revision without overrides
+        env:
+          TZ: UTC
         run: |
           python3 pack.py build https://github.com/modelcontextprotocol/servers \
             --ref c8f8779f7769797ceb26c1e5dac58b045f6b51cd --subdir src/time -o dist/legacy

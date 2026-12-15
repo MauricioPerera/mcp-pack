@@ -10,6 +10,7 @@ class NativeTests(unittest.TestCase):
     def test_template_requires_both_jobs_and_same_artifact(self):
         workflow = publish.render("org/name", "a"*40, "", "b"*40)
         self.assertIn("native.yml@" + "b"*40, workflow)
+        self.assertIn("TZ: UTC", workflow)
         self.assertIn("needs: [build, validate]", workflow)
         self.assertIn("needs.validate.result == 'success'", workflow)
         self.assertEqual(workflow.count("needs.build.outputs.artifact_id"), 2)
