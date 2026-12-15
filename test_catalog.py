@@ -47,4 +47,3 @@ class CatalogTests(unittest.TestCase):
             rows = catalog.collect([dict(slug="other-dot", commit="old")])
             self.assertEqual([r["slug"] for r in rows], ["time-dot-b3573f3b", "other-dot"])
             self.assertEqual(catalog.collect(rows), rows)
-

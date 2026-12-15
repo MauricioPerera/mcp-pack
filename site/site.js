@@ -18,7 +18,7 @@ function render(filter){
 }
 render('Todas');
 async function loadCatalog(){
- const remote='https://raw.githubusercontent.com/MauricioPerera/mcp-pack/main/site/catalog.json';
+ const remote='https://raw.githubusercontent.com/MauricioPerera/mcp-pack/refs/heads/main/site/catalog.json';
  for(const url of [remote,'/catalog.json']){
   try{
    const response=await fetch(url,{signal:AbortSignal.timeout(5500)});
