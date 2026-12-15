@@ -1,6 +1,8 @@
 """Package trusted Go, Python, Node.js or static ELF stdio servers. Builder only."""
 import argparse
 import adapters
+import compat
+import platform
 import hashlib
 import json
 import os
@@ -81,7 +83,12 @@ def probe(bundle, *args):
     cmd = ["sh", "mcp", *args]
     if os.name == "nt":
         cmd = ["wsl.exe", "-d", os.getenv("MCP_PACK_WSL", "Ubuntu"), "--exec", *cmd]
-    return run(*cmd, cwd=bundle)
+    process = subprocess.run(cmd, cwd=bundle, text=True, encoding="utf-8", errors="replace",
+                             capture_output=True)
+    if process.stderr:
+        print(process.stderr, file=sys.stderr, end="")
+    process.check_returncode()
+    return process.stdout.strip()
 
 
 def wrappers(bundle, tools):
@@ -112,7 +119,7 @@ def build(opt, tmp, out):
     for folder in ("bin", "tools", "licenses"):
         (out / folder).mkdir()
     meta = dict(transport="stdio", args=opt.arg, architectures=opt.arch,
-                generator="mcp-pack/0.2.0")
+                generator="mcp-pack/0.3.0")
     src = Path(opt.source).resolve()
     if opt.source.startswith("https://"):
         if not re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+", opt.source):
@@ -160,7 +167,6 @@ def build(opt, tmp, out):
         print("Building Linux", arch, flush=True)
         compile_go(ROOT, ".", arch, out / "bin" / ("client-" + arch))
         if kind:
-            adapters.package(opt, src, tmp, out, meta, arch, kind)
             continue
         server = out / "bin" / ("server-" + arch)
         if src.is_file():
@@ -184,12 +190,24 @@ def build(opt, tmp, out):
                 notices(Path(directory), out / "licenses", name)
                 modules[name] = version
     meta["modules"] = modules
-    save(out / "manifest.json", meta)
     shutil.copyfile(ROOT / "mcp", out / "mcp")
     (out / "mcp").chmod(0o755)
     write(out / ".gitattributes", "* -text\nbin/* binary")
-    print("Discovering tools over stdio", flush=True)
-    catalog = json.loads(probe(out, "catalog"))
+
+    def discover():
+        save(out / "manifest.json", meta)
+        print("Discovering tools over stdio", flush=True)
+        return json.loads(probe(out, "catalog"))
+
+    if kind:
+        def build_packages(work, constraints):
+            for arch in opt.arch:
+                adapters.package(opt, src, work, out, meta, arch, kind, constraints)
+
+        catalog = compat.resolve(opt, src, tmp, meta, kind, build_packages, discover)
+        save(out / "manifest.json", meta)
+    else:
+        catalog = discover()
     save(out / "catalog.json", catalog)
     wrappers(out, catalog)
     write(out / "AGENTS.md", """# Run in Linux
@@ -230,6 +248,8 @@ def main():
     p.add_argument("--subdir", help="Project directory inside the repository")
     p.add_argument("--adapter", choices=["python", "node"])
     p.add_argument("--entry", help="Python console script or npm bin name")
+    p.add_argument("--retries", type=int, choices=range(3), default=2,
+                   help="Maximum automatic dependency recovery attempts (default 2)")
     p.add_argument("--require", action="append", default=[], help="Additional Python requirement")
     p.add_argument("--cache", type=Path, default=Path.home() / ".cache" / "mcp-pack")
     p.add_argument("--arch", action="append", choices=MACHINES)
@@ -257,7 +277,9 @@ def main():
             raise ValueError("Tool names differ from catalog")
         print(probe(root, "test"))
         return
-    opt.arch = opt.arch or ["amd64", "arm64"]
+    host = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine().lower(),
+                                                      platform.machine().lower())
+    opt.arch = sorted(dict.fromkeys(opt.arch or ["amd64", "arm64"]), key=lambda a: a != host)
     out = opt.output.resolve()
     if out.exists():
         parser.error("output already exists")

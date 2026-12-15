@@ -108,7 +108,7 @@ func (c *client) run(args []string) error {
 		ServerInfo      object
 		Capabilities    map[string]raw
 	}
-	if err := c.rpc("initialize", object{"protocolVersion": "2025-11-25", "clientInfo": object{"name": "mcp-pack", "version": "0.2.0"}, "capabilities": object{}}, &init); err != nil {
+	if err := c.rpc("initialize", object{"protocolVersion": "2025-11-25", "clientInfo": object{"name": "mcp-pack", "version": "0.3.0"}, "capabilities": object{}}, &init); err != nil {
 		return err
 	}
 	switch init.ProtocolVersion {

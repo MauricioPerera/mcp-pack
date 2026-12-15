@@ -1,0 +1,43 @@
+name: Dependency recovery regression
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  legacy-time:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.26.4'
+          cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          enable-cache: false
+      - name: Unit tests
+        run: python3 -m unittest test_compat test_publish test_node_source
+      - name: Convert the original failing revision without overrides
+        run: |
+          python3 pack.py build https://github.com/modelcontextprotocol/servers \
+            --ref c8f8779f7769797ceb26c1e5dac58b045f6b51cd --subdir src/time -o dist/legacy
+          python3 pack.py verify dist/legacy
+      - name: Check evidence, selected versions and two stdio calls
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          m = json.loads(pathlib.Path("dist/legacy/manifest.json").read_text())
+          assert m["revision"] == "c8f8779f7769797ceb26c1e5dac58b045f6b51cd"
+          report = m["resolution"]
+          print(json.dumps(report))
+          assert 2 <= report["attempts"] <= 3
+          assert report["changes"][0]["package"] == "mcp"
+          for arch in ("amd64", "arm64"):
+              installed = m["dependencies"][arch]["mcp"]
+              print(arch, installed)
+              assert installed.startswith("1.")
+          PY
+          python3 test_portable.py dist/legacy

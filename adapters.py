@@ -102,7 +102,7 @@ def choose(entries, entry):
     return entry, entries[entry]
 
 
-def python_server(opt, src, work, arch, tar):
+def python_server(opt, src, work, arch, tar, constraints):
     if opt.source.startswith("pypi:"):
         spec = opt.source[5:]
         if not re.fullmatch(r"[\w][\w.-]*==[\w.+-]+", spec):
@@ -114,9 +114,15 @@ def python_server(opt, src, work, arch, tar):
         name = wheel.name.split("-")[0]
         spec = str(wheel)
     deps = work / "deps"
+    flags = []
+    if constraints:
+        policy = work / "compatibility.txt"
+        policy.write_text("".join(f"{k}{v}\n" for k, v in sorted(constraints.items())),
+                          encoding="utf-8")
+        flags = ["--constraint", policy]
     subprocess.run(["uv", "pip", "install", "--target", deps, "--python-version", PYTHON,
                     "--python-platform", ARCH[arch][0] + "-manylinux_2_28",
-                    "--only-binary", ":all:", "--no-progress", spec, *opt.require], check=True)
+                    "--only-binary", ":all:", "--no-progress", *flags, spec, *opt.require], check=True)
     packages = {}
     entries = {}
     for dist in importlib.metadata.distributions(path=[str(deps)]):
@@ -164,7 +170,7 @@ def prepare_node_source(src, entry):
         raise ValueError("npm build did not produce the declared CLI entry point")
 
 
-def node_server(opt, src, work, arch, tar):
+def node_server(opt, src, work, arch, tar, constraints):
     npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
     if not npm:
         raise ValueError("npm required on builder")
@@ -184,7 +190,8 @@ def node_server(opt, src, work, arch, tar):
     (work / "package.json").write_text('{"private":true}', encoding="utf-8")
     subprocess.run([npm, "install", "--prefix", work, "--os=linux",
                     "--cpu=" + ARCH[arch][1], "--libc=glibc", "--ignore-scripts",
-                    "--omit=dev", "--no-audit", "--no-fund", "--save-exact", spec],
+                    "--omit=dev", "--no-audit", "--no-fund", "--save-exact", spec,
+                    *(f"{name}@{pin}" for name, pin in sorted(constraints.items()))],
                    cwd=work, check=True)
     deps = work / "node_modules"
     server = deps / name
@@ -203,14 +210,14 @@ def node_server(opt, src, work, arch, tar):
     return entry, start.relative_to(work).as_posix(), packages
 
 
-def package(opt, src, tmp, out, meta, arch, kind):
+def package(opt, src, tmp, out, meta, arch, kind, constraints):
     work = tmp / ("deps-" + arch)
     work.mkdir()
     archive, url = runtime(kind, arch, opt.cache.resolve())
     with tarfile.open(out / "bin" / f"runtime-{arch}.tar.gz", "w:gz", compresslevel=5) as tar:
         add_runtime(tar, kind, archive, out / "licenses")
         builder = python_server if kind == "python" else node_server
-        entry, script, deps = builder(opt, src, work, arch, tar)
+        entry, script, deps = builder(opt, src, work, arch, tar, constraints)
     if meta.get("script", script) != script:
         raise ValueError("Architecture-specific entry point mismatch")
     meta.update(adapter=kind, entry=entry, script=script,
