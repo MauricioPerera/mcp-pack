@@ -1,5 +1,7 @@
 # mcp-pack
 
+[Explorar herramientas y copiar prompts para Dot](https://remote.automators.work/) · [Código de la página](site/)
+
 Convierte un servidor MCP por stdio en un directorio Linux listo para clonar y ejecutar. El cliente incluido habla JSON-RPC por tuberías con el **servidor original**. No replica sus funciones. Sin FUSE ni instalación en destino.
 
 **[Probar el paquete ya generado con Dot](https://github.com/MauricioPerera/mcp-time-portable)** · [Fuente de mcp-time](https://github.com/TheoBrigitte/mcp-time/tree/275571e41cb5da687c623df96023f292d18ca563)

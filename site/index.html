@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>mcp-pack · Herramientas MCP desde GitHub para Dot y otros agentes</title>
+<meta name="description" content="Copia un prompt y deja que Dot use herramientas MCP desde GitHub. Seis paquetes para Linux con todo incluido, sin instalar dependencias ni configurar el agente.">
+<meta name="theme-color" content="#faf9f5">
+<link rel="canonical" href="https://remote.automators.work/">
+<link rel="icon" href="/mark.svg">
+<link rel="preload" href="/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<script defer src="/site.js"></script>
+</head>
+<body>
+<header><div class="wrap bar">
+<a class="logo" href="./"><img src="mark.svg" width="32" alt="">mcp-pack</a>
+<nav id="nav"><a href="#catalogo">Herramientas</a><a href="#guia">Cómo funciona</a><a href="#preguntas">Preguntas</a></nav>
+<a class="btn git" href="https://github.com/MauricioPerera/mcp-pack"><img src="github.svg" width="19" alt="">GitHub <span aria-hidden="true">↗</span></a>
+<button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menú">☰</button>
+</div></header>
+<main>
+<section class="hero wrap">
+<div><div class="tag"><span></span> MCP PORTÁTIL PARA AGENTES</div>
+<h1>De GitHub<br> a tu <em>agente.</em></h1>
+<p>Dale a Dot una URL y una tarea. Tu agente clona el repositorio y usa las herramientas MCP sin instalar paquetes ni cambiar su configuración.</p>
+<div class="actions"><a class="btn blue" href="#catalogo">Ver herramientas <span aria-hidden="true">↓</span></a><button class="btn" data-open="0"><span class="terminal" aria-hidden="true">›_</span> Probar con Dot</button></div>
+<div class="compat"><span>Linux AMD64 / ARM64</span><span>Sin FUSE</span><span>Uso offline¹</span></div></div>
+<img class="art" width="600" height="466" src="package.svg" alt="Un paquete MCP viaja de GitHub a un agente">
+</section>
+<section id="catalogo"><div class="wrap">
+<div class="kicker">01 / CATÁLOGO</div>
+<div class="line"><h2>Herramientas listas para usar</h2><div class="filters" role="group" aria-label="Filtrar herramientas"><button aria-pressed="true">Todas</button><button aria-pressed="false">Memoria</button><button aria-pressed="false">Utilidades</button></div></div>
+<div class="cards" id="cards"></div>
+<noscript>Consulta los <a href="https://github.com/MauricioPerera/mcp-pack">paquetes en GitHub</a> o activa JavaScript para copiar prompts.</noscript>
+<p class="note">¹ Estos ejemplos funcionan sin Internet después de clonar el repositorio. El agente necesita Git, una consola Linux con glibc y permiso para ejecutar archivos.</p>
+</div></section>
+<section id="guia" class="wrap">
+<div class="kicker">02 / CÓMO FUNCIONA</div>
+<h2>De una URL a una tarea resuelta</h2>
+<div class="steps">
+<div><b>01</b><h3>Elige una herramienta</h3><p>Abre el ejemplo y adapta la tarea. El prompt ya incluye la URL del paquete y las instrucciones de uso.</p></div>
+<div><b>02</b><h3>Pega el prompt en Dot</h3><p>Dot clona el repositorio en su entorno Linux, revisa la integridad de los archivos y descubre las herramientas disponibles.</p></div>
+<div><b>03</b><h3>Recibe el resultado</h3><p>El cliente incluido habla con el servidor MCP por stdio. La tarea se ejecuta donde trabaja tu agente.</p></div>
+</div>
+<div class="build"><div><h3>¿Quieres empaquetar tu propio MCP?</h3><p>mcp-pack convierte servidores compatibles de Python, Node.js y Go. GitHub Actions prueba cada actualización sin red en AMD64 y ARM64 antes de publicarla.</p></div><a class="btn" href="https://github.com/MauricioPerera/mcp-pack#publicar-con-una-url">Ver el convertidor ↗</a></div>
+</section>
+<section id="preguntas"><div class="wrap faq">
+<div><div class="kicker">03 / PREGUNTAS</div><h2>Antes de empezar</h2></div>
+<div>
+<details><summary>¿Funciona con otros agentes?</summary><p>Sí, si pueden clonar desde GitHub y ejecutar comandos en Linux AMD64 o ARM64 con glibc. Un chat sin acceso a una consola no puede ejecutar estos paquetes.</p></details>
+<details><summary>¿Tengo que registrar un servidor MCP?</summary><p>No. GitHub aloja los archivos. El agente arranca el servidor localmente y se comunica por entrada y salida estándar. La URL sirve para clonar el paquete.</p></details>
+<details><summary>¿Dónde se guardan mis datos?</summary><p>En el entorno del agente. Los ejemplos con memoria usan una carpeta de prueba aislada. Para conservar datos al cerrar la nube necesitas un volumen persistente y reutilizar la misma ruta.</p></details>
+<details><summary>¿Qué debo revisar antes de ejecutar un paquete?</summary><p>Comprueba el autor, el código, la revisión y los permisos. Los hashes ayudan a detectar cambios en los archivos. Usa repositorios de confianza, un entorno aislado y datos de prueba.</p></details>
+</div></div></section>
+</main>
+<footer><div class="wrap bar"><a class="logo" href="./"><img src="mark.svg" width="25" alt="">mcp-pack</a><span>Automators</span><a href="https://github.com/MauricioPerera/mcp-pack">Código en GitHub ↗</a></div></footer>
+<dialog id="demo" aria-labelledby="title"><button id="close" aria-label="Cerrar">×</button><div class="kicker">PROMPT PARA DOT</div><h2 id="title"></h2><p>Edita la tarea si quieres y pega el texto en tu agente.</p><textarea aria-label="Prompt editable" spellcheck="false"></textarea><div class="actions"><button class="btn blue" id="copy">Copiar prompt</button><a id="repo" class="btn">Repositorio ↗</a></div><div role="status" id="status"></div></dialog>
+</body></html>
