@@ -128,6 +128,7 @@ def build(opt, tmp, out):
         sub = (src / opt.subdir).resolve()
         if not sub.is_relative_to(src) or not sub.is_dir():
             raise ValueError("Invalid project subdirectory")
+        notices(src, out / "licenses", "repository")
         src = sub
         meta["subdir"] = opt.subdir
     kind = opt.adapter
@@ -142,6 +143,8 @@ def build(opt, tmp, out):
     if kind:
         if src.is_dir():
             notices(src, out / "licenses", "server")
+            if kind == "node" and opt.source.startswith("https://"):
+                adapters.prepare_node_source(src, opt.entry)
     elif src.is_dir() and (src / "go.mod").exists():
         meta["package"] = opt.package or discover_package(src)
         if meta["package"] != "." and not re.fullmatch(r"\./[\w./-]+", meta["package"]):

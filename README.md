@@ -27,7 +27,7 @@ La opción web requiere configurar una vez el [secreto de Actions](https://githu
 
 ### Qué URL funciona
 
-Admite proyectos autónomos que arranquen con stdio sin argumentos obligatorios ni credenciales. Detecta Go, Python con pyproject.toml y Node.js con package.json y un bin JS ya construido. Requiere un único punto de entrada identificable. Para proyectos ambiguos, servidores que requieren secretos, repositorios privados o procesos de compilación especiales usa la construcción local con los parámetros adecuados. El flujo no decide si la licencia permite redistribuir el código.
+Admite proyectos autónomos que arranquen con stdio sin argumentos obligatorios ni credenciales. Detecta Go, Python con pyproject.toml y Node.js con package.json y un bin JS ya construido o un script build que lo genere. Requiere un único punto de entrada identificable. Para proyectos ambiguos, servidores que requieren secretos, repositorios privados o procesos de compilación especiales usa la construcción local con los parámetros adecuados. El flujo no decide si la licencia permite redistribuir el código.
 
 ## Paquetes listos para Dot
 
@@ -106,7 +106,7 @@ curl -fsSL https://raw.githubusercontent.com/modelcontextprotocol/servers/2d18c2
 Usa `--arch amd64` si solo quieres Linux x86-64. Los paquetes publicados incluyen también ARM64. El protocolo y las herramientas se comprueban sobre la arquitectura del equipo que ejecuta la prueba.
 
 - **Python** admite paquetes PyPI con versión exacta y ruedas compatibles con CPython 3.12, o proyectos pyproject.toml que produzcan una rueda universal. El punto de entrada se toma de console_scripts. Puedes indicar `--entry nombre` y repetir `--require` para acotar dependencias. Los proyectos fuente se construyen con uv build.
-- **Node.js** admite paquetes npm con versión exacta y proyectos package.json con un campo bin. Los proyectos locales se empaquetan con npm pack. Deben contener el JavaScript compilado y publicado. El constructor omite scripts de instalación y no compila extensiones nativas. Usa `--entry nombre` para elegir un bin entre varios.
+- **Node.js** admite paquetes npm con versión exacta y proyectos package.json con un campo bin. En las copias temporales de GitHub, si falta el archivo bin, el constructor instala las dependencias de desarrollo del subproyecto y ejecuta su script build una vez. Los proyectos locales se empaquetan con npm pack. Deben contener el JavaScript compilado y publicado. El constructor omite scripts de instalación y no compila extensiones nativas. Usa `--entry nombre` para elegir un bin entre varios.
 - Para directorios o repositorios GitHub, elige el proyecto con `--subdir` y el adaptador con `--adapter python` o `--adapter node` si la detección es ambigua. Un paquete de monorepo debe poder compilarse de forma independiente.
 - Las versiones transitivas resueltas se registran por arquitectura en manifest.json. Pueden cambiar en una reconstrucción. El manifiesto no sustituye un archivo de bloqueo. Verifica licencias y requisitos nativos de cada dependencia antes de publicar.
 

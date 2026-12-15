@@ -141,6 +141,29 @@ def python_server(opt, src, work, arch, tar):
     return entry, "entry.py", packages
 
 
+def prepare_node_source(src, entry):
+    """Build missing CLI output once, only in the disposable GitHub checkout."""
+    config = json.loads((src / "package.json").read_text(encoding="utf-8"))
+    entries = config.get("bin", {})
+    if isinstance(entries, str):
+        entries = {config["name"].split("/")[-1]: entries}
+    _, target = choose(entries, entry)
+    if (src / target).is_file():
+        return
+    if not config.get("scripts", {}).get("build"):
+        raise ValueError("Missing Node entry point and no build script")
+    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+    if not npm:
+        raise ValueError("npm required on builder")
+    install = "ci" if (src / "package-lock.json").exists() else "install"
+    args = [npm, "--prefix", str(src), "--workspaces=false", "--ignore-scripts"]
+    subprocess.run([*args, install, "--include=dev", "--no-audit", "--no-fund"],
+                   cwd=src, check=True)
+    subprocess.run([*args, "run", "build"], cwd=src, check=True)
+    if not (src / target).is_file():
+        raise ValueError("npm build did not produce the declared CLI entry point")
+
+
 def node_server(opt, src, work, arch, tar):
     npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
     if not npm:
@@ -152,7 +175,7 @@ def node_server(opt, src, work, arch, tar):
         name = spec.rsplit("@", 1)[0]
     else:
         name = json.loads((src / "package.json").read_text(encoding="utf-8"))["name"]
-        subprocess.run([npm, "pack", "--ignore-scripts", "--silent", "--pack-destination", work],
+        subprocess.run([npm, "pack", "--workspaces=false", "--ignore-scripts", "--silent", "--pack-destination", work],
                        cwd=src, check=True)
         package, = work.glob("*.tgz")
         spec = str(package)
