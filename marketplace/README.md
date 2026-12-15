@@ -1,0 +1,27 @@
+# Despliegue del publicador
+
+Cloudflare Pages ejecuta `worker.mjs` en modo avanzado como `_worker.js`.
+No despliegues solo el directorio estático. Para preparar el árbol de salida
+desde la raíz del repositorio con Node.js 24, ejecuta el siguiente comando.
+
+```sh
+node -e "const fs=require('node:fs');fs.cpSync('site','.work/pages',{recursive:true});fs.copyFileSync('marketplace/worker.mjs','.work/pages/_worker.js')"
+```
+
+En producción, enlaza una base D1 como `MARKET`, aplica `schema.sql` y configura
+`MARKET_KEY` como secreto de Pages con 32 bytes aleatorios en Base64. No cambies
+esta clave sin migrar primero los datos cifrados. Despliega el directorio preparado
+con Pages. Usa una base distinta para pruebas. El Worker restringe la API al
+origen de producción y al ID de administrador configurado en el archivo.
+
+Solo para el primer registro, el propietario confirma la creación pública en
+`/api/register`. El callback comprueba el propietario y guarda el secreto OAuth
+cifrado. El publicador no usa la clave privada de la app ni guarda tokens de
+renovación. La sesión se invalida al cerrarla o después de 30 minutos. Al iniciar
+sesión se purgan las filas caducadas. Las solicitudes de publicación se conservan
+para permitir reintentos y moderación.
+
+Comprueba `/api/me` y `/api/approved` después de cada despliegue.
+Ejecuta `node --test marketplace/worker.test.mjs` para probar con SQLite en
+memoria y respuestas simuladas de GitHub. Las pruebas no crean repositorios.
+

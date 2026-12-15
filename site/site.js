@@ -99,7 +99,7 @@ document.addEventListener('click',e=>{
   $('#history').href=url+'/commits';
   $('#checks').hidden=slug==='dot-mcp-demo';
   $('#checks').href=row?.validation||url+'/actions';
-  $('#review').hidden=!row?.community;
+  $('#review').hidden=!row?.community||!row.issue;
   $('#review').href=root+'mcp-pack/issues/'+Number(row?.issue);
   $('#copyUrl').onclick=async()=>{
    try{await navigator.clipboard.writeText(url);$('#status').textContent='URL copiada.'}

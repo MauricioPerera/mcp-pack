@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import time
+import urllib.request
 
 OWNER = "MauricioPerera"
 DEST = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*-dot(?:-[a-f0-9]{8})?")
@@ -383,6 +384,22 @@ def community():
     return list(result.values())
 
 
+def app_publications():
+    req = urllib.request.Request("https://mcp-pack.automators.work/api/approved",
+                                 headers={"User-Agent": "mcp-pack-marketplace"})
+    with urllib.request.urlopen(req, timeout=25) as response:
+        rows = json.load(response)
+    for row in rows:
+        author, name, sha = row["login"], row["repo"], row["approved"]
+        if (not re.fullmatch(r"[a-zA-Z0-9-]{1,39}", author) or not DEST.fullmatch(name)
+                or not re.fullmatch(r"[0-9a-f]{40}", sha)):
+            continue
+        try:
+            yield community_card(author, name, sha, None)
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError, subprocess.CalledProcessError):
+            print(f"::warning::Could not verify {author}/{name}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--wait", default="")
@@ -407,7 +424,10 @@ def main():
                      description="Cuenta palabras y detecta los términos más frecuentes de un texto.",
                      task="Usa text_stats y top_words con el texto «Luna, sol y luna»."))
     existing = {row["url"].lower() for row in rows}
-    rows.extend(row for row in community() if row["url"].lower() not in existing)
+    for row in [*app_publications(), *community()]:
+        if row["url"].lower() not in existing:
+            rows.append(row)
+            existing.add(row["url"].lower())
     OUTPUT.write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf8", newline="\n")
     print("Published packages:", ", ".join(row["slug"] for row in rows))
 

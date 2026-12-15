@@ -1,0 +1,11 @@
+CREATE TABLE IF NOT EXISTS app (
+  id INTEGER PRIMARY KEY CHECK(id=1), client TEXT NOT NULL, slug TEXT NOT NULL, secret TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY, expires INTEGER NOT NULL, data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS publications (
+  uid INTEGER NOT NULL, login TEXT NOT NULL, source TEXT NOT NULL, repo TEXT NOT NULL,
+  repo_id INTEGER, created INTEGER NOT NULL, workflow TEXT, approved TEXT,
+  PRIMARY KEY (uid,source), UNIQUE(login,repo)
+);

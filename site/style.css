@@ -51,6 +51,12 @@ article small{margin-bottom:14px}
 .wizard label{display:block;font-size:14px;font-weight:640;margin-bottom:6px}
 .wizard input,.wizard select{width:100%;margin-bottom:17px}
 .wizard .btn{width:100%;font-size:15px;padding:0 8px;margin-top:6px;color:white}
+#publisher [hidden]{display:none}#publisher p{font-size:14px;margin:12px 0}#publisher #autoStatus{margin:12px 0;font-size:15px;color:#3f4560}
+#publisher a:not(.btn),#publisher button:not(.btn){font-weight:600;color:#253ed2;text-decoration:underline;text-underline-offset:3px;font-size:14px}
+#publisher button:disabled{opacity:.65;cursor:wait}#publisher #signout{margin-top:14px}
+#manual{border-bottom:0;padding:20px 0 0;margin-top:22px;border-top:1px solid #cdd2df}#manual summary{font-size:15px}#manual[open] summary{margin-bottom:18px}
+#myPackages section,#moderation section{border-top:1px solid #d4d8e2;margin-top:16px;padding-top:12px;font-size:14px}
+#moderation h3{margin-top:20px}#publisher section button{display:block;margin:6px 0}
 .wizard h3{font-size:22px}.wizard li{margin-bottom:12px}.wizard ol{font-size:15px;padding-left:20px}
 .wizard li a,.wizard li button,#back{color:#233ed7;text-decoration:underline;text-underline-offset:3px;font-weight:600}
 #back{margin-top:18px;font-size:14px}.wizard p,#progress{color:#454d67;font-size:14px;margin:14px 0}#progress:empty{display:none}

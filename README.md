@@ -258,11 +258,39 @@ La construcción, verificación y ejecución inician código de terceros con los
 
 ## Marketplace
 
-En [Publica tu MCP](https://mcp-pack.automators.work/#publicar) elige el código
-fuente o un paquete ya generado. El autor confirma las operaciones en GitHub con
-su cuenta personal. El sitio solo consulta repositorios públicos. No solicita
-claves ni registra credenciales. La API pública de GitHub puede limitar las
-consultas desde una misma dirección.
+### Publicación con GitHub App
+
+1. Abre [Publica tu MCP](https://mcp-pack.automators.work/#publicar) y pulsa **Iniciar sesión con GitHub**.
+2. La primera vez, autoriza [MCP Pack Automators](https://github.com/apps/mcp-pack-automators)
+   e instálala en tu cuenta personal. Puedes limitarla a repositorios seleccionados.
+3. Pega la URL de un repositorio público activo de tu cuenta y pulsa **Publicar MCP**.
+   También se admite una subcarpeta con el formato `/tree/main/src/servidor`.
+   Comprueba antes que tienes derecho a redistribuir el proyecto y sus dependencias.
+
+La app crea un destino público terminado en `-dot`, añade el workflow fijado a
+una revisión de mcp-pack y devuelve los enlaces al repositorio y sus pruebas.
+Si el nombre está ocupado, usa un sufijo aleatorio. Una solicitud repetida para
+la misma URL devuelve el destino registrado. Las actualizaciones del origen
+siguen el calendario del workflow del paquete. Para repositorios de organizaciones
+o proyectos ajenos usa las opciones manuales cuando tengas autorización.
+
+La app solicita permisos de administración para crear el repositorio, escritura
+de contenido y workflows, y lectura de Actions. El destino se crea sin secretos
+de la aplicación. El backend usa una sesión de 30 minutos y almacena el token
+de usuario cifrado en D1. No pide tokens personales. Para desconectarte usa
+**Cerrar sesión**. Puedes revocar el acceso desde los ajustes de GitHub.
+
+El paquete queda en la cola de moderación sin abrir un issue. El mantenedor
+revisa las licencias, los permisos y el resultado, inicia sesión en el mismo
+panel y aprueba el SHA completo del commit publicado. El indexador comprueba
+la evidencia de ambas arquitecturas antes de incluir la versión. El mantenedor
+puede retirarla desde el panel. La aprobación del catálogo es independiente de
+la publicación automática en el repositorio del autor.
+
+### Alternativa manual por GitHub Issues
+
+En **Otras opciones de publicación** puedes convertir manualmente o presentar un
+paquete ya generado.
 
 1. Para convertir, indica la URL del repositorio y tu usuario. Crea el destino
    público con README en main. Revisa y pega el flujo generado en
@@ -287,7 +315,7 @@ consultas desde una misma dirección.
 El indexador comprueba el flujo fijado a mcp-pack, los trabajos de Actions,
 el manifiesto y los hashes de metadatos sin ejecutar código de terceros.
 Las comprobaciones funcionales no son una auditoría de seguridad. Los paquetes
-comunitarios muestran la solicitud de revisión, las pruebas y la versión.
+comunitarios muestran las pruebas, la versión y su solicitud si procede de Issues.
 GitHub aporta el historial y las estrellas. Los favoritos son locales al navegador.
 
 El [JSON para agentes](https://raw.githubusercontent.com/MauricioPerera/mcp-pack/refs/heads/main/site/catalog.json?market=1)
