@@ -26,12 +26,39 @@ class CatalogTests(unittest.TestCase):
     def test_verified_metadata(self):
         with patch.object(catalog, "github", self.read):
             entry = catalog.card("example-dot", self.commit)
-            self.assertIn("List notes.", entry["description"])
+            self.assertEqual("1 herramienta · Enumera notas.", entry["description"])
             self.assertIn("list_notes", entry["task"])
             self.assertEqual(entry["url"], "https://github.com/MauricioPerera/example-dot")
             self.files["catalog.json"] += b" "
             with self.assertRaises(ValueError):
                 catalog.card("example-dot", self.commit)
+
+    def test_languages_and_order(self):
+        for source in ["执行两个数字的加法运算", "Add two numbers", "足し算", "", None]:
+            tools = [dict(name=name, description=source) for name in ("add", "multiply", "sin", "cos")]
+            expected = "4 herramientas · Realiza operaciones aritméticas y cálculos trigonométricos."
+            self.assertEqual(catalog.spanish_description(tools), expected)
+            self.assertEqual(catalog.spanish_description(tools[::-1]), expected)
+
+    def test_unknown_tools_use_only_schema(self):
+        tool = dict(name="計算", description="任意", inputSchema={"properties": {
+            "値": {"type": "integer"}, "n": {"type": "number"}, "s": {"type": "string"},
+            "anything": True}})
+        self.assertEqual(catalog.spanish_description([tool]),
+                         "1 herramienta · Acepta texto y números como entrada.")
+        self.assertIn("operaciones disponibles", catalog.spanish_description([{"name": "xyz"}]))
+        self.assertNotIn("aritméticas", catalog.spanish_description([{"name": "add"}]))
+
+    def test_regenerate_old_language_only_once(self):
+        old = dict(slug="demo-dot", commit=self.commit["sha"], description="List notes.")
+        with (patch.object(catalog, "candidates", return_value=["demo-dot"]),
+              patch.object(catalog, "latest", return_value=self.commit),
+              patch.object(catalog, "github", self.read),
+              patch.object(catalog, "card", wraps=catalog.card) as generate):
+            rows = catalog.collect([old])
+            self.assertEqual(rows[0]["description"], "1 herramienta · Enumera notas.")
+            self.assertEqual(catalog.collect(rows), rows)
+            generate.assert_called_once()
 
     def test_pending(self):
         with patch.object(catalog, "github", return_value=[]):

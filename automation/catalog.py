@@ -42,6 +42,74 @@ def latest(name):
         return commits[0]
 
 
+# Bump when the phrasing rules change to regenerate even unchanged packages.
+DESCRIPTION_VERSION = "es-1"
+
+
+def spanish_description(tools):
+    """Summarize capabilities using identifiers and JSON Schema, never upstream prose."""
+    count = "1 herramienta" if len(tools) == 1 else f"{len(tools)} herramientas"
+    names, words, kinds = set(), set(), set()
+    for tool in tools:
+        name = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", tool["name"]).lower()
+        names.add(name)
+        words.update(re.findall("[a-z]+", name))
+        schema = tool.get("inputSchema") or {}
+        for spec in (schema.get("properties") or {}).values():
+            if isinstance(spec, dict) and isinstance(spec.get("type"), str):
+                kinds.add(spec["type"])
+
+    def join(items):
+        return ", ".join(items[:-1]) + " y " + items[-1] if len(items) > 1 else items[0]
+
+    # Require corroborating identifiers for broad capabilities.
+    operations = []
+    if len(names & {"add", "subtract", "multiply", "divide", "sum", "sqrt", "power"}) >= 2:
+        operations.append("operaciones aritméticas")
+    if len(names & {"sin", "cos", "tan", "asin", "acos"}) >= 2:
+        operations.append("cálculos trigonométricos")
+    if len(names & {"mean", "median", "variance", "std_dev", "percentile"}) >= 2:
+        operations.append("análisis estadísticos")
+    if "matrix" in words and words & {"transpose", "determinant", "inverse", "multiply"}:
+        operations.append("operaciones con matrices")
+    if operations:
+        text = "Realiza " + join(operations)
+    elif names & {"convert_timezone", "convert_time_zone", "convert_timezones"}:
+        text = "Convierte horarios entre zonas horarias"
+    elif "convert_time" in names:
+        text = "Convierte horarios"
+    elif {"graph", "relations"} <= words and words & {"read", "search"}:
+        text = "Consulta entidades y relaciones en un grafo de conocimiento"
+    elif "sequentialthinking" in names or {"sequential", "thinking"} <= words:
+        text = "Organiza el razonamiento en pasos sucesivos"
+    elif words & {"thought", "thoughts"} and "branch" in words:
+        text = "Explora alternativas a partir de una idea"
+    else:
+        verbs = (("search find", "Busca"), ("list", "Enumera"), ("read get", "Consulta"),
+                 ("create", "Crea"), ("update", "Actualiza"), ("delete", "Elimina"))
+        objects = (("note notes", "notas"), ("file files", "archivos"),
+                   ("document documents", "documentos"), ("event events", "eventos"),
+                   ("task tasks", "tareas"), ("record records", "registros"),
+                   ("message messages", "mensajes"), ("issue issues", "incidencias"))
+        matches = []
+        for name in names:
+            parts = set(re.findall("[a-z]+", name))
+            for i, (actions, verb) in enumerate(verbs):
+                if parts.intersection(actions.split()):
+                    for nouns, noun in objects:
+                        if parts.intersection(nouns.split()):
+                            matches.append((i, verb + " " + noun))
+        if matches:
+            text = min(matches)[1]
+        else:
+            types = [label for keys, label in (("string", "texto"), ("integer number", "números"),
+                     ("boolean", "valores lógicos"), ("array", "listas"), ("object", "objetos"))
+                     if kinds.intersection(keys.split())]
+            text = ("Acepta " + join(types) + " como entrada" if types else
+                    "Consulta en Dot las operaciones disponibles y sus parámetros")
+    return f"{count} · {text}."
+
+
 def card(name, commit):
     sha = commit["sha"]
     base = f"repos/{OWNER}/{name}/contents/"
@@ -67,15 +135,11 @@ def card(name, commit):
     names = [t["name"] for t in tools if re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", t["name"])]
     sample = next((t for t in tools if t["name"] in names and
                    (t.get("annotations") or {}).get("readOnlyHint") is True), tools[0])
-    description = " ".join((sample.get("description") or "").split())
-    if not description:
-        description = ", ".join(names[:3]) or title
-    count = "1 herramienta" if len(tools) == 1 else f"{len(tools)} herramientas"
     focus = sample["name"] if sample["name"] in names else "una herramienta disponible"
     return dict(slug=name, url=f"https://github.com/{OWNER}/{name}", commit=sha,
                 source=source, subdir=subdir, name=title,
                 language={"node": "Node.js", "python": "Python", "go": "Go"}[meta.get("adapter", "go")],
-                description=count + " · " + (description[:137] + "…" if len(description) > 140 else description),
+                description=spanish_description(tools), descriptionVersion=DESCRIPTION_VERSION,
                 task=f"Examina el esquema de {focus}. Usa un HOME temporal vacío y datos ficticios. "
                      "Si es posible, prueba una operación local de solo lectura sin acceder a datos personales, "
                      "servicios externos ni credenciales. Si ninguna es adecuada, limita la prueba al descubrimiento "
@@ -90,7 +154,8 @@ def collect(previous):
         if not commit:
             continue
         entry = cache.get(name)
-        if not entry or entry["commit"] != commit["sha"]:
+        if (not entry or entry["commit"] != commit["sha"]
+                or entry.get("descriptionVersion") != DESCRIPTION_VERSION):
             entry = card(name, commit)
         result.setdefault((entry["source"].lower(), entry["subdir"]), entry)
     return list(result.values())

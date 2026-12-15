@@ -274,6 +274,10 @@ guarda site/catalog.json cuando cambia. Se puede regenerar con
 
 [La landing](https://mcp-pack.automators.work/#catalogo) consulta el JSON público al
 abrirse. Conserva los ejemplos personalizados y añade las fichas nuevas a Utilidades
-con la descripción original de una herramienta y una tarea en español para Dot.
+con una descripción y una tarea en español para Dot. La descripción se genera con
+reglas sobre los identificadores de las herramientas y los tipos de entrada de
+JSON Schema. Si la función es desconocida, se indican los tipos admitidos o se
+invita a consultar las operaciones en Dot. El texto de origen se ignora. Al cambiar
+las reglas, incrementa DESCRIPTION_VERSION para renovar las fichas existentes.
 La caché de GitHub puede añadir unos minutos. Si GitHub no responde, usa la copia
 del último despliegue de Pages. No se necesitan modelos ni secretos de Cloudflare.
