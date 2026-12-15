@@ -16,8 +16,27 @@ En Linux o macOS usa `./mcp-pack publish URL`. El lanzador solo necesita Python 
 
 1. Introduce la URL de un repositorio público de confianza que tengas permiso para redistribuir. Para un monorepo usa `https://github.com/OWNER/REPO/tree/REF/DIRECTORIO` con una referencia sin barras, como un SHA.
 2. El lanzador fija los commits del servidor y del convertidor, crea un repositorio público con el sufijo `-dot` e incorpora el flujo de construcción. Si el nombre está ocupado, genera uno nuevo. No reemplaza paquetes existentes.
-3. Actions construye para Linux amd64 y arm64. Prueba stdio y el catálogo en amd64, sin llamar automáticamente a operaciones de terceros. Otro job revisa la procedencia y los hashes, restaura los permisos y publica. El código externo solo se ejecuta en el job de lectura.
+3. Actions construye un paquete para Linux AMD64 y ARM64. Dos ejecutores nativos validan el mismo artefacto en paralelo. Solo si ambos terminan correctamente se habilita el trabajo de publicación con permiso de escritura.
 4. Espera a que **Convert and publish MCP** termine en verde en la URL de Actions impresa. Dale a Dot la URL pública del destino y la tarea. Si la conversión falla, el repositorio conserva el workflow y los registros de diagnóstico. No se publica el paquete fallido.
+
+### Validación nativa antes de publicar
+
+Cada nueva conversión usa el [flujo de pruebas nativas](.github/workflows/native.yml) fijado al mismo commit de mcp-pack que el constructor. El repositorio público de destino se crea primero para alojar el workflow. Hasta que ambas pruebas pasan, el paquete no se sube a su rama principal.
+
+| Ejecutor de GitHub | Arquitectura exigida | Comprobaciones |
+| --- | --- | --- |
+| `ubuntu-24.04` | AMD64, x86_64 | Cliente y servidor o intérprete Linux, CLI, sesión stdio y catálogo |
+| `ubuntu-24.04-arm` | ARM64, aarch64 | Las mismas comprobaciones sobre hardware ARM64 |
+
+El constructor sube una sola copia. Ambas máquinas y el trabajo de publicación descargan el mismo ID de artefacto y verifican su integridad, procedencia y SHA-256. Cada prueba restaura los permisos de ejecución, comprueba la cabecera ELF para su CPU y ejecuta el cliente incluido con un PATH reducido a sh, uname y dirname. Luego inicia `mcp serve`, negocia MCP, recorre todas las páginas de `tools/list`, compara nombres y esquemas de entrada y salida y exige un cierre limpio tras cerrar stdin. Se toleran diferencias en el texto descriptivo y el orden de los campos requeridos.
+
+Para servidores arbitrarios no se invocan operaciones que podrían modificar datos. Las revisiones de referencia de MCP Time en Python y Sequential Thinking indicadas en el workflow también ejecutan herramientas concretas con datos de prueba. La validación genérica acredita el arranque y el catálogo, sin asegurar el funcionamiento de cada operación externa.
+
+Si una arquitectura falla, la otra sigue ejecutándose para completar el diagnóstico. Un fallo, una cancelación o una validación omitida bloquea la publicación. Los trabajos de compilación y pruebas solo tienen permisos de lectura. La publicación se ejecuta en un entorno independiente y no inicia el servidor.
+
+Para repetir la prueba sin publicar, usa [Dependency recovery regression](https://github.com/MauricioPerera/mcp-pack/actions/workflows/compat.yml). Deja `negative` desmarcado para probar ambas arquitecturas con la revisión original de MCP Time. Marcado, sustituye el cliente ARM64 por el AMD64 en una copia de prueba y recalcula su hash. El resultado esperado es AMD64 correcto, ARM64 fallido y `release-check` omitido.
+
+Los workflows ya generados conservan su versión fijada. Para aplicarlo a una fuente anterior, inicia una conversión nueva con la misma URL.
 
 ### Formulario de GitHub sin terminal
 
@@ -103,7 +122,7 @@ curl -fsSL https://raw.githubusercontent.com/modelcontextprotocol/servers/2d18c2
 ./mcp-pack verify dist/node
 ~~~
 
-Usa `--arch amd64` si solo quieres Linux x86-64. Los paquetes publicados incluyen también ARM64. El protocolo y las herramientas se comprueban sobre la arquitectura del equipo que ejecuta la prueba.
+Usa `--arch amd64` si solo quieres Linux x86-64. Los paquetes publicados incluyen también ARM64. La construcción local comprueba la arquitectura del equipo que la ejecuta. La publicación automática exige ambas.
 
 - **Python** admite paquetes PyPI con versión exacta y ruedas compatibles con CPython 3.12, o proyectos pyproject.toml que produzcan una rueda universal. El punto de entrada se toma de console_scripts. Puedes indicar `--entry nombre` y repetir `--require` para acotar dependencias. Los proyectos fuente se construyen con uv build.
 - **Node.js** admite paquetes npm con versión exacta y proyectos package.json con un campo bin. En las copias temporales de GitHub, si falta el archivo bin, el constructor instala las dependencias de desarrollo del subproyecto y ejecuta su script build una vez. Los proyectos locales se empaquetan con npm pack. Deben contener el JavaScript compilado y publicado. El constructor omite scripts de instalación y no compila extensiones nativas. Usa `--entry nombre` para elegir un bin entre varios.
@@ -171,6 +190,6 @@ Cada orden CLI abre una sesión nueva de hasta 60 segundos. Los servidores con e
 
 ## Alcance de la versión 0.3
 
-Servidores MCP stdio con herramientas. Se admiten Go sin CGO, ELF estáticos, Python y Node.js bajo las condiciones anteriores. El paquete no proporciona servicios externos, credenciales, permisos especiales ni componentes del sistema requeridos por terceros. Los ejemplos usan glibc y se probaron en Linux x86-64. Los servidores HTTP sin transporte stdio quedan fuera del alcance.
+Servidores MCP stdio con herramientas. Se admiten Go sin CGO, ELF estáticos, Python y Node.js bajo las condiciones anteriores. El paquete no proporciona servicios externos, credenciales, permisos especiales ni componentes del sistema requeridos por terceros. Los ejemplos de Python y Node.js usan glibc. Los servidores HTTP sin transporte stdio quedan fuera del alcance.
 
 La construcción, verificación y ejecución inician código de terceros con los permisos del proceso. Usa fuentes de confianza en entornos aislados. Revisa el catálogo, las licencias y el contenido antes de redistribuir. Los argumentos se guardan en texto plano en manifest.json. No incluyas secretos. Los hashes comprueban la integridad respecto del manifiesto local, no la identidad del editor.
