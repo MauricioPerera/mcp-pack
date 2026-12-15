@@ -18,13 +18,14 @@ function render(filter){
 }
 render('Todas');
 async function loadCatalog(){
- const remote='https://raw.githubusercontent.com/MauricioPerera/mcp-pack/refs/heads/main/site/catalog.json';
+ const remote='https://raw.githubusercontent.com/MauricioPerera/mcp-pack/refs/heads/main/site/catalog.json?lang=es';
  for(const url of [remote,'/catalog.json']){
   try{
    const response=await fetch(url,{signal:AbortSignal.timeout(5500)});
    if(!response.ok)continue;
    const rows=await response.json();
    if(!Array.isArray(rows)||!rows.length)continue;
+   if(!rows.every(row=>row?.descriptionVersion?.startsWith('es-')))continue;
    const known=new Set(entries.map(row=>row[1]));
    const icon='<path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/>';
    for(const row of rows){
