@@ -66,6 +66,20 @@ Un esquema puede aceptar argumentos sin sentido para el dominio. Una llamada que
 
 El verificador prepara `jsonschema==4.23.0` en su imagen de CI antes de aislar la red. Esta dependencia queda fuera de los paquetes de Dot. Para probar el generador localmente con esa dependencia disponible, ejecuta `python -m unittest test_generated`.
 
+#### Persistencia entre reinicios
+
+[El verificador de persistencia](automation/persistence.py) genera una prueba independiente del nombre del servidor. Usa la primera escritura que declare explícitamente `readOnlyHint: false`, `destructiveHint: false` y `openWorldHint: false` y admita una cadena de prueba aleatoria. Busca hasta seis consultas de lectura elegibles y da prioridad a las que necesitan menos argumentos. Vuelve a comprobar las anotaciones y los esquemas en cada sesión.
+
+Cada ejecutor, sin red y con datos desechables, arranca tres procesos sucesivos mediante `mcp serve`. Cada uno negocia MCP y enumera sus herramientas. Debe terminar con código cero antes del siguiente arranque.
+
+1. Comprueba que el marcador no está presente, lo escribe por `tools/call` y exige que una consulta lo devuelva.
+2. Con el mismo almacenamiento y otro directorio temporal, repite únicamente la consulta y exige recuperar el marcador.
+3. Con un almacenamiento nuevo, exige que la misma consulta deje de devolverlo.
+
+La prueba usa un directorio privado como directorio de trabajo y HOME. Para Node.js y Python también busca en el código empaquetado una única variable de entorno de almacenamiento reconocible, por ejemplo una terminada en `_FILE_PATH` con prefijo de datos. La apunta dentro del directorio privado. El paquete de Dot conserva su comportamiento habitual. Para mantener datos reales entre ejecuciones, configura una ruta estable fuera del runtime temporal según las instrucciones del servidor.
+
+Busca `PASS persistence` o `SKIP persistence` en los registros de cada arquitectura. Si el esquema no permite inferir una pareja de escritura y lectura, se informa la omisión y se mantienen las pruebas funcionales generales. Si se genera una prueba, cualquier fallo bloquea la publicación. Esta inferencia puede fallar con identificadores asignados por el servidor, dependencias entre operaciones, varias rutas de almacenamiento o datos que solo viven en sesión. Se comprueba el reinicio del proceso, no el reinicio de la máquina.
+
 Si una arquitectura falla, la otra sigue ejecutándose para completar el diagnóstico. Un fallo, una cancelación o una validación omitida bloquea la publicación. Los trabajos de compilación y pruebas solo tienen permisos de lectura. La publicación se ejecuta en un entorno independiente y no inicia el servidor.
 
 Para repetir la prueba sin publicar, usa [Dependency recovery regression](https://github.com/MauricioPerera/mcp-pack/actions/workflows/compat.yml). Deja `negative` desmarcado para probar ambas arquitecturas con la revisión original de MCP Time. Marcado, sustituye el cliente ARM64 por el AMD64 en una copia de prueba y recalcula su hash. El resultado esperado es AMD64 correcto, ARM64 fallido y `release-check` omitido.
