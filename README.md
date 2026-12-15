@@ -19,6 +19,20 @@ En Linux o macOS usa `./mcp-pack publish URL`. El lanzador solo necesita Python 
 3. Actions construye un paquete para Linux AMD64 y ARM64. Dos ejecutores nativos validan el mismo artefacto en paralelo. Solo si ambos terminan correctamente se habilita el trabajo de publicación con permiso de escritura.
 4. Espera a que **Convert and publish MCP** termine en verde en la URL de Actions impresa. Dale a Dot la URL pública del destino y la tarea. Si la conversión falla, el repositorio conserva el workflow y los registros de diagnóstico. No se publica el paquete fallido.
 
+### Actualizaciones en el mismo repositorio
+
+Cada destino nuevo consulta el origen a las 00:17, 06:17, 12:17 y 18:17 UTC. La primera construcción usa la revisión solicitada. Si la URL indica una rama, el flujo sigue esa rama. Para una URL sin referencia, una etiqueta o un SHA, las siguientes comprobaciones siguen la rama predeterminada del origen. El convertidor queda fijado por commit.
+
+En un monorepo se compara el árbol del subdirectorio y una lista de [archivos compartidos](automation/upstream.py) de sus directorios superiores. Las dependencias externas a esas rutas y los cambios exclusivos de los registros de paquetes no disparan una actualización. Sin cambios relevantes solo se ejecuta `check`.
+
+Si hay cambios, el flujo fija un SHA, reconstruye y prueba el mismo artefacto en Linux AMD64 y ARM64. Antes de publicar comprueba el origen, la revisión anterior y los hashes de los archivos gestionados. Elimina las herramientas obsoletas, conserva los archivos ajenos al paquete fuera de `bin/`, `tools/` y `licenses/` y sube un único commit sin forzar el push. Si falla, la versión publicada sigue disponible y la siguiente comprobación vuelve a intentarlo. Las actualizaciones usan el token del propio destino y mantienen la URL que usa Dot.
+
+Para comprobar ahora, abre **Actions → Convert and publish MCP → Run workflow** en el destino o ejecuta `gh workflow run bundle.yml -R OWNER/REPO`. El lanzador inicial `publish.py URL` siempre solicita un destino nuevo.
+
+Para migrar un paquete anterior con validación nativa, ejecuta `python publish.py --enable-updates OWNER/REPO`. Este comando sustituye el workflow generado del destino por la plantilla actual y activa una comprobación si cambió la plantilla o el commit del convertidor. Guarda antes cualquier personalización de ese workflow. Las migraciones de paquetes antiguos siguen la rama predeterminada.
+
+GitHub puede retrasar ejecuciones y [desactiva la programación tras 60 días sin actividad en repositorios públicos](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule). Puedes reactivarla desde Actions.
+
 ### Validación nativa antes de publicar
 
 Cada nueva conversión usa el [flujo de pruebas nativas](.github/workflows/native.yml) fijado al mismo commit de mcp-pack que el constructor. El repositorio público de destino se crea primero para alojar el workflow. Hasta que ambas pruebas pasan, el paquete no se sube a su rama principal.
@@ -30,13 +44,11 @@ Cada nueva conversión usa el [flujo de pruebas nativas](.github/workflows/nativ
 
 El constructor sube una sola copia. Ambas máquinas y el trabajo de publicación descargan el mismo ID de artefacto y verifican su integridad, procedencia y SHA-256. Cada prueba restaura los permisos de ejecución, comprueba la cabecera ELF para su CPU y ejecuta el cliente incluido con un PATH reducido a sh, uname y dirname. Luego inicia `mcp serve`, negocia MCP, recorre todas las páginas de `tools/list`, compara nombres y esquemas de entrada y salida y exige un cierre limpio tras cerrar stdin. Se toleran diferencias en el texto descriptivo y el orden de los campos requeridos.
 
-Para servidores arbitrarios no se invocan operaciones que podrían modificar datos. Las revisiones de referencia de MCP Time en Python y Sequential Thinking indicadas en el workflow también ejecutan herramientas concretas con datos de prueba. La validación genérica acredita el arranque y el catálogo, sin asegurar el funcionamiento de cada operación externa.
+Para servidores arbitrarios no se invocan operaciones que podrían modificar datos. Los servidores oficiales Time y Sequential Thinking también ejecutan herramientas concretas con datos de prueba. La validación genérica acredita el arranque y el catálogo, sin asegurar el funcionamiento de cada operación externa.
 
 Si una arquitectura falla, la otra sigue ejecutándose para completar el diagnóstico. Un fallo, una cancelación o una validación omitida bloquea la publicación. Los trabajos de compilación y pruebas solo tienen permisos de lectura. La publicación se ejecuta en un entorno independiente y no inicia el servidor.
 
 Para repetir la prueba sin publicar, usa [Dependency recovery regression](https://github.com/MauricioPerera/mcp-pack/actions/workflows/compat.yml). Deja `negative` desmarcado para probar ambas arquitecturas con la revisión original de MCP Time. Marcado, sustituye el cliente ARM64 por el AMD64 en una copia de prueba y recalcula su hash. El resultado esperado es AMD64 correcto, ARM64 fallido y `release-check` omitido.
-
-Los workflows ya generados conservan su versión fijada. Para aplicarlo a una fuente anterior, inicia una conversión nueva con la misma URL.
 
 ### Formulario de GitHub sin terminal
 
