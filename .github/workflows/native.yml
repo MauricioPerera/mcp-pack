@@ -66,13 +66,15 @@ jobs:
             esac
           fi
           echo "Destination $GITHUB_SHA | upstream $REVISION | $ARCH | $profile"
-          image=python:3.12-bookworm
-          docker pull "$image"
+          docker build --pull -t mcp-checker - <<'DOCKERFILE'
+          FROM python:3.12-bookworm
+          RUN python -m pip install --no-cache-dir --only-binary=:all: jsonschema==4.23.0
+          DOCKERFILE
           docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
             --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
             --tmpfs /tmp:rw,exec,nosuid,nodev,size=3g -e HOME=/tmp -e SOURCE -e REVISION -e SUBDIR \
             -v "$PWD/pack/automation:/pack/automation:ro" -v "$PWD/incoming:/incoming:ro" \
-            "$image" timeout 420s bash /pack/automation/offline.sh "$ARCH" "$profile"
+            mcp-checker timeout 420s bash /pack/automation/offline.sh "$ARCH" "$profile"
       - name: Record native check
         env:
           ARTIFACT_ID: ${{ inputs.artifact_id }}

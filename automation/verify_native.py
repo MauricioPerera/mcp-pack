@@ -86,7 +86,7 @@ def session(proc, protocol, profile="generic", restart=False, expected=None):
     def send(message):
         print(json.dumps({"jsonrpc": "2.0", **message}), file=proc.stdin, flush=True)
 
-    def request(seq, method, params):
+    def request(seq, method, params, negative=False):
         send({"id": seq, "method": method, "params": params})
         for line in proc.stdout:
             reply = json.loads(line)
@@ -99,6 +99,10 @@ def session(proc, protocol, profile="generic", restart=False, expected=None):
                     send({"id": reply["id"], "result": {}})
                     continue
                 raise ValueError("Unsupported server request")
+            if negative and reply.get("id") == seq and "error" in reply:
+                if reply["error"].get("code") not in (-32601, -32602):
+                    raise ValueError("Unexpected unknown-tool error")
+                return {"isError": True}
             if reply.get("id") != seq or "error" in reply:
                 raise ValueError(f"Unexpected response to {method}")
             return reply["result"]
@@ -132,7 +136,26 @@ def session(proc, protocol, profile="generic", restart=False, expected=None):
                 print("tools/call", name, arguments, data, flush=True)
                 return data
 
-            if profile in ("time", "legacy"):
+            if profile == "generated":
+                if __package__:
+                    from . import generated
+                else:
+                    import generated
+
+                def invoke(name, arguments):
+                    nonlocal seq
+                    seq += 1
+                    return request(seq, "tools/call", {"name": name, "arguments": arguments})
+
+                generated.exercise(found, invoke)
+                missing = "mcp_pack_missing_tool"
+                while missing in actual:
+                    missing += "_"
+                rejected = request(seq + 1, "tools/call", {"name": missing, "arguments": {}}, True)
+                if rejected.get("isError") is not True:
+                    raise ValueError("Server accepted an unknown tool")
+                print("PASS unknown tool rejected", flush=True)
+            elif profile in ("time", "legacy"):
                 dot_cases.time_cases(call, profile == "legacy")
             elif profile == "node":
                 dot_cases.history(call, restart)
@@ -177,11 +200,16 @@ def verify(root, arch, work, profile):
         if schemas([json.loads(cli("describe", name))]) != {name: expected[name]}:
             raise ValueError(f"CLI schema mismatch for {name}")
     print("CLI list and describe", names, flush=True)
-    for restart in ([False, True] if profile == "node" else [False]):
+    sessions = [("generated", False)]
+    if profile != "generic":
+        sessions.append((profile, False))
+    if profile == "node":
+        sessions.append((profile, True))
+    for suite, restart in sessions:
         with subprocess.Popen(cmd + ["serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               text=True, env=env, cwd=root) as proc:
             try:
-                actual = session(proc, status["protocol"], profile, restart, expected)
+                actual = session(proc, status["protocol"], suite, restart, expected)
                 proc.stdin.close()
                 if proc.wait(timeout=20) != 0:
                     raise RuntimeError("Non-zero exit after closing stdin")
