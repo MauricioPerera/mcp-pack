@@ -115,6 +115,7 @@ class Probe:
         result = invoke(tool["name"], args)
         generated.check_result(tool, result)
         payload = result.get("structuredContent", result["content"])
+        self.observed = payload
         return self.token in json.dumps(payload)
 
     def read_method(self):
@@ -127,7 +128,14 @@ class Probe:
             raise ValueError("Missing resource capability after restart")
         if self.uri not in resources():
             return False
-        return any(self.token in text for text in resources(self.uri))
+        texts = resources(self.uri)
+        self.observed = []
+        for text in texts:
+            try:
+                self.observed.append(json.loads(text))
+            except ValueError:
+                self.observed.append(text)
+        return any(self.token in text for text in texts)
 
     def write(self, invoke, resources=None):
         writer, readers = self.plan
@@ -139,6 +147,7 @@ class Probe:
         tool, args = writer
         reply = invoke(tool["name"], args)
         generated.check_result(tool, reply)
+        self.created = reply.get("structuredContent") or {}
         self.reader = next((pair for pair in available if self.contains(pair, invoke)), None)
         if not self.reader and resources:
             # Only follow links returned by this write and newly listed by the server.

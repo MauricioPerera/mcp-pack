@@ -246,10 +246,10 @@ def verify(root, arch, work, profile):
         actual = run(suite, restart, env)
 
     if __package__:
-        from . import persistence
+        from . import persistence, records
     else:
-        import persistence
-    probe = persistence.Probe(catalog)
+        import persistence, records
+    probe = records.Records(catalog)
     if probe.plan:
         variable = persistence.storage_variable(root, manifest, arch)
         print("Persistence storage:", variable or "isolated HOME and working directory", flush=True)
