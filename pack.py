@@ -343,7 +343,7 @@ def main():
     from authoring import autonomy
     autonomy.add_commands(subs)
     opt = parser.parse_args()
-    if opt.action in ("auto", "inventory"):
+    if opt.action in ("auto", "inventory", "memory"):
         try:
             result = autonomy.run(opt, verify_files, build_verified)
         except (ValueError, OSError, subprocess.SubprocessError) as exc:

@@ -2,6 +2,10 @@
 
 Tu objetivo es resolver la tarea del usuario. Decide si compensa crear una herramienta. Tú interpretas el enunciado, eliges ejemplos y escribes la lógica cuando haga falta. El kit aplica las reglas de decisión, verifica el comportamiento por MCP y empaqueta la implementación. No necesita un modelo adicional ni embeddings.
 
+## Memoria entre sesiones
+
+Si el usuario pide recuperar herramientas desde otra nube, sigue [MEMORY.md](MEMORY.md) antes de crear un proyecto. Recupera primero los índices privados. Si todavía no existen, migra los respaldos de paquetes completos que conservaste anteriormente. Para una prueba exclusiva de recuperación usa `--reuse-only`. Mantén el mismo directorio de biblioteca para `inventory`, `memory` y `auto`. La guía de memoria usa el directorio por defecto. Si usas `--store ./biblioteca`, aplícalo a todos los comandos.
+
 ## Prepara el entorno
 
 Trabaja en Linux AMD64 o ARM64 con glibc 2.28 o posterior. Usa un directorio de trabajo fuera del clon, con espacio temporal y permiso de ejecución. Estos comandos suponen que el clon se llama `mcp-pack`. Mantén la misma biblioteca entre tareas.
@@ -75,8 +79,12 @@ sh mcp-pack/mcp-pack auto tarea.json --store ./biblioteca --input entrada.json
 
 Entrega primero la solución al problema. Resume tu decisión, los casos que la respaldan, la salida real y la arquitectura ejecutada. Si creaste un MCP, conserva las rutas `source` y `package`, el contrato y su huella. Si el usuario solicita los archivos y el paquete supera el límite del canal, entrega la fuente con el contrato y la revisión del kit para reconstruirlo.
 
+## Guardar un paquete para la próxima nube
+
+Cuando `auto` termina de crear un MCP, devuelve `memory.objects` y `memory.index` con las rutas de los archivos compactos. Si el usuario quiere conservarlo, guarda primero los objetos y después el índice en la Biblioteca privada con sus nombres intactos. Las transferencias de Biblioteca son independientes del proceso que ejecuta el MCP sin red. Consulta [MEMORY.md](MEMORY.md) si recibes `needs_objects`.
+
 ## Alcance de la comprobación
 
 `auto` comprueba integridad, esquemas, ejemplos y cierre de los procesos. Dos implementaciones pueden coincidir en los ejemplos y diferir en otros datos. Elige ejemplos discriminantes y contrasta siempre el resultado. La huella detecta cambios respecto a la referencia conservada. No certifica la procedencia del código. El entorno temporal no impide acceso a red o disco.
 
-Los paquetes se conservan en `--store` mientras exista esa carpeta. Sin ese parámetro, se usa `~/.local/share/mcp-pack`. En una nube efímera conserva la biblioteca en almacenamiento privado o vuelve a aportar un paquete de confianza con `--candidate`. La biblioteca es local. No existe sincronización automática entre sesiones de nube.
+Los paquetes se conservan en `--store` mientras exista esa carpeta. Sin ese parámetro, se usa `~/.local/share/mcp-pack`. En una nube efímera, los archivos que guarde Dot en la Biblioteca privada son el puente a la próxima sesión. El kit solo accede a archivos locales.

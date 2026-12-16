@@ -20,7 +20,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Check contract validation and failure paths
-        run: python3 -B -m unittest test_authoring test_autonomy -v
+        run: python3 -B -m unittest test_authoring test_autonomy test_memory -v
       - name: Create, test, package and use an MCP without network access
         run: |
           sudo unshare --net -- sudo -u "$(id -un)" -- env -i PATH=/usr/bin:/bin \
@@ -30,4 +30,73 @@ jobs:
           sudo unshare --net -- sudo -u "$(id -un)" -- env -i PATH=/usr/bin:/bin \
             bash "$PWD/automation/autonomy.sh"
           git diff --exit-code
+          test -z "$(git status --porcelain)"
+      - name: Save private memory using synthetic tools
+        id: save
+        run: |
+          sudo unshare --net -- sudo -u "$(id -un)" -- env -i PATH=/usr/bin:/bin \
+            bash "$PWD/automation/memory.sh" save "$RUNNER_TEMP/cloud"
+          cd "$RUNNER_TEMP/cloud/exchange"
+          objects=(mcp-pack-object-*.zip)
+          echo "one=${objects[0]}" >> "$GITHUB_OUTPUT"
+          echo "two=${objects[1]}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: index-${{ matrix.arch }}
+          path: ${{ runner.temp }}/cloud/exchange/mcp-pack-memory-*.json
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ matrix.arch }}-${{ steps.save.outputs.one }}
+          path: ${{ runner.temp }}/cloud/exchange/${{ steps.save.outputs.one }}
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ matrix.arch }}-${{ steps.save.outputs.two }}
+          path: ${{ runner.temp }}/cloud/exchange/${{ steps.save.outputs.two }}
+          if-no-files-found: error
+          retention-days: 1
+  fresh:
+    name: Recover from ${{ matrix.producer }} on fresh ${{ matrix.arch }}
+    needs: offline
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - producer: arm64
+            arch: amd64
+            runner: ubuntu-24.04
+          - producer: amd64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fetch only the synthetic index
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: index-${{ matrix.producer }}
+          path: ${{ runner.temp }}/cloud/exchange
+          digest-mismatch: error
+      - name: Discover from a new HOME without network
+        id: select
+        run: |
+          sudo unshare --net -- sudo -u "$(id -un)" -- env -i PATH=/usr/bin:/bin \
+            bash "$PWD/automation/memory.sh" select "$RUNNER_TEMP/cloud"
+          echo "object=$(cat "$RUNNER_TEMP/cloud/requested")" >> "$GITHUB_OUTPUT"
+      - name: Fetch only the requested object
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ matrix.producer }}-${{ steps.select.outputs.object }}
+          path: ${{ runner.temp }}/cloud/exchange
+          digest-mismatch: error
+      - name: Reuse offline and compare every package checksum
+        run: |
+          sudo unshare --net -- sudo -u "$(id -un)" -- env -i PATH=/usr/bin:/bin \
+            bash "$PWD/automation/memory.sh" restore "$RUNNER_TEMP/cloud"
           test -z "$(git status --porcelain)"

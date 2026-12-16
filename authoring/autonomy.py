@@ -7,18 +7,28 @@ from pathlib import Path
 import re
 import tempfile
 
-from . import accept, contract, project
+from . import accept, contract, memory, project
 from .contract import require
 
 
 def add_commands(subs):
     inventory = subs.add_parser("inventory", help="Inspect trusted local MCPs without running them")
     auto = subs.add_parser("auto", help="Decide, test, build or reuse a local MCP for a task")
-    for parser in (inventory, auto):
+    actions = subs.add_parser("memory", help="Move private tools between isolated clouds")
+    operations = actions.add_subparsers(dest="operation", required=True)
+    export = operations.add_parser("export", help="Export local packages as a compact index and individual objects")
+    load = operations.add_parser("import", help="Merge trusted index files or objects without executing them")
+    migrate = operations.add_parser("migrate", help="Convert earlier bundle archives or folders to private memory")
+    for parser in (load, migrate):
+        parser.add_argument("files", type=Path, nargs="+")
+    for parser in (inventory, auto, export, load, migrate):
         parser.add_argument("--store", type=Path, default=Path.home() / ".local/share/mcp-pack",
                             help="Private, trusted workspace of local drafts and verified packages")
+    for parser in (inventory, auto, export):
         parser.add_argument("--candidate", type=Path, action="append", default=[],
                             help="Also consider this trusted mcp-pack contract bundle (repeatable)")
+    auto.add_argument("--reuse-only", action="store_true",
+                      help="Only recover existing tools, never create a new one or substitute a direct answer")
     auto.add_argument("task", type=Path, help="Task facts and synthetic checks (JSON)")
     auto.add_argument("--tool", type=Path, help="Tool schemas proposed by Dot if creation is needed")
     auto.add_argument("--contract-sha256", help="Pin returned by the draft step")
@@ -102,22 +112,20 @@ def packages(opt, verify_files):
     paths.extend((p, None) for p in opt.candidate)
     seen = set()
     for path, pinned in paths:
-        require(path.is_dir() and not path.is_symlink(), f"invalid bundle directory: {path}")
-        root = path.resolve()
-        require(not any(p.is_symlink() for p in root.rglob("*")), f"unexpected bundle symlink: {root}")
-        digest = fingerprint(root)
-        require(not pinned or pinned == digest, f"stored package fingerprint changed: {root}")
-        if digest in seen:
+        item = memory.identify(path, verify_files, pinned)
+        if item["packageSha256"] not in seen:
+            seen.add(item["packageSha256"])
+            yield item
+
+
+def compatible(task, item):
+    for tool in item["tools"]:
+        try:
+            spec(task, tool)
+        except ValueError:
             continue
-        seen.add(digest)
-        verify_files(root)
-        meta = read(root / "manifest.json")
-        tools = read(root / "catalog.json")
-        require(isinstance(meta, dict) and meta.get("contractFormat") == contract.FORMAT,
-                f"expected a trusted mcp-pack contract package: {root}")
-        pin = project.check_bundle(root, meta, tools, None)
-        yield {"package": str(root), "packageSha256": digest, "contractSha256": pin,
-               "tools": tools, "purpose": read(root / "bin/capabilities.json")["purpose"]}
+        return True
+    return False
 
 
 def match(task, items, pin):
@@ -213,13 +221,28 @@ def create(opt, task, draft, info, verify_files, build_verified):
             verify_files(dest)
         else:
             bundle.rename(dest)
-    return dict(info, package=str(dest), packageSha256=package_id, acceptance=verified, **outcome)
+    saved = memory.save(opt.store, [memory.identify(dest, verify_files, package_id)])
+    return dict(info, package=str(dest), packageSha256=package_id, acceptance=verified,
+                implementationSha256=implementation, memory=saved, **outcome)
 
 
 def run(opt, verify_files, build_verified):
     opt.store = opt.store.absolute()
+    if opt.action == "memory":
+        if opt.operation == "import":
+            saved = memory.import_files(opt.store, opt.files)
+        elif opt.operation == "migrate":
+            from .legacy_memory import migrate
+            saved = migrate(opt.store, opt.files, verify_files)
+        else:
+            saved = memory.save(opt.store, packages(opt, verify_files))
+        return {"ok": True, "memory": saved}
     if opt.action == "inventory":
-        return {"ok": True, "store": str(opt.store), "packages": list(packages(opt, verify_files))}
+        local = list(packages(opt, verify_files))
+        return {"ok": True, "store": str(opt.store), "packages": local,
+                "memory": list(memory.inventory(opt.store, local))}
+    reuse_only = getattr(opt, "reuse_only", False)
+    require(not (reuse_only and opt.tool), "--reuse-only cannot create a new tool")
     task = read(opt.task)
     early = assess(task)
     key = task_id(task)
@@ -227,13 +250,42 @@ def run(opt, verify_files, build_verified):
     info = {"ok": True, "taskSha256": key}
     if early:
         require(opt.contract_sha256 is None, "a pinned task cannot bypass verification")
+        if reuse_only and early["decision"] == "direct":
+            return dict(info, decision="defer", status="needs_checks" if task["kind"] == "local" else "no_match",
+                        reason=early["reason"])
         return dict(info, **early)
     pin = opt.contract_sha256
     if pin is not None:
         require(re.fullmatch("[0-9a-f]{64}", pin), "invalid contract SHA-256")
         if draft.exists():
             contract.load(draft, pin)
-    matches, info["candidates"] = match(task, packages(opt, verify_files), pin)
+    local = list(packages(opt, verify_files))
+    candidates = [e for e in memory.inventory(opt.store, local)
+                  if (pin is None or e["contractSha256"] == pin) and compatible(task, e)]
+    missing = [entry["object"] for entry in candidates if not entry["available"]]
+    if missing:
+        return dict(info, decision="defer", status="needs_objects", objects=missing,
+                    next="Retrieve these files from trusted private storage and use memory import.")
+    # Candidates live outside the reusable cache until one wins all behavioral checks.
+    with tempfile.TemporaryDirectory(dir=opt.store if candidates else None) as scratch:
+        for entry in candidates:
+            item = memory.restore(entry, opt.store / "memory" / entry["object"],
+                                  Path(scratch) / entry["packageSha256"], verify_files)
+            local.append(item)
+        found = try_reuse(task, opt, local, info, pin, verify_files)
+        if found:
+            return found
+    if reuse_only:
+        return dict(info, decision="defer", status="no_match", reason="no_verified_candidate")
+    if task["usage"] == "once":
+        require(pin is None, "no verified tool with the requested contract")
+        return dict(info, decision="direct", status="decided", reason="one_off_no_match")
+    info.update(decision="create", reason=task["usage"] + "_no_match")
+    return create(opt, task, draft, info, verify_files, build_verified)
+
+
+def try_reuse(task, opt, local, info, pin, verify_files):
+    matches, info["candidates"] = match(task, local, pin)
     if len(matches) > 1:
         return dict(info, decision="defer", status="ambiguous", reason="multiple_matches",
                     next="Add a distinguishing synthetic check before using real data.")
@@ -242,11 +294,19 @@ def run(opt, verify_files, build_verified):
         root = Path(item["package"])
         require(fingerprint(root) == item["packageSha256"], "package changed after acceptance")
         outcome = call(opt, root, item["contractSha256"], tool, verify_files)
-        return dict(info, decision="reuse", reason="verified_examples", package=str(root),
+        if item.get("origin") == "memory":
+            require(fingerprint(root) == item["packageSha256"], "package changed during call")
+            cache = opt.store / "packages"
+            require(not cache.is_symlink(), "invalid package store")
+            cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+            dest = cache / item["packageSha256"]
+            if dest.exists():
+                memory.identify(dest, verify_files, item["packageSha256"])
+            else:
+                root.rename(dest)
+            root = dest
+            info["objectSha256"] = item["objectSha256"]
+        return dict(info, decision="reuse", origin=item.get("origin", "local"),
+                    implementationSha256=item["implementationSha256"], reason="verified_examples", package=str(root),
                     packageSha256=item["packageSha256"], contractSha256=item["contractSha256"],
                     tool=tool["name"], acceptance=accepted, **outcome)
-    if task["usage"] == "once":
-        require(pin is None, "no verified tool with the requested contract")
-        return dict(info, decision="direct", status="decided", reason="one_off_no_match")
-    info.update(decision="create", reason=task["usage"] + "_no_match")
-    return create(opt, task, draft, info, verify_files, build_verified)

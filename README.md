@@ -6,6 +6,25 @@ Convierte un servidor MCP por stdio en un directorio Linux listo para clonar y e
 
 **[Probar el paquete ya generado con Dot](https://github.com/MauricioPerera/mcp-time-portable)** · [Fuente de mcp-time](https://github.com/TheoBrigitte/mcp-time/tree/275571e41cb5da687c623df96023f292d18ca563)
 
+## Recuperar herramientas desde otra nube
+
+[Guía para Dot con una Biblioteca privada](MEMORY.md)
+
+El kit separa un índice de esquemas y un ZIP compacto por paquete. Dot guarda estos archivos en su Biblioteca privada y los recupera en la sesión siguiente. El clon aporta los intérpretes y clientes compartidos. No se necesita un servicio adicional, tokens ni registro MCP.
+
+En un entorno limpio, después de que Dot recupere el índice, el kit puede decidir qué archivo necesita a partir de ejemplos sintéticos. La tarea no señala ninguna herramienta.
+
+```sh
+sh mcp-pack memory import mcp-pack-memory-*.json
+sh mcp-pack inventory
+sh mcp-pack auto tarea.json --reuse-only
+# Recupera de la Biblioteca solo los ZIP solicitados en objects.
+sh mcp-pack memory import mcp-pack-object-*.zip
+sh mcp-pack auto tarea.json --reuse-only --input entrada.json
+```
+
+Para respaldos anteriores, `sh mcp-pack memory migrate archivo.tar.gz` conserva el paquete original. El kit comprueba la integridad, repite la aceptación y prueba los ejemplos nuevos antes de enviar datos reales. `--reuse-only` impide crear una herramienta de reemplazo.
+
 ## Darle un problema a Dot
 
 [Guía de decisión y ejecución para Dot](AUTONOMY.md)
