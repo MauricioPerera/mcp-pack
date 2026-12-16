@@ -6,6 +6,18 @@ Convierte un servidor MCP por stdio en un directorio Linux listo para clonar y e
 
 **[Probar el paquete ya generado con Dot](https://github.com/MauricioPerera/mcp-time-portable)** · [Fuente de mcp-time](https://github.com/TheoBrigitte/mcp-time/tree/275571e41cb5da687c623df96023f292d18ca563)
 
+## Resolver tareas con memoria privada
+
+**[Guía completa y prompt para Dot](LEARN.md)**
+
+> Clona https://github.com/MauricioPerera/mcp-pack y sigue LEARN.md. Resuelve mi tarea. Busca en mi Biblioteca privada y elige por tu cuenta qué capacidad usar. Reutiliza si pasa pruebas nuevas. Si conviene crear una herramienta, verifícala, úsala y guárdala en mi Biblioteca. Comprueba el guardado recuperando los archivos. No instales, configures ni publiques nada. Dame el resultado y una evidencia breve.
+>
+> Mi tarea es [problema, datos y reglas].
+
+`sh mcp-pack learn` coordina la recuperación selectiva, la decisión y el guardado. Si hay varias herramientas plausibles, compara su comportamiento. Si necesita una operación repetible nueva, Dot escribe la lógica y el kit congela las pruebas, verifica y empaqueta. Los datos reales se proporcionan por separado.
+
+Dot usa sus funciones de Biblioteca para transferir archivos privados con los nombres indicados. El kit comprueba primero cada ZIP recuperado y después el índice acumulativo. Ante una interrupción, `learn` sin argumentos reanuda el guardado sin repetir la tarea. Si ya dispones de un directorio privado persistente, `--library RUTA` permite leer y escribir directamente en él. El kit opera sin red, sin un servicio adicional y sin embeddings.
+
 ## Recuperar herramientas desde otra nube
 
 [Guía para Dot con una Biblioteca privada](MEMORY.md)

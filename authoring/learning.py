@@ -1,7 +1,7 @@
 """One offline learning cycle. Dot transports files, or a mounted library does."""
 from pathlib import Path
 
-from . import autonomy, memory
+from . import autonomy, contract, memory
 from .contract import require
 
 
@@ -55,9 +55,12 @@ def flush(store, folder, mounted, remote):
     require(pending, "invalid empty transfer")
     entries = dict(remote)
     local = memory.index(store)
+    # Never emit a smaller snapshot if a previously loaded index disappeared.
+    require(local.keys() <= remote.keys() | pending.keys(),
+            "incomplete private library during transfer: retrieve the earlier indexes and retry learn")
     objects = {}
     for key, entry in pending.items():
-        require(entry == local.get(key), "pending entry differs from local memory")
+        require(contract.same(entry, local.get(key)), "pending entry differs from local memory")
         memory.merge(entries, entry)
         name = memory.object_name(entry)
         path = store / "memory" / name
@@ -66,6 +69,7 @@ def flush(store, folder, mounted, remote):
         objects[name] = path
 
     if mounted:
+        require(folder.is_dir() and not folder.is_symlink(), "private directory unavailable")
         memory.commit_directory(folder, entries, objects)
     missing = [describe(path) for path in objects.values() if not read_back(folder, path, memory.MAX_OBJECT)]
     if missing:
@@ -81,6 +85,12 @@ def flush(store, folder, mounted, remote):
         path.unlink()
     return {"status": "verified", "entries": len(entries), "index": describe(index),
             "objects": [describe(path) for path in objects.values()]}
+
+
+def transfer_result(info, persistence):
+    if persistence["status"] == "verified":
+        return dict(info, status="saved", entries=persistence["entries"], persistence=persistence)
+    return dict(info, status="needs_save", persistence=persistence)
 
 
 def run(opt, verify_files, build_verified):
@@ -106,20 +116,22 @@ def run(opt, verify_files, build_verified):
     # An unfinished transfer takes priority even if this process no longer has the task.
     persistence = flush(opt.store, folder, mounted, remote)
     if persistence:
-        return dict(info, status="saved" if persistence["status"] == "verified" else "needs_save",
-                    persistence=persistence)
+        return transfer_result(info, persistence)
 
     if opt.migrate:
         from .legacy_memory import migrate
         saved = migrate(opt.store, opt.migrate, verify_files)
         enqueue(opt.store, saved)
         persistence = flush(opt.store, folder, mounted, remote)
-        return dict(info, status="saved" if persistence["status"] == "verified" else "needs_save",
-                    persistence=persistence)
+        return transfer_result(info, persistence)
 
+    # A partial view could otherwise hide a competing match or create a duplicate.
+    if memory.index(opt.store).keys() - remote.keys():
+        return dict(info, status="needs_library", decision="defer",
+                    next="Recover the missing private indexes. For older local packages, use learn --migrate.")
     if not remote:
         # Never treat a failed search, a partial transfer or a lost mount as an empty account.
-        if not opt.empty or memory.index(opt.store) or any(p.name.startswith(memory.OBJECT) for p in folder.iterdir()):
+        if not opt.empty or any(p.name.startswith(memory.OBJECT) for p in folder.iterdir()):
             return dict(info, status="needs_library", decision="defer",
                         next="Retrieve all trusted private indexes. Use --migrate for old backups or --empty "
                              "only after a successful search found no indexes or backups.")
@@ -146,19 +158,20 @@ def run(opt, verify_files, build_verified):
     if outcome["status"] not in ("verified", "used"):
         return result
 
-    # Reuse never rewrites an existing private object. A previously local-only tool
-    # can also join the private library after it passes the new examples.
+    # A verified local package with no prior snapshot can join the library too.
     if outcome["packageSha256"] not in remote:
-        saved = result.pop("memory", None)
-        if saved is None:
-            item = memory.identify(Path(result["package"]), verify_files, result["packageSha256"])
-            saved = memory.save(opt.store, [item])
-        enqueue(opt.store, saved)
+        queued = False
         try:
+            item = memory.identify(Path(result["package"]), verify_files, result["packageSha256"])
+            enqueue(opt.store, memory.save(opt.store, [item]))
+            queued = True
             result["persistence"] = flush(opt.store, folder, mounted, remote)
+            if result["persistence"]["status"] == "verified":
+                result["entries"] = result["persistence"]["entries"]
         except (OSError, ValueError) as exc:
             # A valid answer survives a storage failure. A retry must never repeat the real call.
             result["ok"] = False
-            result["persistence"] = {"status": "failed", "error": str(exc),
-                                     "next": "Correct private storage and run learn without a task to retry."}
+            retry = [] if queued else ["--migrate", result["package"]]
+            result["persistence"] = {"status": "failed", "error": str(exc), "retry": retry,
+                                     "next": "Fix storage, then run learn with the retry arguments and no task."}
     return result

@@ -1,5 +1,7 @@
 # Dot · Volver a usar mis herramientas desde otra nube
 
+Para resolver una tarea, reutilizar o crear una herramienta y confirmar su guardado privado en un solo flujo, sigue [LEARN.md](LEARN.md).
+
 Resuelve el problema del usuario con una herramienta propia ya guardada. No le pidas que elija el MCP ni que copie un workflow. Usa exclusivamente la Biblioteca privada de la misma cuenta, o archivos de confianza que el usuario haya proporcionado. No publiques nada ni instales o registres servidores.
 
 ## Quién conserva los archivos

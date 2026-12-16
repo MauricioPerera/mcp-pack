@@ -1,5 +1,7 @@
 # Dot · Resolver un problema con mcp-pack
 
+Para resolver una tarea, reutilizar o crear una herramienta y confirmar su guardado privado en un solo flujo, sigue [LEARN.md](LEARN.md).
+
 Tu objetivo es resolver la tarea del usuario. Decide si compensa crear una herramienta. Tú interpretas el enunciado, eliges ejemplos y escribes la lógica cuando haga falta. El kit aplica las reglas de decisión, verifica el comportamiento por MCP y empaqueta la implementación. No necesita un modelo adicional ni embeddings.
 
 ## Memoria entre sesiones

@@ -232,9 +232,11 @@ def create(opt, task, draft, info, verify_files, build_verified):
             verify_files(dest)
         else:
             bundle.rename(dest)
-    saved = memory.save(opt.store, [memory.identify(dest, verify_files, package_id)])
+    # learn owns the export so a storage error cannot discard a successful real call.
+    if opt.action != "learn":
+        info["memory"] = memory.save(opt.store, [memory.identify(dest, verify_files, package_id)])
     return dict(info, package=str(dest), packageSha256=package_id, acceptance=verified,
-                implementationSha256=implementation, memory=saved, **outcome)
+                implementationSha256=implementation, **outcome)
 
 
 def run(opt, verify_files, build_verified):

@@ -85,6 +85,24 @@ class Learning(unittest.TestCase):
         self.assertEqual(result["objects"], [self.obj.name])
         self.assertFalse((self.other / "packages").exists())
 
+    def test_disappearing_index_cannot_discard_older_packages(self):
+        self.learn()
+        previous = Path(shutil.copy(self.index, self.inbox))
+        self.assertEqual(self.learn()["entries"], 1)
+        previous.unlink()
+        self.assertEqual(self.learn(self.write_task(), "--empty")["status"], "needs_library")
+        shutil.copy(self.index, self.inbox)
+        changed = self.learn("--migrate", self.fixture("additional"))
+        request, = changed["persistence"]["files"]
+        shutil.copy(request["path"], self.inbox)
+        previous.unlink()
+        with self.assertRaisesRegex(ValueError, "incomplete private library"):
+            self.learn()
+        shutil.copy(self.index, self.inbox)
+        restored = self.learn()["persistence"]
+        self.assertEqual(restored["status"], "save_index")
+        self.assertEqual(len(json.loads(Path(restored["files"][0]["path"]).read_bytes())["packages"]), 2)
+
     def test_resumable_readback_orders_objects_before_index(self):
         first = self.learn("--migrate", self.bundle)
         self.assertEqual(first["status"], "needs_save")
@@ -139,6 +157,35 @@ class Learning(unittest.TestCase):
         self.assertEqual(self.learn(*args)["entries"], 1)
         with self.assertRaisesRegex(ValueError, "separate"):
             self.learn("--library", self.other / "memory")
+
+    def test_real_result_survives_storage_failures_without_repeating_the_call(self):
+        task = self.write_task()
+        for where in ("local", "mounted"):
+            with self.subTest(where=where):
+                self.other = self.root / ("store-" + where)
+                folder = self.root / ("remote-" + where)
+                folder.mkdir()
+                args = ("--library", folder)
+                outcome = dict(self.info, ok=True, status="used", decision="create",
+                               result={"structuredContent": {"value": "private-result"}})
+                original = memory.commit_directory
+
+                def write(directory, *rest):
+                    if (directory == folder) == (where == "mounted"):
+                        raise OSError("no free space")
+                    return original(directory, *rest)
+
+                with patch.object(autonomy, "run", return_value=outcome) as invoke:
+                    with patch.object(memory, "commit_directory", side_effect=write):
+                        result = self.learn(task, "--empty", *args)
+                    self.assertFalse(result["ok"])
+                    self.assertEqual(result["persistence"]["status"], "failed")
+                    self.assertEqual(result["result"], outcome["result"])
+                    recovered = self.learn(*args, *result["persistence"]["retry"])
+                    self.assertEqual(recovered["persistence"]["status"], "verified")
+                    invoke.assert_called_once()
+                    for entry in folder.iterdir():
+                        self.assertNotIn(b"private-result", entry.read_bytes())
 
     def test_concurrent_private_indexes_are_merged_without_copying_existing_objects(self):
         self.learn("--migrate", self.bundle)
