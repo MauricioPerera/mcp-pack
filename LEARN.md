@@ -2,11 +2,13 @@
 
 Resuelve el problema del usuario. Puedes recuperar, crear, probar y guardar herramientas de confianza en su Biblioteca privada. Usa `learn` para todo el ciclo. El usuario solo tiene que darte la tarea.
 
-## Prompt reutilizable
+## Empezar
 
-> Clona https://github.com/MauricioPerera/mcp-pack y sigue LEARN.md. Resuelve la tarea que te doy. Consulta mi Biblioteca privada y elige por tu cuenta cómo resolverla. Reutiliza una herramienta que pase pruebas nuevas. Si conviene crear una, verifícala, úsala y consérvala en mi Biblioteca. Confirma el guardado leyendo la copia recuperada. No instales, configures ni publiques nada. Devuélveme primero el resultado y después una evidencia breve de la decisión, las pruebas y el estado de la memoria.
->
-> Mi tarea es [describe el problema, los datos y las reglas].
+Si llegaste desde [procesar-datos](.agents/skills/procesar-datos/SKILL.md), conserva la carpeta privada que preparó la skill y pasa al inventario. Si el usuario ya dio una tarea, resuélvela directamente.
+
+Para empezar desde cero consulta [la skill incluida y el paquete para Dot](README.md#empezar-con-la-skill-incluida). También puedes probarlo sin instalar el plugin.
+
+> Clona https://github.com/MauricioPerera/mcp-pack y sigue LEARN.md para [tarea].
 
 ## 1. Recupera el inventario
 

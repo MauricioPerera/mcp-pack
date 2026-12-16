@@ -2,3 +2,4 @@
 portable/mcp-pack-* binary
 portable/*.tar.gz binary
 portable/licenses/* -text
+integrations/*.zip binary

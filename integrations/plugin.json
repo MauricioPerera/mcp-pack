@@ -1,0 +1,31 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mcp-pack",
+  "version": "1.1.0",
+  "description": "Reutiliza herramientas privadas para procesar y comparar datos. Crea y verifica otras cuando la tarea se repite.",
+  "author": {
+    "name": "Mauricio Perera"
+  },
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "MCP Pack",
+        "shortDescription": "Procesa datos con tus MCP",
+        "longDescription": "Compara archivos, detecta conflictos y procesa lotes. Elige herramientas privadas por sus resultados y conserva las nuevas que superan las pruebas. Requiere una sesión con consola Linux y acceso a tu Biblioteca para recordar herramientas entre sesiones.",
+        "developerName": "Mauricio Perera",
+        "category": "Productivity",
+        "capabilities": [
+          "Interactive"
+        ],
+        "defaultPrompt": [
+          "Compara estos dos CSV y dime qué cambió.",
+          "¿Qué reservas de una misma sala se solapan y por cuántos minutos?",
+          "Revisa el lote de esta semana con las mismas reglas que el anterior."
+        ],
+        "logo": "./assets/mark.svg",
+        "composerIcon": "./assets/mark.svg",
+        "brandColor": "#354EFF"
+      }
+    }
+  }
+}

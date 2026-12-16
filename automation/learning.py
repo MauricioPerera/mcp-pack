@@ -7,7 +7,8 @@ import shutil
 import subprocess
 import tempfile
 
-KIT = Path(__file__).resolve().parents[1] / "mcp-pack"
+PROJECT = Path(__file__).resolve().parents[1]
+PREPARE = PROJECT / ".agents/skills/procesar-datos/scripts/prepare.sh"
 SECRET = 1700069
 
 
@@ -32,18 +33,25 @@ def sha(path):
 
 class Cloud:
     def __init__(self, root, name):
-        self.cwd = root / name
+        # Bootstrap the repository skill from a different cwd without network access.
+        session = root / name
+        session.mkdir()
+        self.cwd = Path(subprocess.check_output(["sh", PREPARE], text=True, cwd=session,
+                                                env=dict(os.environ, TMPDIR=str(session)), timeout=30).strip())
+        assert self.cwd.parent == session and self.cwd.stat().st_mode & 0o077 == 0
+        assert (self.cwd / "mcp-pack").samefile(PROJECT)
         self.home = self.cwd / "home"
-        self.home.mkdir(parents=True)
+        self.home.mkdir()
         self.store = self.home / ".local/share/mcp-pack"
         self.inbox = self.cwd / "mcp-pack-inbox"
         self.env = dict(HOME=str(self.home), PATH=str(root / "minimal"), TMPDIR=str(self.cwd))
         self.flags = []
+        print("PASS offline repository skill bootstrap:", name, flush=True)
         assert self.run()["status"] == "needs_library"
         assert not self.store.exists()
 
     def run(self, *args, fail=False):
-        p = subprocess.run(["sh", KIT, "learn", *self.flags, *args], env=self.env, cwd=self.cwd,
+        p = subprocess.run(["sh", "mcp-pack/mcp-pack", "learn", *self.flags, *args], env=self.env, cwd=self.cwd,
                            capture_output=True, text=True, timeout=60)
         assert p.returncode == int(fail), (args, p.stdout, p.stderr)
         result = json.loads(p.stdout)

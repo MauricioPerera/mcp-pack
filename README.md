@@ -6,13 +6,21 @@ Convierte un servidor MCP por stdio en un directorio Linux listo para clonar y e
 
 **[Probar el paquete ya generado con Dot](https://github.com/MauricioPerera/mcp-time-portable)** · [Fuente de mcp-time](https://github.com/TheoBrigitte/mcp-time/tree/275571e41cb5da687c623df96023f292d18ca563)
 
+## Empezar con la skill incluida
+
+> Compara estos dos CSV y dime qué cambió.
+
+**En el proyecto**, abre el clon de confianza en Codex o en un agente que lea `.agents/skills`. La skill [procesar-datos](.agents/skills/procesar-datos/SKILL.md) ya viene habilitada para selección automática. Usa el kit local y trabaja fuera del repositorio. [Cómo se descubren las skills](https://learn.chatgpt.com/docs/build-skills).
+
+**Con Dot en la nube**, [descarga MCP Pack para Dot](https://github.com/MauricioPerera/mcp-pack/raw/refs/heads/main/integrations/mcp-pack.zip). En ChatGPT web abre **Plugins → Añadir archivo ZIP**, elige el archivo y activa el plugin si se solicita. Hazlo una vez por cuenta donde la importación esté disponible. Si ya tienes MCP Pack, evita instalar otra copia. [Importación de plugins](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt) · [Plugins compatibles con Dot](https://learn.chatgpt.com/docs/dots).
+
+**En otros clientes** que acepten skills individuales, [descarga solo procesar-datos](https://github.com/MauricioPerera/mcp-pack/raw/refs/heads/main/integrations/procesar-datos.zip). Elige una de las opciones según tu cliente.
+
+Después pide la tarea con tus palabras. La selección depende del agente. La ejecución requiere Linux AMD64 o ARM64 con glibc. Fuera del proyecto la skill obtiene el kit verificado en cada entorno nuevo. Cada usuario empieza con su propia memoria privada. Los ZIP solo incluyen instrucciones, el arranque y los recursos de la integración.
+
 ## Resolver tareas con memoria privada
 
-**[Guía completa y prompt para Dot](LEARN.md)**
-
-> Clona https://github.com/MauricioPerera/mcp-pack y sigue LEARN.md. Resuelve mi tarea. Busca en mi Biblioteca privada y elige por tu cuenta qué capacidad usar. Reutiliza si pasa pruebas nuevas. Si conviene crear una herramienta, verifícala, úsala y guárdala en mi Biblioteca. Comprueba el guardado recuperando los archivos. No instales, configures ni publiques nada. Dame el resultado y una evidencia breve.
->
-> Mi tarea es [problema, datos y reglas].
+[Guía del flujo y alternativa sin plugin](LEARN.md)
 
 `sh mcp-pack learn` coordina la recuperación selectiva, la decisión y el guardado. Si hay varias herramientas plausibles, compara su comportamiento. Si necesita una operación repetible nueva, Dot escribe la lógica y el kit congela las pruebas, verifica y empaqueta. Los datos reales se proporcionan por separado.
 
