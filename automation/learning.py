@@ -1,4 +1,4 @@
-"""Exercise the private file handoff in three empty offline homes. Synthetic data only."""
+"""Exercise private handoffs across empty offline homes. Synthetic data only."""
 import hashlib
 import json
 import os
@@ -193,6 +193,50 @@ class Cloud:
         return target
 
 
+def encrypted_delivery(root, vault):
+    path = root / "private.json"
+    put(path, {"units": SECRET})
+    packet = json.loads(subprocess.check_output(
+        ["sh", PROJECT / "mcp-pack", "gate", "--library", vault, "--data", path, "--seal"],
+        cwd=root, timeout=30))
+    assert packet["status"] == "sealed" and packet["batch"].startswith("LP2-")
+    assert not any(item in packet["message"] for item in ('"units"', path.name))
+    d = Cloud(root, "fourth cloud")
+    args = ("task.json", "--reuse-only", "--sealed", "encrypted.txt")
+    assert d.run(*args)["status"] == "needs_lookup"
+    indexes = sorted(vault.glob("mcp-pack-memory-*.json"))
+    state = d.run("--lookup", "-", "--batch", packet["batch"], stdin=private_page(p.name for p in indexes))
+    assert state["status"] == "needs_library"
+    for index in indexes:
+        shutil.copy(index, d.inbox)
+    ready = d.run()
+    assert ready["status"] == "ready" and "receipt" not in ready["lookup"]
+    assert d.run("task.json", "--input", "private.json", fail=True)["status"] == "failed"
+    # Even an encrypted file is unnecessary until a unique behavior matches.
+    put(d.cwd / "task.json", task("Which calculation?", [(6, 1), (12, 2), (18, 3)]))
+    req = d.run(*args)
+    assert req["status"] == "needs_objects"
+    for name in req["objects"]:
+        shutil.copy(vault / name, d.inbox)
+    assert d.run(*args)["status"] == "ambiguous"
+    put(d.cwd / "task.json", task("Count complete sets of six.", [(8, 1), (14, 2), (24, 4)]))
+    verified = d.run("task.json", "--reuse-only")
+    assert verified["status"] == "verified" and verified["origin"] == "memory"
+    (d.cwd / "encrypted.txt").write_text(packet["message"])
+    used = d.run(*args)
+    assert used["status"] == "used" and used["result"]["structuredContent"] == {"boxes": SECRET // 6}
+    assert used["lookup"]["id"] == verified["lookup"]["id"] == ready["lookup"]["id"]
+    assert used["lookup"]["status"] == "consumed" and used["lookup"]["batch"] == packet["batch"]
+    assert used["persistence"]["status"] == "unchanged" and used["packageSha256"] == verified["packageSha256"]
+    assert used["lookup"]["envelopeSha256"] == hashlib.sha256(packet["message"].split()[-1].encode()).hexdigest()
+    assert d.run(*args)["status"] == "needs_lookup"
+    d.run("--lookup", "-", "--batch", packet["batch"], stdin=private_page(p.name for p in indexes))
+    assert "already used" in d.run(*args, fail=True)["error"]
+    assert not any(str(SECRET).encode() in f.read_bytes() for f in d.store.rglob("*") if f.is_file())
+    print("PASS encrypted handoff: no plaintext fallback, verified before decryption, reusable tool, no replay",
+          flush=True)
+
+
 def main():
     interfaces = {line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]}
     assert interfaces == {"lo"} and __debug__
@@ -268,6 +312,8 @@ def main():
         assert before == {p.name: sha(p) for p in vault.iterdir()}
         print("PASS learn third cloud: two indexes, memory verified before real input, both tools reused, all hashes match")
         print("PASS lookup required for creation and reuse, replay blocked even with a warm cache")
+        encrypted_delivery(root, vault)
+        assert before == {p.name: sha(p) for p in vault.iterdir()}
 
 
 if __name__ == "__main__":

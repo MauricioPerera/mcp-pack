@@ -9,7 +9,7 @@ const script = html.split("<script>")[1].split("</script>")[0];
 const {indexes, batch, receipt, snapshot, id} = JSON.parse(readFileSync(0, "utf8"));
 const original = "Nombre,Valor\nPiñón,37\n";
 const message = new TextEncoder().encode(original);
-for (const test of ["ok", "preview", "wrong", "expired", "missing", "changed"]) {
+for (const test of ["ok", "preview", "wrong", "expired", "missing", "changed", "sealed"]) {
   let reads = 0, millis = 0;
   const elements = new Map();
   const document = {
@@ -24,19 +24,20 @@ for (const test of ["ok", "preview", "wrong", "expired", "missing", "changed"]) 
   const crypto = {
     subtle: webcrypto.subtle,
     getRandomValues(bytes) {
+      if (test === "sealed") return webcrypto.getRandomValues(bytes);
       assert.equal(bytes.length, 16);
       bytes.set(Buffer.from(batch.slice(4), "hex"));
       return bytes;
     }
   };
   const window = {crypto, addEventListener(){}};
-  const scope = {window, crypto, document, performance:{now:() => millis}, TextEncoder, TextDecoder,
+  const scope = {window, crypto, document, performance:{now:() => millis}, TextEncoder, TextDecoder, btoa,
                  setTimeout(){}, clearTimeout(){}};
   runInNewContext(script, scope);
   const $ = name => document.getElementById(name);
   $("data").files = [{name:"local.csv", size:message.length, async arrayBuffer() {
     reads++;
-    return message.buffer;
+    return message.slice().buffer;
   }}];
   const files = indexes.map(({name, text}) => ({
     name, size:Buffer.byteLength(text), async arrayBuffer(){return new TextEncoder().encode(text).buffer}
@@ -51,6 +52,18 @@ for (const test of ["ok", "preview", "wrong", "expired", "missing", "changed"]) 
     if (test === "missing") files.pop();
     if (test === "changed") files[0].name = "mcp-pack-memory-" + "a".repeat(64) + ".json";
     await $("indices").onchange({target:{files}});
+  }
+  if (test === "sealed") {
+    assert.equal(reads, 0);
+    await $("seal").onclick();
+    assert.equal(reads, 1);
+    assert.equal($("status").textContent, "Lote cifrado");
+    assert.match($("message").value, /^Lote protegido LP2-[a-f0-9]{32}\.\d{10}\.csv\.[\w-]+$/);
+    assert.ok(!$("message").value.includes(original));
+    assert.equal($("reference").value, $("message").value.split(".")[0]);
+    assert.equal($("rows").value, "");
+    console.log($("message").value);
+    continue;
   }
   await $("issue").onclick();
   assert.equal(reads, 0);

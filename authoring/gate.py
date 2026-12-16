@@ -112,6 +112,9 @@ class Sender:
 
 
 def run(opt):
+    if opt.seal:
+        from . import sealed
+        return sealed.emit(opt.library, opt.data)
     sender = Sender(opt.library, opt.data)
     print(json.dumps(sender.challenge()), flush=True)
     return sender.release(sys.stdin.buffer.readline(160).decode("ascii").rstrip("\r\n"))

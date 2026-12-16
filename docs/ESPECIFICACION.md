@@ -146,6 +146,8 @@ El proceso puede salir con código 1 y conservar una respuesta válida si falla 
 
 ### Entrega de lotes protegidos
 
+#### Entrega en dos pasos
+
 El [emisor independiente](LOTE-PROTEGIDO.md) mantiene el archivo fuera de la cuenta y del sistema de archivos del receptor. La [consola](../authoring/gate.py) y el [HTML local](../integrations/lote-privado.html) solo consultan los metadatos del archivo al preparar el lote. Se admite texto UTF-8 de hasta 8 MiB.
 
 1. El emisor genera `LP1-` y 16 bytes aleatorios en hexadecimal minúsculo. Conserva el estado en ese proceso o pestaña durante 30 minutos.
@@ -156,6 +158,16 @@ El [emisor independiente](LOTE-PROTEGIDO.md) mantiene el archivo fuera de la cue
 Este protocolo presupone que solo las partes autorizadas tienen el contenido de los índices. Carece de una firma del proveedor que acredite cuándo se recuperaron. El emisor contrasta la actividad del hilo antes de autorizar la entrega. Quedan fuera del alcance los datos ya compartidos y el control general del cliente después de entregar las filas.
 
 [Pruebas de rechazo](../test_learning.py) · [Interoperabilidad con WebCrypto](../automation/gate.mjs) · [Flujo aislado en Linux](../automation/learning.py).
+
+#### Lote cifrado en un mensaje
+
+La alternativa LP2 evita enviar texto claro en un segundo turno. [El emisor web](../integrations/lote-privado.html) y `gate --seal` admiten archivos UTF-8 de hasta 2 MiB. Cada mensaje tiene el formato `LP2-<sal>.<fecha>.<tipo>.<cuerpo>`. La sal son 16 bytes aleatorios en hexadecimal, la fecha son segundos Unix y el tipo es `csv`, `tsv`, `json` o `txt`. Los tres primeros campos unidos por puntos forman la cabecera autenticada. El cuerpo en base64url sin relleno concatena un IV aleatorio de 12 bytes, el texto cifrado y la etiqueta de 16 bytes.
+
+La clave de 32 bytes por lote se deriva mediante [HKDF-SHA-256](https://www.rfc-editor.org/rfc/rfc5869) con la sal del lote, el resumen de los bytes de los índices descrito arriba y el contexto ASCII `mcp-pack/sealed/v2`. El navegador usa [AES-GCM de Web Crypto](https://developer.mozilla.org/en-US/docs/Web/API/AesGcmParams) y el [cliente Linux incluido](../cmd/lote/main.go) usa [AES-GCM de Go](https://pkg.go.dev/crypto/cipher#NewGCM). El cliente verifica la huella del ejecutable. La clave y el contenido se transfieren por tuberías, fuera de los argumentos y del entorno.
+
+El [receptor](../authoring/sealed.py) exige `--reuse-only` y un único candidato del inventario privado que supere las pruebas originales y sintéticas. Una consulta LP2 rechaza la entrada en claro. Tras consumir la consulta, comprueba la referencia, la antigüedad y la huella de los índices. Reserva el identificador en el almacén mediante creación exclusiva antes de abrir el contenido. La apertura fallida agota el intento. La entrada se adapta al esquema en memoria y se entrega por stdio. `lookup.envelopeSha256` identifica el mensaje cifrado, sin el prefijo «Lote protegido » ni el salto final.
+
+La garantía frente a un lector del mensaje depende de que los índices sean privados e impredecibles. Quien posee los mismos bytes puede descifrar fuera del cliente. El cumplimiento de la selección, el plazo de 30 minutos y el bloqueo de repetición dependen del cliente y de conservar el almacén. El proveedor carece de una constancia firmada de consulta nueva. Comprueba la actividad del hilo por separado.
 
 ## Publicación y actualizaciones
 

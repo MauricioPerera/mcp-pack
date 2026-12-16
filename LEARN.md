@@ -12,6 +12,17 @@ Para empezar desde cero consulta [la skill incluida y el paquete para Dot](READM
 
 ## Cuando recibes un lote protegido
 
+### LP2 · Mensaje o archivo cifrado
+
+La referencia es `LP2-` y 32 dígitos hexadecimales, solo hasta el primer punto. La línea completa incluye la referencia y el contenido cifrado. Mantén el lote cifrado y realiza lo siguiente en un solo turno.
+
+1. Usa la consulta de Biblioteca de este lote. Regístrala como en el paso 1 con `--batch "$LOTE"` si el arranque no la registró. `LOTE` contiene solo la referencia. Recupera los índices. Con `ready`, lee los esquemas del inventario y elige por comportamiento.
+2. Sigue el paso 2 con al menos tres ejemplos sintéticos. Recupera los objetos indicados. Exige `verified` para una sola operación con `--reuse-only`. Si falla la selección o el entorno, detente.
+3. Guarda el mensaje cifrado exacto en `lote.txt` en el espacio privado, o usa directamente el adjunto cifrado. Ejecuta `sh mcp-pack/mcp-pack learn tarea.json --reuse-only --sealed lote.txt`. El kit adapta el archivo a la entrada, consume la consulta y descifra dentro del proceso. Esta modalidad excluye `--input`, `--empty`, la creación y el cálculo directo. Evita pedir el texto original, imprimir la entrada o escribir un descifrador.
+4. Comprueba `status=used`, `lookup.status=consumed`, el mismo identificador de consulta y las mismas huellas del paquete. Responde a partir del resultado. Indica cualquier bloqueo. Ante una caducidad solicita un nuevo lote cifrado.
+
+### LP1 · Referencia en dos pasos
+
 Si el mensaje trae `Lote protegido LP1-…`, el emisor conserva los datos. La referencia tiene 32 dígitos hexadecimales después del guion. Es un identificador de un solo lote. No contiene las filas.
 
 1. Busca `mcp-pack-memory-` en la Biblioteca privada, completa la paginación y registra la búsqueda como en el paso 1, añadiendo `--batch "$LOTE"` a `learn --lookup -`. Usa como `LOTE` la referencia completa que empieza por `LP1-`. Si la skill ya registró este lote, continúa en su carpeta.

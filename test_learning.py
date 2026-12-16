@@ -3,6 +3,7 @@ import argparse
 from contextlib import chdir
 import json
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import time
@@ -11,7 +12,7 @@ from unittest.mock import Mock, patch
 
 import pack
 import test_memory
-from authoring import autonomy, learning, lookup, memory
+from authoring import autonomy, gate, learning, lookup, memory, project, sealed
 
 
 class Learning(unittest.TestCase):
@@ -57,7 +58,6 @@ class Learning(unittest.TestCase):
         return self.learn("--lookup", path, "--batch", batch)
 
     def test_protected_input_is_not_read_until_a_different_workspace_proves_the_indexes(self):
-        from authoring import gate
         shutil.copy(self.index, self.vault)
         data = self.root / "do-not-send.csv"
         data.write_bytes(b"Never show this in the challenge\n")
@@ -82,7 +82,6 @@ class Learning(unittest.TestCase):
             read.assert_called_once()
 
     def test_closed_on_guess_replay_incomplete_or_changed_memory(self):
-        from authoring import gate
         extra = Path(memory.save(self.store, [memory.identify(self.fixture("extra"), pack.verify_files)])["index"])
         for p in (extra, self.index):
             shutil.copy(p, self.vault)
@@ -107,7 +106,6 @@ class Learning(unittest.TestCase):
                 valid.release(proof["receipt"])
 
     def test_empty_forged_and_expired_batches_cannot_release(self):
-        from authoring import gate
         data = self.root / "private.csv"
         data.write_bytes(b"sensitive")
         with self.assertRaisesRegex(ValueError, "index"):
@@ -131,7 +129,6 @@ class Learning(unittest.TestCase):
             read.assert_not_called()
 
     def test_proof_does_not_accept_public_hashes_or_another_lookup_id(self):
-        from authoring import gate
         shutil.copy(self.index, self.vault)
         data = self.root / "private.csv"
         data.write_bytes(b"private records")
@@ -155,7 +152,6 @@ class Learning(unittest.TestCase):
                     host.release(response)
 
     def test_sender_rejects_input_aliases_and_closed_batches_before_payload_access(self):
-        from authoring import gate
         shutil.copy(self.index, self.vault)
         with self.assertRaisesRegex(ValueError, "outside"):
             gate.Sender(self.vault, self.vault / self.index.name)
@@ -196,7 +192,91 @@ class Learning(unittest.TestCase):
         case = dict(indexes=[dict(name=p.name, text=p.read_bytes().decode()) for p in files],
                     batch=batch, receipt=proof["receipt"], snapshot=proof["snapshotSha256"], id=proof["id"])
         script = Path(__file__).resolve().parent / "automation" / "gate.mjs"
-        subprocess.run(["node", script], input=json.dumps(case).encode(), check=True, timeout=20)
+        output = subprocess.check_output(["node", script], input=json.dumps(case).encode(), timeout=20)
+        token = output.decode().strip().removeprefix(sealed.LABEL)
+        self.assertRegex(token, sealed.TOKEN)
+        if platform.system() == "Linux" and platform.machine() in ("x86_64", "aarch64"):
+            source = self.root / "sealed.txt"
+            source.write_bytes(output)
+            schema = {"type": "object", "properties": {"text": {"type": "string"}},
+                      "required": ["text"], "additionalProperties": False}
+            proof.update(status="consumed", batch=token.split(".")[0])
+            with patch.object(project, "KIT", script.parent.parent / "portable"):
+                self.assertEqual(sealed.consume(source, self.inbox, self.other, proof, schema),
+                                 {"text": "Nombre,Valor\nPiñón,37\n"})
+                with self.assertRaisesRegex(ValueError, "already used"):
+                    sealed.consume(source, self.inbox, self.other, proof, schema)
+                modified = token[:-16] + ("C" if token[-16] != "C" else "X") + token[-15:]
+                source.write_bytes(modified.encode())
+                with self.assertRaisesRegex(ValueError, "authentication"):
+                    sealed.consume(source, self.inbox, self.store, proof, schema)
+
+    def test_sealed_rejects_other_lookup_types_and_plaintext_before_task_selection(self):
+        args = ("missing.json", "--reuse-only", "--sealed", "hidden.txt")
+        with patch.object(sealed, "crypt", side_effect=AssertionError("decrypted early")):
+            self.assertEqual(self.learn(*args)["status"], "needs_lookup")
+            self.lookup(self.index)
+            with self.assertRaisesRegex(ValueError, "LP2"):
+                self.learn(*args)
+            self.start_protected("LP1-" + "9" * 32, self.index)
+            with self.assertRaisesRegex(ValueError, "LP2"):
+                self.learn(*args)
+            self.start_protected("LP2-" + "3" * 32, self.index)
+            self.assertEqual(self.learn(*args)["status"], "needs_library")
+            shutil.copy(self.index, self.inbox)
+            self.assertNotIn("receipt", self.learn()["lookup"])
+            for wrong in [("missing.json", "--input", "plain.json"), ("missing.json", "--tool", "schema"),
+                          ("missing.json", "--sealed", "hidden.txt"), (*args, "--input", "plain.json"),
+                          (*args, "--empty"), (*args, "--library", self.vault)]:
+                with self.assertRaisesRegex(ValueError, "LP2"):
+                    self.learn(*wrong)
+            task = self.write_task()
+            self.assertEqual(self.learn(task, *args[1:])["status"], "needs_objects")
+            shutil.copy(self.obj, self.inbox)
+            with patch.object(autonomy, "match", return_value=([], [])):
+                self.assertEqual(self.learn(task, *args[1:])["status"], "no_match")
+
+    def test_protected_inputs_bind_time_batch_and_current_snapshot_before_decryption(self):
+        batch = "LP2-" + "b" * 32
+        self.start_protected(batch, self.index)
+        shutil.copy(self.index, self.inbox)
+        proof = self.learn()["lookup"]
+        token = self.root / "message"
+        prefix = f"{batch}.{int(time.time())}.csv."
+        payload = sealed.encode(b"fake" * 9)
+        with patch.object(sealed, "crypt", side_effect=AssertionError("decrypted early")):
+            with self.assertRaisesRegex(ValueError, "consumed"):
+                sealed.consume(token, self.inbox, self.other, proof, {})
+            proof["status"] = "consumed"
+            for data in (prefix + payload + "*", prefix + payload + " extra",
+                         prefix.replace(batch, "LP2-" + "c" * 32) + payload,
+                         f"{batch}.{int(time.time()) - lookup.TTL}.csv.{payload}",
+                         f"{batch}.{int(time.time()) + 300}.csv.{payload}"):
+                token.write_text(data)
+                with self.assertRaises(ValueError):
+                    sealed.consume(token, self.inbox, self.other, proof, {})
+            token.write_text(prefix + payload)
+            proof["snapshotSha256"] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "indexes changed"):
+                sealed.consume(token, self.inbox, self.other, proof, {})
+            self.assertFalse((self.other / ".received").exists())
+
+    def test_encrypted_table_uses_schema_types_and_rejects_ambiguous_columns(self):
+        row = {"type": "object", "properties": {"sede": {"type": "string"},
+                "dias": {"type": "integer"}, "cupo": {"type": "number"}}}
+        schema = {"properties": {"turnos": {"type": "array", "items": row}}}
+        content = 'Días,SEDE,Por cupo\r\n03,"A, B",2.5\n'.encode()
+        expected = {"turnos": [{"dias": 3, "sede": "A, B", "cupo": 2.5}]}
+        self.assertEqual(sealed.arguments(content, "csv", schema), expected)
+        self.assertEqual(sealed.arguments('Sede\tDías\tCupo\nA, B\t3\t2.5'.encode(), "tsv", schema), expected)
+        self.assertEqual(sealed.arguments(json.dumps(expected).encode(), "json", schema), expected)
+        for bad in (b"", b"dias,dias\n1,2", b"nothing\na", b"sede,dias\nA",
+                    b"dias\n-4.2", b"sede,dias,por dias\na,1,2"):
+            with self.assertRaises(ValueError):
+                sealed.arguments(bad, "csv", schema)
+        row["properties"]["d\u00edas"] = {"type": "integer"}
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            sealed.arguments(content, "csv", schema)
 
     def test_no_task_with_only_a_warm_cache_a_list_of_names_or_an_empty_claim(self):
         self.inbox.mkdir()

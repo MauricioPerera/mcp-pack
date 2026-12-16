@@ -33,7 +33,7 @@ jobs:
             bash "$PWD/automation/autonomy.sh"
           git diff --exit-code
           test -z "$(git status --porcelain)"
-      - name: Learn, confirm private transfers and rediscover across three empty homes
+      - name: Verify protected deliveries and reuse private tools across four empty homes
         run: |
           sudo unshare --net -- sudo -u "$(id -un)" -- env -i PATH=/usr/bin:/bin \
             python3 -B "$PWD/automation/learning.py"

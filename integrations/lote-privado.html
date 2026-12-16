@@ -39,7 +39,11 @@ summary{color:#263ec6;cursor:pointer;font-weight:600;font-size:14px}
 #alert:empty{display:none}
 #names{font:12px/1.6 ui-monospace,monospace;margin:10px 0 0;color:#394564;overflow-wrap:anywhere;padding-left:18px}
 #summary{display:block;color:#465173;overflow-wrap:anywhere;padding-top:12px}
-#batch{font-size:15px;color:#2039b4;font-weight:700}
+#batch,#reference{font-size:15px;color:#2039b4;font-weight:700}
+#sealInfo{overflow-wrap:anywhere;display:block;margin-top:10px}
+.choice{display:grid;grid-template-columns:1fr auto;gap:16px;align-items:center;border-top:1px solid #e2e6f0;margin-top:18px;padding-top:18px}
+.choice p{font-size:14px;margin-top:5px}
+@media(max-width:640px){.choice{grid-template-columns:1fr}}
 #proof{margin-top:20px}
 footer{margin:22px 0 0;font-size:14px;color:#465173}
 @media(max-width:560px){body{padding:0 14px 24px}button{width:100%}h2{font-size:19px}.row{gap:10px}}
@@ -50,7 +54,7 @@ footer{margin:22px 0 0;font-size:14px;color:#465173}
 </header>
 <main>
 <h1>Lote protegido</h1>
-<p>Entrega los datos en dos pasos. Dot recibe una referencia y devuelve un comprobante. Esta página solo abre tu archivo si el comprobante coincide con tu memoria privada.</p>
+<p>Entrega a Dot un archivo cifrado que requiere tu memoria privada. También puedes conservar las filas en este equipo hasta comprobar la consulta.</p>
 <noscript>Activa JavaScript para usar el emisor local.</noscript>
 <section id="setup">
   <div class="step"><span class="eyebrow">01</span><h2>Prepara el lote en tu equipo</h2></div>
@@ -69,8 +73,30 @@ footer{margin:22px 0 0;font-size:14px;color:#465173}
   <ul id="names" aria-live="polite"></ul>
   <label for="data">Archivo que quieres entregar</label>
   <input id="data" type="file" accept=".csv,.json,.txt,.tsv">
-  <small>Texto UTF-8 de hasta 8 MiB. Seleccionarlo solo registra sus metadatos.</small>
-  <div class="row actions"><button class="secondary reset">Empezar de nuevo</button><button id="issue" disabled>Generar referencia →</button></div>
+  <small>CSV, TSV, JSON o TXT en UTF-8. Seleccionarlo solo registra sus metadatos.</small>
+  <div class="choice">
+    <div><strong>Un mensaje · Hasta 2 MiB</strong><p>El navegador cifra el archivo aquí. El kit descifra los datos al ejecutar una operación verificada de tu Biblioteca.</p></div>
+    <button id="seal" disabled>Cifrar para Dot →</button>
+  </div>
+  <div class="choice">
+    <div><strong>Dos mensajes · Hasta 8 MiB</strong><p>Primero comprueba el acceso a la memoria. El archivo permanece cerrado hasta validar el comprobante.</p></div>
+    <button id="issue" class="secondary" disabled>Generar referencia →</button>
+  </div>
+  <div class="row actions"><button class="secondary reset">Empezar de nuevo</button></div>
+</section>
+<section id="sealed" hidden>
+  <div class="step"><span class="eyebrow">02</span><h2>Envía el lote cifrado a Dot</h2></div>
+  <p>Describe la tarea y pega el mensaje cifrado en el mismo envío. Si prefieres adjuntar un archivo, descarga el lote y añade solo la referencia a tu petición. Conserva el original en tu equipo.</p>
+  <label for="message">Mensaje cifrado</label>
+  <textarea id="message" rows="5" readonly autocomplete="off" spellcheck="false"></textarea>
+  <small id="sealInfo"></small>
+  <div class="row actions"><button class="secondary reset">Cerrar lote</button><button data-copy="message">Copiar mensaje cifrado</button></div>
+  <details>
+    <summary>Adjuntar el lote como archivo</summary>
+    <label for="reference">Referencia para el mensaje con archivo adjunto</label>
+    <textarea id="reference" readonly spellcheck="false" rows="2"></textarea>
+    <div class="row actions"><button class="secondary" data-copy="reference">Copiar referencia</button><button id="download">Descargar lote cifrado</button></div>
+  </details>
 </section>
 <section id="challenge" hidden>
   <div class="step"><span class="eyebrow">02</span><h2>Envía la referencia a Dot</h2></div>
@@ -95,7 +121,7 @@ footer{margin:22px 0 0;font-size:14px;color:#465173}
 </section>
 <p id="alert" role="alert"></p>
 <button id="again" class="secondary reset" hidden>Preparar otro lote</button>
-<footer>El comprobante demuestra acceso al contenido de los índices seleccionados. Una copia anterior idéntica también sirve. Para confirmar que la consulta es nueva, revisa la actividad de Biblioteca en el hilo antes de abrir el lote. Cierra la pestaña al terminar.</footer>
+<footer>Mantén privados los índices. Cualquier persona con copias idénticas puede descifrar el mensaje o generar el comprobante. Para confirmar una consulta nueva revisa la actividad de Biblioteca en el hilo. Cierra la pestaña al terminar.</footer>
 </main>
 <script>
 "use strict";
@@ -112,6 +138,7 @@ function controls() {
   const busy = !!pending || phase !== "setup";
   for (const id of ["indices", "add", "filename", "indexText", "data"]) $(id).disabled = busy;
   $("issue").disabled = busy || invalid || !indexes.size || !$("data").files.length;
+  $("seal").disabled = $("issue").disabled;
   $("verify").disabled = phase !== "waiting" || !$("receipt").value.trim();
 }
 function expired() {
@@ -122,10 +149,10 @@ function closeBatch(message) {
   clearTimeout(timer);
   held = key = undefined;
   indexes.clear();
-  $("receipt").value = $("rows").value = "";
+  $("receipt").value = $("rows").value = $("message").value = "";
   $("status").textContent = "Lote cerrado";
   $("alert").textContent = message;
-  $("challenge").hidden = $("setup").hidden = $("opened").hidden = true;
+  $("challenge").hidden = $("setup").hidden = $("opened").hidden = $("sealed").hidden = true;
   $("again").hidden = false;
   controls();
 }
@@ -176,7 +203,45 @@ async function register(files) {
     pending--; controls();
   }
 }
-async function issue() {
+function base64url(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(s).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+async function encryptFile(master) {
+  const format = held.name.split(".").pop().toLowerCase();
+  check(["csv","tsv","json","txt"].includes(format), "Elige un archivo CSV, TSV, JSON o TXT.");
+  check(held.size <= 2 * 1024 * 1024, "El mensaje cifrado admite hasta 2 MiB.");
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const secret = await crypto.subtle.importKey("raw", master, "HKDF", false, ["deriveKey"]);
+  const aes = await crypto.subtle.deriveKey({name:"HKDF", hash:"SHA-256", salt, info:encode("mcp-pack/sealed/v2")},
+    secret, {name:"AES-GCM",length:256}, false, ["encrypt"]);
+  const raw = new Uint8Array(await held.arrayBuffer());
+  held = undefined;
+  $("data").value = "";
+  check(decode(raw).length && !raw.includes(0), "Elige un texto UTF-8 válido.");
+  batch = "LP2-" + hex(salt);
+  start = performance.now(); wall = Date.now();
+  const header = batch + "." + Math.floor(wall / 1000) + "." + format;
+  const encrypted = await crypto.subtle.encrypt(
+    {name:"AES-GCM", iv, additionalData:encode(header), tagLength:128}, aes, raw);
+  raw.fill(0);
+  const packet = new Uint8Array(iv.length + encrypted.byteLength);
+  packet.set(iv); packet.set(new Uint8Array(encrypted), iv.length);
+  const token = header + "." + base64url(packet);
+  $("reference").value = "Lote protegido " + batch;
+  $("message").value = "Lote protegido " + token;
+  $("sealInfo").textContent = "Caduca a las " + new Date(wall + deadline).toLocaleTimeString("es-MX") +
+    " · SHA-256 del lote " + hex(await hash(encode(token)));
+  $("status").textContent = "Lote cifrado";
+  $("setup").hidden = true;
+  $("sealed").hidden = false;
+  phase = "sealed";
+  timer = setTimeout(() => closeBatch("El lote caducó. Vuelve a empezar."), deadline);
+  $("message").focus();
+}
+async function issue(seal = false) {
   if (phase !== "setup" || pending || invalid || !indexes.size || !$("data").files.length) return;
   phase = "issuing"; controls();
   try {
@@ -194,10 +259,11 @@ async function issue() {
       material.set(raw, offset + 8);
       offset += raw.length + 8;
     }
-    key = await crypto.subtle.importKey("raw", await hash(material),
-      {name:"HMAC", hash:"SHA-256"}, false, ["verify"]);
+    const master = await hash(material);
     material.fill(0); indexes.clear();
     snapshot = hex(await hash(encode(names.join("\n"))));
+    if (seal) return await encryptFile(master);
+    key = await crypto.subtle.importKey("raw", master, {name:"HMAC", hash:"SHA-256"}, false, ["verify"]);
     batch = "LP1-" + hex(crypto.getRandomValues(new Uint8Array(16)));
     wall = Date.now(); start = performance.now();
     $("batch").value = "Lote protegido " + batch;
@@ -241,7 +307,15 @@ async function verify() {
 $("indices").onchange = event => register(Array.from(event.target.files));
 $("add").onclick = () => register();
 $("data").onchange = $("receipt").oninput = controls;
-$("issue").onclick = issue;
+$("issue").onclick = () => issue();
+$("seal").onclick = () => issue(true);
+$("download").onclick = () => {
+  if (phase !== "sealed" || expired()) return closeBatch("El lote caducó.");
+  const url = URL.createObjectURL(new Blob([$("message").value + "\n"], {type:"text/plain"}));
+  const a = document.createElement("a");
+  a.href = url; a.download = "lote-" + batch + ".txt"; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
 $("verify").onclick = verify;
 for (const button of document.querySelectorAll("[data-copy]")) {
   button.onclick = async () => {

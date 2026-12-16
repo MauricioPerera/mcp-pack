@@ -17,6 +17,7 @@ def add_commands(subs):
     gate = subs.add_parser("gate", help="Hold a batch locally until the recipient proves access to private memory")
     gate.add_argument("--library", type=Path, required=True, help="Trusted sender-side index directory")
     gate.add_argument("--data", type=Path, required=True, help="UTF-8 file held only by the sender")
+    gate.add_argument("--seal", action="store_true", help="Generate one encrypted LP2 message for verified reuse")
     learn = subs.add_parser("learn", help="Discover, solve and retain verified tools across private sessions")
     learn.add_argument("task", type=Path, nargs="?", help="Task facts and synthetic checks. Omit to sync or inspect.")
     access = learn.add_mutually_exclusive_group()
@@ -24,7 +25,8 @@ def add_commands(subs):
                         help="Read and write a trusted mounted directory instead of requesting transfers from Dot")
     access.add_argument("--lookup", type=Path, metavar="FILE",
                         help="Start a batch with complete Library search pages from JSON (use - for stdin)")
-    learn.add_argument("--batch", metavar="LP1-...", help="Bind a protected delivery to a fresh --lookup")
+    learn.add_argument("--batch", metavar="REFERENCE", help="Bind an LP1 or LP2 delivery to a fresh --lookup")
+    learn.add_argument("--sealed", type=Path, metavar="FILE", help="Read an LP2 message only after verified reuse")
     bootstrap = learn.add_mutually_exclusive_group()
     bootstrap.add_argument("--empty", action="store_true",
                            help="The private search succeeded and no earlier backups exist")
@@ -129,7 +131,10 @@ def packages(opt, verify_files):
     paths = [(p, p.name) for p in sorted(roots.glob("*")) if re.fullmatch("[0-9a-f]{64}", p.name)]
     paths.extend((p, None) for p in opt.candidate)
     seen = set()
+    allowed = getattr(opt, "trusted_packages", None)
     for path, pinned in paths:
+        if allowed is not None and pinned not in allowed:
+            continue
         item = memory.identify(path, verify_files, pinned)
         if item["packageSha256"] not in seen:
             seen.add(item["packageSha256"])
@@ -174,15 +179,21 @@ def match(task, items, pin):
 
 
 def call(opt, root, digest, tool, verify_files):
-    if opt.input is None:
+    sealed = getattr(opt, "sealed", None)
+    if opt.input is None and not sealed:
         return {"status": "verified"}
     if opt.action == "learn":
         # The last barrier, even when reusing a warm cache or completing a draft.
         opt.consume_lookup()
-    args = read(opt.input)
+    args = opt.open_sealed(tool["inputSchema"]) if sealed else read(opt.input)
     contract.validate_value(tool["inputSchema"], args, "real input")
     verify_files(root)
-    result = accept.run(root, digest, bundle=True, invocation=(tool["name"], args), quiet=True)
+    try:
+        result = accept.run(root, digest, bundle=True, invocation=(tool["name"], args), quiet=True)
+    except (ValueError, OSError, TimeoutError):
+        if sealed:
+            raise ValueError("verified operation failed for sealed input") from None
+        raise
     verify_files(root)
     return {"status": "used", "result": result}
 

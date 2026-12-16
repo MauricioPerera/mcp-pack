@@ -1,5 +1,6 @@
 * text=auto eol=lf
 portable/mcp-pack-* binary
+portable/lote-* binary
 portable/*.tar.gz binary
 portable/licenses/* -text
 integrations/*.zip binary

@@ -13,7 +13,9 @@ import pack
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cache", type=Path, default=Path.home() / ".cache" / "mcp-pack")
-    parser.add_argument("--clients-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--clients-only", action="store_true")
+    mode.add_argument("--lotes-only", action="store_true", help="Keep the original clients for older private tools")
     opt = parser.parse_args()
     kit = pack.ROOT / "portable"
     notices = kit / "licenses"
@@ -21,6 +23,10 @@ def main():
     shutil.copyfile(Path(pack.run("go", "env", "GOROOT")) / "LICENSE", notices / "Go-LICENSE")
     sources = {}
     for arch in pack.MACHINES:
+        if not opt.clients_only:
+            pack.compile_go(pack.ROOT, "./cmd/lote", arch, kit / ("lote-" + arch))
+        if opt.lotes_only:
+            continue
         pack.compile_go(pack.ROOT, ".", arch, kit / ("mcp-pack-" + arch))
         if opt.clients_only:
             continue
@@ -33,8 +39,9 @@ def main():
                 adapters.add_runtime(tar, "python", archive, notices)
     if opt.clients_only:
         sources = json.loads((kit / "sources.json").read_text(encoding="utf-8"))["archives"]
-    pack.save(kit / "sources.json", {"go": pack.run("go", "version").split()[2],
-                                     "python": adapters.PYTHON, "archives": sources})
+    if not opt.lotes_only:
+        pack.save(kit / "sources.json", {"go": pack.run("go", "version").split()[2],
+                                         "python": adapters.PYTHON, "archives": sources})
     pack.write(kit / "SHA256SUMS", "\n".join(f"{v}  {k}" for k, v in pack.checksums(kit).items()))
 
 

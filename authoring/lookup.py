@@ -14,7 +14,7 @@ from .contract import require
 
 TTL = 30 * 60
 LIMIT = 8 << 20
-BATCH = re.compile(r"LP1-[0-9a-f]{32}")
+BATCH = re.compile(r"LP[12]-[0-9a-f]{32}")
 
 
 def valid_name(name):

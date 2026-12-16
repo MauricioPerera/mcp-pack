@@ -116,13 +116,24 @@ def run(opt, verify_files, build_verified):
     require(not opt.migrate or opt.task is None, "migrate backups before starting a task")
     require(not opt.lookup or not (opt.task or opt.empty or opt.migrate), "run --lookup alone before a task")
     require(opt.batch is None or opt.lookup, "--batch requires a new --lookup")
+    if opt.sealed:
+        require(opt.task and opt.reuse_only and not (mounted or opt.input or opt.empty or opt.contract_sha256
+                                                    or opt.tool or opt.migrate), "LP2 requires a reuse-only task")
     if not mounted:
         folder.mkdir(mode=0o700, exist_ok=True)
         if opt.lookup:
             lookup.refresh(folder, opt.store, opt.lookup, opt.batch)
     state = None if mounted else lookup.current(folder, opt.store)
+    encrypted = state and state.get("batch", "").startswith("LP2-")
+    if encrypted:
+        require(not (opt.empty or opt.migrate or opt.input or opt.tool or opt.contract_sha256)
+                and (not opt.task or opt.reuse_only), "LP2 accepts only verified reuse and sealed input")
+    if opt.sealed and state:
+        require(encrypted, "start a fresh LP2 lookup before using --sealed")
     paths, remote = snapshots(folder)
     names = {p.name for p in paths}
+    if encrypted:
+        opt.trusted_packages = frozenset(remote)
     info = {"ok": True, "mode": "directory" if mounted else "dot", "inbox": str(folder),
             "indexes": len(paths), "entries": len(remote)}
     # A fresh HOME cannot infer that an earlier snapshot is all it received.
@@ -174,7 +185,7 @@ def run(opt, verify_files, build_verified):
         info["lookup"]["status"] = "ready"
     if opt.task is None:
         local = list(autonomy.packages(opt, verify_files))
-        if state and "batch" in state:
+        if state and "batch" in state and not encrypted:
             from . import gate
             require(lookup.current(folder, opt.store) == state, "renew the protected lookup")
             info["lookup"]["receipt"] = gate.receipt(folder, info["lookup"], state["batch"])
@@ -191,6 +202,9 @@ def run(opt, verify_files, build_verified):
         info["lookup"]["status"] = "consumed"
 
     opt.consume_lookup = consume_lookup
+    if opt.sealed:
+        from . import sealed
+        opt.open_sealed = lambda schema: sealed.consume(opt.sealed, folder, opt.store, info["lookup"], schema)
     outcome = autonomy.run(opt, verify_files, build_verified)
     retrieved = []
     if outcome["status"] == "needs_objects":
