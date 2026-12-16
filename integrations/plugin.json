@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "mcp-pack",
-  "version": "1.3.1",
-  "description": "Procesa datos y cálculos recurrentes, incluso sencillos. Reutiliza herramientas privadas o crea, verifica y conserva una para los próximos lotes.",
+  "version": "1.5.1",
+  "description": "Consulta la memoria privada antes de resolver tareas recurrentes. Verifica y reutiliza herramientas con ejemplos sintéticos. Si falta una, la crea y la guarda para próximos lotes.",
   "author": {
     "name": "Mauricio Perera"
   },

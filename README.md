@@ -24,7 +24,11 @@ mcp-pack convierte servidores MCP por stdio en paquetes para Linux y permite que
 
 Después pide la tarea con tus palabras. La selección depende del agente. La ejecución requiere Linux AMD64 o ARM64 con glibc. Fuera del proyecto la skill obtiene el kit verificado en cada entorno nuevo. Cada usuario empieza con su propia memoria privada. Los ZIP solo incluyen instrucciones, el arranque y los recursos de la integración.
 
-Para rutinas como «Cada semana calculo los minutos de retraso de estas entregas», el plugin ofrece la entrada [calculos-recurrentes](.agents/skills/calculos-recurrentes/SKILL.md). Permite reconocer la tarea en clientes que muestran solo los nombres. Comparte el flujo de `procesar-datos` incluso con pocas filas. Cuando el agente elige la skill, busca una herramienta compatible y, si falta, crea una con pruebas sintéticas. Confirma el guardado leyendo de vuelta el paquete compacto y el índice privados. La frecuencia no programa ejecuciones. Puedes pedir un cálculo puntual o indicar «no guardes nada».
+Para rutinas como «Cada semana calculo los minutos de retraso de estas entregas», [calculos-recurrentes](.agents/skills/calculos-recurrentes/SKILL.md) y `procesar-datos` indican a Dot que consulte primero los índices de la Biblioteca privada. La búsqueda usa un prefijo fijo, sin datos del encargo. El agente prueba las candidatas con ejemplos sintéticos y `--reuse-only` antes de procesar el lote real. Si falta una herramienta compatible, puede crearla y verificar su guardado. Puedes pedir un cálculo puntual o indicar «no guardes nada». La frecuencia no programa ejecuciones.
+
+Para comprobar la reutilización, busca `decision: reuse` y `status: used` en la ejecución. La selección puede indicar `origin: memory` y la llamada posterior `origin: local` porque el paquete ya está en caché. Deben coincidir las huellas de contrato, implementación y paquete. [Flujo y estados de aprendizaje](LEARN.md).
+
+Si Dot proporciona al arranque los nombres de los índices encontrados con `sh scripts/prepare.sh --learn [NOMBRE ...]`, el kit comprueba sus huellas y pide los que falten antes de leer la tarea. El kit solo conoce los nombres recibidos. La consulta de la Biblioteca y el uso de la skill dependen del agente.
 
 ## Resolver tareas con memoria privada
 

@@ -2,9 +2,21 @@
 # Print the private workspace or run the first inventory query there.
 set -eu
 umask 077
-if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "--learn" ]; }; then
-    echo "Usage: sh scripts/prepare.sh [--learn]" >&2
+usage() {
+    echo "Usage: sh scripts/prepare.sh [--learn [INDEX_NAME ...]]" >&2
     exit 2
+}
+learn=no
+if [ "$#" -gt 0 ]; then
+    [ "$1" = "--learn" ] || usage
+    shift
+    learn=yes
+    for name do
+        digest=${name#mcp-pack-memory-}
+        digest=${digest%.json}
+        [ "$name" = "mcp-pack-memory-$digest.json" ] && [ "${#digest}" -eq 64 ] || usage
+        case "$digest" in *[!0123456789abcdef]*) usage ;; esac
+    done
 fi
 skill=$(CDPATH= cd -P "$(dirname "$0")/.." && pwd -P)
 work=$(mktemp -d)
@@ -22,7 +34,7 @@ if [ -n "$repo" ]; then
     ln -s "$repo" "$work/mcp-pack"
 else
     # A standalone installation must not execute another project's copy from $PWD.
-    rev=174aa2e1c1fb917d8b6de340e5343242bd77c2e8
+    rev=dc6139a6737994fce5ece1874674ba1d74878266
     git init -q "$work/mcp-pack"
     GIT_TERMINAL_PROMPT=0 git -C "$work/mcp-pack" fetch -q --depth=1 --no-tags \
         https://github.com/MauricioPerera/mcp-pack.git "$rev"
@@ -34,8 +46,12 @@ test -f "$work/mcp-pack/mcp-pack"
 test -f "$work/mcp-pack/LEARN.md"
 test -f "$work/mcp-pack/authoring/learning.py"
 (cd "$work/mcp-pack/portable" && sha256sum --strict --quiet -c SHA256SUMS)
-if [ "${1-}" = "--learn" ]; then
+if [ "$learn" = yes ]; then
     cd "$work"
+    if [ "$#" -gt 0 ]; then
+        mkdir mcp-pack-inbox
+        printf '%s\n' "$@" > mcp-pack-inbox/expected-indexes.txt
+    fi
     exec sh mcp-pack/mcp-pack learn
 fi
 printf '%s\n' "$work"
