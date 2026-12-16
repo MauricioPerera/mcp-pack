@@ -32,16 +32,31 @@ def sha(path):
 
 
 class Cloud:
-    def __init__(self, root, name):
+    def __init__(self, root, name, *, bootstrap_learn=False):
         # Bootstrap the repository skill from a different cwd without network access.
         session = root / name
         session.mkdir()
-        self.cwd = Path(subprocess.check_output(["sh", PREPARE], text=True, cwd=session,
-                                                env=dict(os.environ, TMPDIR=str(session)), timeout=30).strip())
+        self.home = session / "home"
+        self.home.mkdir()
+        env = dict(os.environ, TMPDIR=str(session), HOME=str(self.home))
+        if bootstrap_learn:
+            # Initialization must never assume an empty private library.
+            for flags in (["--empty"], ["--learn", "--empty"]):
+                rejected = subprocess.run(["sh", PREPARE, *flags], text=True, cwd=session,
+                                          env=env, capture_output=True, timeout=10)
+                assert rejected.returncode == 2 and "Usage:" in rejected.stderr
+                assert list(session.iterdir()) == [self.home] and not any(self.home.iterdir())
+        args = ["sh", PREPARE] + (["--learn"] if bootstrap_learn else [])
+        output = subprocess.check_output(args, text=True, cwd=session, timeout=60, env=env)
+        if bootstrap_learn:
+            first = json.loads(output)
+            assert first["status"] == "needs_library" and first["entries"] == 0
+            self.cwd = Path(first["inbox"]).parent
+            assert (self.cwd / "mcp-pack-inbox").is_dir()
+        else:
+            self.cwd = Path(output.strip())
         assert self.cwd.parent == session and self.cwd.stat().st_mode & 0o077 == 0
         assert (self.cwd / "mcp-pack").samefile(PROJECT)
-        self.home = self.cwd / "home"
-        self.home.mkdir()
         self.store = self.home / ".local/share/mcp-pack"
         self.inbox = self.cwd / "mcp-pack-inbox"
         self.env = dict(HOME=str(self.home), PATH=str(root / "minimal"), TMPDIR=str(self.cwd))
@@ -116,7 +131,7 @@ def main():
             (root / "minimal" / name).symlink_to(shutil.which(name))
         vault = root / "private"
         vault.mkdir()
-        a = Cloud(root, "first cloud")
+        a = Cloud(root, "first cloud", bootstrap_learn=True)
         a.flags = ["--empty"]
         put(a.cwd / "task.json", task("Boxes of six needed for all units.", [(7, 2), (0, 0), (12, 2)]))
         assert a.run("task.json")["status"] == "needs_tool"

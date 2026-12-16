@@ -1,7 +1,11 @@
 #!/bin/sh
-# Print a private workspace with the layout expected by LEARN.md.
+# Print the private workspace or run the first inventory query there.
 set -eu
 umask 077
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "--learn" ]; }; then
+    echo "Usage: sh scripts/prepare.sh [--learn]" >&2
+    exit 2
+fi
 skill=$(CDPATH= cd -P "$(dirname "$0")/.." && pwd -P)
 work=$(mktemp -d)
 repo=
@@ -30,4 +34,8 @@ test -f "$work/mcp-pack/mcp-pack"
 test -f "$work/mcp-pack/LEARN.md"
 test -f "$work/mcp-pack/authoring/learning.py"
 (cd "$work/mcp-pack/portable" && sha256sum --strict --quiet -c SHA256SUMS)
+if [ "${1-}" = "--learn" ]; then
+    cd "$work"
+    exec sh mcp-pack/mcp-pack learn
+fi
 printf '%s\n' "$work"

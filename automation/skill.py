@@ -8,6 +8,8 @@ from zipfile import ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parents[1]
 NAME = "procesar-datos"
 SKILL = ROOT / ".agents" / "skills" / NAME
+# Companion entry points delegate to the core skill in the same plugin.
+ENTRY_POINTS = ("calculos-recurrentes",)
 OUTPUT = ROOT / "integrations"
 
 
@@ -33,6 +35,9 @@ def packages():
     if json.loads(manifest.read_bytes())["name"] != "mcp-pack":
         raise ValueError("Plugin name differs from its archive directory")
     plugin = {f"mcp-pack/skills/{name}": path for name, path in files.items()}
+    for entry in ENTRY_POINTS:
+        for resource in ("SKILL.md", "agents/openai.yaml"):
+            plugin[f"mcp-pack/skills/{entry}/{resource}"] = SKILL.parent / entry / resource
     plugin["mcp-pack/plugin.json"] = manifest
     plugin["mcp-pack/assets/mark.svg"] = OUTPUT / "assets" / "mark.svg"
     yield OUTPUT / "mcp-pack.zip", archive(plugin)

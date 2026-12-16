@@ -1,0 +1,6 @@
+interface:
+  display_name: "Cálculos recurrentes"
+  short_description: "Reutiliza las reglas de cada lote, aunque sea pequeño"
+  default_prompt: "Usa $calculos-recurrentes para aplicar las reglas habituales a estos datos."
+policy:
+  allow_implicit_invocation: true
