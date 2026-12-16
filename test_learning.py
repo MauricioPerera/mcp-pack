@@ -4,12 +4,13 @@ from contextlib import chdir
 import json
 from pathlib import Path
 import shutil
+import time
 import unittest
 from unittest.mock import Mock, patch
 
 import pack
 import test_memory
-from authoring import autonomy, learning, memory
+from authoring import autonomy, learning, lookup, memory
 
 
 class Learning(unittest.TestCase):
@@ -38,8 +39,124 @@ class Learning(unittest.TestCase):
                                                 "expected": {"text": value}} for value in ("first", "second")]}))
         return path
 
+    def page(self, *files, **extra):
+        page = dict(api_tool_source="files/search", external_connectors_accessed=False,
+                    results=[dict(name=p.name, surface="library", library_file_id="private-id") for p in files],
+                    warnings=[], next_cursor=None)
+        return dict(page, **extra)
+
+    def lookup(self, *files, pages=None):
+        path = self.root / "search.json"
+        path.write_text(json.dumps(self.page(*files) if pages is None else pages))
+        return self.learn("--lookup", path)
+
+    def test_no_task_with_only_a_warm_cache_a_list_of_names_or_an_empty_claim(self):
+        self.inbox.mkdir()
+        plan = self.inbox / "expected-indexes.txt"
+        plan.write_text(self.index.name + "\n")
+        shutil.copy(self.index, self.inbox)
+        self.learn()
+        for args in [(), ("--empty",), ("--reuse-only",), ("--tool", "missing")]:
+            result = self.learn("unread-task", "--input", "unread-input", *args)
+            self.assertEqual((result["decision"], result["status"]), ("defer", "needs_lookup"))
+            self.assertNotIn("result", result)
+        self.build.assert_not_called()
+
+    def test_lookup_pins_all_pages_and_never_persists_the_response(self):
+        extra = Path(memory.save(self.store, [memory.identify(self.fixture("extra"), pack.verify_files)])["index"])
+        pages = [{"isError": False, "structuredContent": self.page(self.index, next_cursor="private-cursor")},
+                 {"cursor": "private-cursor", "isError": False, "structuredContent": self.page(extra, self.index)}]
+        result = self.lookup(pages=pages)
+        self.assertEqual(result["lookup"]["pages"], 2)
+        self.assertEqual(result["missingIndexes"], sorted([self.index.name, extra.name]))
+        shutil.copy(self.index, self.inbox)
+        self.assertEqual(self.learn("unread-task", "--empty")["missingIndexes"], [extra.name])
+        shutil.copy(extra, self.inbox)
+        ready = self.learn()
+        self.assertEqual(ready["lookup"]["status"], "ready")
+        for root in (self.other, self.inbox):
+            for p in root.rglob("*"):
+                if p.is_file():
+                    self.assertNotIn(b"private-id", p.read_bytes())
+                    self.assertNotIn(b"private-cursor", p.read_bytes())
+
+    def test_failed_search_invalidates_any_earlier_lookup(self):
+        for bad in [[], {}, {"isError": True, "structuredContent": self.page()},
+                    self.page(warnings=["partial"]), self.page(next_cursor="more"),
+                    [self.page(next_cursor="more"), self.page(cursor="wrong")],
+                    [self.page(), self.page()], self.page(external_connectors_accessed=True),
+                    self.page(api_tool_source="other"), self.page(results=[{"surface": "other", "name": "x"}]),
+                    self.page(Path("mcp-pack-memory-bad.json")),
+                    self.page(results=[{"surface": "library", "name": "../" + self.index.name}])]:
+            with self.subTest(bad=bad):
+                self.lookup()
+                with self.assertRaises(ValueError):
+                    self.lookup(pages=bad)
+                self.assertEqual(self.learn("missing", "--empty")["status"], "needs_lookup")
+        with patch.object(time, "time", return_value=1000):
+            self.lookup()
+        self.assertEqual(self.learn("missing", "--empty")["status"], "needs_lookup")
+
+    def test_consumption_is_single_use_even_on_invalid_input(self):
+        self.lookup(self.index)
+        shutil.copy(self.index, self.inbox)
+        shutil.copy(self.obj, self.inbox)
+        task = self.write_task()
+        with patch.object(autonomy, "match", side_effect=lambda _, items, pin:
+                          ([(items[0], items[0]["tools"][0], {})], [])):
+            verified = self.learn(task, "--reuse-only")
+            self.assertEqual(verified["lookup"]["status"], "ready")
+            with self.assertRaises((ValueError, OSError)):
+                self.learn(task, "--input", "missing")
+            self.assertEqual(self.learn(task, "--input", "missing")["status"], "needs_lookup")
+
+    def test_receipt_cannot_cross_workspaces_or_survive_replacement(self):
+        self.lookup(self.index)
+        initial = lookup.current(self.inbox, self.other)
+        self.assertIsNone(lookup.current(self.inbox, self.store))
+        shutil.copytree(self.inbox, self.root / "copy")
+        self.assertIsNone(lookup.current(self.root / "copy", self.other))
+        self.lookup(self.index)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            lookup.claim(self.inbox, self.other, initial)
+        active = lookup.current(self.inbox, self.other)
+        lookup.claim(self.inbox, self.other, active)
+        with self.assertRaisesRegex(ValueError, "already used"):
+            lookup.claim(self.inbox, self.other, active)
+
+    def test_index_change_during_selection_blocks_the_first_read_of_live_input(self):
+        for mounted in (False, True):
+            with self.subTest(mounted=mounted):
+                flags = ("--library", self.vault) if mounted else ()
+                if not mounted:
+                    self.lookup(self.index)
+                directory = self.vault if mounted else self.inbox
+                index = Path(shutil.copy(self.index, directory))
+                shutil.copy(self.obj, directory)
+                task = self.write_task()
+
+                def replace(_, items, pin):
+                    index.unlink()
+                    return [(items[0], items[0]["tools"][0], {})], []
+
+                with patch.object(autonomy, "match", side_effect=replace):
+                    with patch.object(autonomy, "read", wraps=autonomy.read) as read:
+                        with self.assertRaisesRegex(ValueError, "indexes changed"):
+                            self.learn(task, *flags, "--input", "unread.json")
+                        # The first run can request the object, the next selects it.
+                        self.assertTrue(read.call_args_list)
+                        self.assertTrue(all(c.args == (task,) for c in read.call_args_list))
+
+    def test_empty_lookup_is_not_a_license_to_ignore_stale_files(self):
+        self.lookup(self.index)
+        shutil.copy(self.index, self.inbox)
+        self.assertEqual(self.lookup()["status"], "needs_lookup")
+        self.assertEqual(self.learn("missing", "--empty")["status"], "needs_lookup")
+
     def test_empty_is_a_positive_assertion_and_missing_mount_is_not_created(self):
         task = self.write_task()
+        self.assertEqual(self.learn(task, "--empty")["status"], "needs_lookup")
+        self.lookup()
         self.assertEqual(self.learn(task, "--input", "missing")["status"], "needs_library")
         self.assertEqual(self.learn(task, "--empty")["status"], "needs_tool")
         with self.assertRaisesRegex(ValueError, "missing or linked directory"):
@@ -50,6 +167,7 @@ class Learning(unittest.TestCase):
         self.assertEqual(self.learn(task, "--empty")["status"], "needs_library")
 
     def test_same_simple_operation_routes_by_usage_in_an_empty_library(self):
+        self.lookup()
         task = self.root / "totals.json"
         checks = [{"id": f"sample{i}", "input": {"start": a, "end": b},
                    "expected": {"elapsed": diff}}
@@ -65,6 +183,7 @@ class Learning(unittest.TestCase):
         self.build.assert_not_called()
 
     def test_no_save_for_native_external_and_one_time_tasks(self):
+        self.lookup()
         for kind, usage, route in [("native", "recurring", "direct"), ("judgment", "once", "direct"),
                                     ("external", "shared", "defer"), ("local", "once", "direct")]:
             with self.subTest(kind=kind):
@@ -77,11 +196,14 @@ class Learning(unittest.TestCase):
         task = self.write_task()
         # A fresh session has no evidence about the account until its index arrives.
         probe = (task, "--reuse-only", "--input", "must-not-be-read.json")
+        self.assertEqual(self.learn(*probe)["status"], "needs_lookup")
+        self.lookup()
         self.assertEqual(self.learn(*probe)["status"], "needs_library")
         empty = self.learn(*probe, "--empty")
         self.assertEqual((empty["decision"], empty["status"]), ("defer", "no_match"))
         self.assertFalse(self.other.exists())
 
+        self.lookup(self.index)
         shutil.copy(self.index, self.inbox)
         self.assertEqual(self.learn()["status"], "ready")
         need = self.learn(*probe)
@@ -124,7 +246,7 @@ class Learning(unittest.TestCase):
         self.assertFalse(self.other.exists())
 
     def test_missing_or_damaged_match_must_not_fall_back_to_creation(self):
-        self.learn()
+        self.lookup(self.index)
         shutil.copy(self.index, self.inbox)
         task = self.write_task()
         request = self.learn(task, "--input", "missing", "--tool", "also-missing")
@@ -138,6 +260,7 @@ class Learning(unittest.TestCase):
         self.assertFalse((self.other / "pending").exists())
 
     def test_remote_has_priority_over_a_previously_frozen_draft(self):
+        self.lookup()
         task = self.write_task()
         schema = self.root / "schema.json"
         schema.write_text(json.dumps(dict(self.info["tools"][0], name="another")))
@@ -145,6 +268,8 @@ class Learning(unittest.TestCase):
         self.assertEqual(draft["status"], "implement")
         self.assertNotEqual(draft["contractSha256"], self.info["contractSha256"])
         shutil.copy(self.index, self.inbox)
+        self.assertEqual(self.learn(task, "--empty")["status"], "needs_lookup")
+        self.lookup(self.index)
         result = self.learn(task, "--contract-sha256", draft["contractSha256"], "--input", "missing")
         self.assertEqual(result["status"], "needs_objects")
         self.assertEqual(result["objects"], [self.obj.name])

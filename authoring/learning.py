@@ -1,7 +1,7 @@
 """One offline learning cycle. Dot transports files, or a mounted library does."""
 from pathlib import Path
 
-from . import autonomy, contract, memory
+from . import autonomy, contract, lookup, memory
 from .contract import require
 
 
@@ -21,9 +21,7 @@ def expected_indexes(folder):
     if not plan.is_symlink() and not plan.exists():
         return set()
     names = set(memory.read(plan, 1 << 20).decode("utf-8").splitlines())
-    require(names and all(name.startswith(memory.INDEX) and name.endswith(".json")
-                          and memory.DIGEST.fullmatch(name[len(memory.INDEX):-5])
-                          for name in names), "invalid expected index name")
+    require(names and all(map(lookup.valid_name, names)), "invalid expected index name")
     return names
 
 
@@ -116,16 +114,25 @@ def run(opt, verify_files, build_verified):
     require(opt.task is not None or not (opt.input or opt.tool or opt.contract_sha256 or opt.reuse_only),
             "supply a task to run a tool")
     require(not opt.migrate or opt.task is None, "migrate backups before starting a task")
+    require(not opt.lookup or not (opt.task or opt.empty or opt.migrate), "run --lookup alone before a task")
     if not mounted:
         folder.mkdir(mode=0o700, exist_ok=True)
+        if opt.lookup:
+            lookup.refresh(folder, opt.store, opt.lookup)
+    state = None if mounted else lookup.current(folder, opt.store)
     paths, remote = snapshots(folder)
+    names = {p.name for p in paths}
     info = {"ok": True, "mode": "directory" if mounted else "dot", "inbox": str(folder),
             "indexes": len(paths), "entries": len(remote)}
     # A fresh HOME cannot infer that an earlier snapshot is all it received.
     # Check the search results on every call, before imports, writes or task reads.
     expected = set() if mounted else expected_indexes(folder)
+    if state or mounted:
+        info["lookup"] = lookup.proof(state, state["indexes"] if state else names)
+    if state:
+        expected.update(state["indexes"])
     if expected:
-        missing = sorted(expected - {path.name for path in paths})
+        missing = sorted(expected - names)
         info.update(expectedIndexes=len(expected), missingIndexes=missing)
         if missing:
             return dict(info, status="needs_library", decision="defer",
@@ -150,6 +157,9 @@ def run(opt, verify_files, build_verified):
     if memory.index(opt.store).keys() - remote.keys():
         return dict(info, status="needs_library", decision="defer",
                     next="Recover the missing private indexes. For older local packages, use learn --migrate.")
+    if not mounted and (opt.task or opt.lookup) and (not state or names != set(state["indexes"])):
+        return dict(info, status="needs_lookup", decision="defer",
+                    next="Use a clean inbox. Search the private Library and run learn --lookup - with all pages.")
     if not remote:
         # Never treat a failed search, a partial transfer or a lost mount as an empty account.
         if not opt.empty or any(p.name.startswith(memory.OBJECT) for p in folder.iterdir()):
@@ -157,10 +167,23 @@ def run(opt, verify_files, build_verified):
                         next="Retrieve all trusted private indexes. Use --migrate for old backups or --empty "
                              "only after a successful search found no indexes or backups.")
 
+    if mounted or (state and names == set(state["indexes"])):
+        info["lookup"]["status"] = "ready"
     if opt.task is None:
         local = list(autonomy.packages(opt, verify_files))
         return dict(info, status="ready", packages=local, memory=list(memory.inventory(opt.store, local)))
 
+    def consume_lookup():
+        # Selection may have executed synthetic checks. Recheck the actual files
+        # before allowing the first read of live arguments, including for new tools.
+        checked, _ = snapshots(folder)
+        require(names == {p.name for p in checked} and (mounted or expected_indexes(folder) <= names),
+                "private indexes changed during verification")
+        if not mounted:
+            lookup.claim(folder, opt.store, state)
+        info["lookup"]["status"] = "consumed"
+
+    opt.consume_lookup = consume_lookup
     outcome = autonomy.run(opt, verify_files, build_verified)
     retrieved = []
     if outcome["status"] == "needs_objects":

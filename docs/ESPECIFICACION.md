@@ -106,10 +106,11 @@ Este ejemplo aísla el cálculo de minutos compartidos una vez filtradas las res
 }
 ```
 
-[`auto`](../AUTONOMY.md) trabaja sobre el inventario disponible. [`learn`](../LEARN.md) añade sincronización y recuperación. Desde el directorio que contiene el clon, `sh mcp-pack/mcp-pack learn` consulta la memoria. Con `sh mcp-pack/mcp-pack learn tarea.json` se evalúa la tarea. `--input entrada.json` entrega la entrada real solo a la herramienta que supera la selección.
+[`auto`](../AUTONOMY.md) trabaja sobre el inventario local. [`learn`](../LEARN.md) añade sincronización y recuperación. En Dot, `sh mcp-pack/mcp-pack learn --lookup -` registra por stdin las páginas de la búsqueda privada. `learn` sin argumentos permite inspeccionar o reanudar transferencias. `learn tarea.json` evalúa la tarea y `--input entrada.json` entrega los datos a la herramienta que supera la selección.
 
 | Condición | Respuesta y acción |
 | --- | --- |
+| Falta una consulta vigente para el lote en Dot | `needs_lookup`. Busca de nuevo en la Biblioteca y registra las páginas antes de evaluar la tarea. |
 | `native` o `judgment` | `direct`. El agente usa su capacidad existente o aplica su criterio. |
 | `external` | `defer`. Se necesita acceso externo. |
 | `local` con ejemplos insuficientes o repetidos | `needs_checks`. Corrige los casos antes de comparar. Un uso `once` sin ejemplos se resuelve directamente. |
@@ -127,6 +128,12 @@ Con `needs_tool`, el agente propone una interfaz mediante `--tool herramienta.js
 Las huellas usan SHA-256. La huella del contrato identifica los bytes de `capabilities.json`. La huella de implementación identifica `implementation.py`. `packageSha256` identifica el archivo `SHA256SUMS` del paquete completo. Coincidir en unos ejemplos no demuestra equivalencia para cualquier entrada. Por eso se contrasta la respuesta de negocio con un cálculo independiente.
 
 ## Memoria y recuperación
+
+El [control de consulta](../authoring/lookup.py) valida la procedencia declarada, errores, avisos y continuidad de las páginas de `files/search`. Admite hasta 8 MiB y 1024 páginas. La bandeja guarda en `.lookup-v1.json` el número de páginas, los nombres de los índices, el momento de emisión, un identificador aleatorio y una huella de las rutas de trabajo. Descarta el resto de la respuesta. Caduca a los 30 minutos. Un intento de renovación fallido invalida la consulta anterior.
+
+La inspección y las pruebas sintéticas dejan disponible la consulta. `learn` vuelve a verificar los índices antes de leer la entrada real y reclama el archivo de estado por renombrado atómico para impedir dos usos simultáneos. El mismo control cubre la creación y la reutilización. `--library` enumera directamente un directorio privado en cada llamada. `--empty` por sí solo no habilita una tarea en Dot.
+
+**Alcance.** El control se aplica dentro de `learn`. Las respuestas de búsqueda provienen del cliente y carecen de firma. Para comprobar la consulta remota hay que inspeccionar la actividad de Biblioteca. El identificador enlaza la verificación y el uso dentro del kit. Un cliente que vea los datos en el mensaje puede calcular fuera de él. La [orquestación en la nube](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) de una cuenta personal no ejecuta los hooks del plugin.
 
 La [memoria de herramientas](../authoring/memory.py) admite paquetes Python de autoría con contrato. Las órdenes `inventory` y `memory import` inspeccionan o incorporan archivos sin ejecutar la implementación. `memory export` prepara la copia compacta. Un índice acumulativo `mcp-pack-memory-<sha256>.json` describe los paquetes. Cada `mcp-pack-object-<sha256>.zip` contiene los archivos propios de un paquete. Los nombres incluyen la huella de los bytes de cada archivo. El límite por índice es 16 MiB y por objeto, 32 MiB. Los clientes e intérpretes comunes se recuperan del kit compatible.
 

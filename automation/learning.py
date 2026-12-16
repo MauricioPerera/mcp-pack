@@ -68,13 +68,20 @@ class Cloud:
         assert self.run()["status"] == "needs_library"
         assert not self.store.exists()
 
-    def run(self, *args, fail=False):
+    def run(self, *args, fail=False, stdin=None):
         p = subprocess.run(["sh", "mcp-pack/mcp-pack", "learn", *self.flags, *args], env=self.env, cwd=self.cwd,
-                           capture_output=True, text=True, timeout=60)
+                           input=stdin, capture_output=True, text=True, timeout=60)
         assert p.returncode == int(fail), (args, p.stdout, p.stderr)
         result = json.loads(p.stdout)
         assert result["ok"] == (not fail), result
         return result
+
+    def lookup(self, *paths):
+        # Same metadata as a Library page. Only the transport is simulated.
+        page = dict(api_tool_source="files/search", external_connectors_accessed=False,
+                    warnings=[], next_cursor=None,
+                    results=[dict(surface="library", name=p.name) for p in paths])
+        return self.run("--lookup", "-", stdin=json.dumps(page))
 
     def create(self, name, expression, expected, repair=False):
         goal = json.loads((self.cwd / "task.json").read_bytes())["goal"]
@@ -91,6 +98,10 @@ class Cloud:
         put(self.cwd / "real.json", {"units": SECRET})
         code.write_text("def call(tool, args): return {'boxes': " + expression + "}\n", encoding="utf8")
         result = self.run(*finish)
+        assert result["lookup"]["status"] == "consumed"
+        # Resuming an interrupted export takes priority and cannot repeat the call.
+        resumed = self.run(*finish)
+        assert resumed["status"] == "needs_save" and "result" not in resumed
         assert result["contractSha256"] == draft["contractSha256"]
         assert result["status"] == "used" and result["decision"] == "create"
         assert result["result"]["structuredContent"] == {"boxes": expected}
@@ -121,6 +132,7 @@ class Cloud:
             transfer = next_step["persistence"]
         assert next_step["status"] == "saved" and transfer["status"] == "verified"
         assert transfer["entries"] == count and self.run()["status"] == "ready"
+        assert self.run("task.json", "--input", "real.json")["status"] == "needs_lookup"
         return target
 
 
@@ -135,6 +147,8 @@ def main():
         vault = root / "private"
         vault.mkdir()
         a = Cloud(root, "first cloud", bootstrap_learn=True)
+        assert a.run("unread.json", "--empty", "--input", "missing.json")["status"] == "needs_lookup"
+        assert a.lookup()["status"] == "needs_library"
         a.flags = ["--empty"]
         put(a.cwd / "task.json", task("Boxes of six needed for all units.", [(7, 2), (0, 0), (12, 2)]))
         assert a.run("task.json")["status"] == "needs_tool"
@@ -143,6 +157,7 @@ def main():
         print("PASS learn first cloud: repair, new tool, interrupted upload, private read-back", flush=True)
 
         b = Cloud(root, "second cloud")
+        assert b.lookup(previous)["missingIndexes"] == [previous.name]
         shutil.copy(previous, b.inbox)
         assert b.run()["entries"] == 1
         put(b.cwd / "task.json", task("Only complete groups of six.", [(13, 2), (4, 0), (12, 2)]))
@@ -159,6 +174,7 @@ def main():
         print("PASS learn second cloud: same interface, different behavior, cumulative index", flush=True)
 
         c = Cloud(root, "third cloud", bootstrap_learn=True, indexes=(previous.name, latest.name))
+        assert len(c.lookup(previous, latest)["missingIndexes"]) == 2
         before = {p.name: sha(p) for p in vault.iterdir()}
         shutil.copy(previous, c.inbox)
         partial = c.run("unread.json", "--empty", "--input", "not-yet-created.json")
@@ -178,6 +194,8 @@ def main():
         assert not (c.store / "packages").exists()
         for first, examples, expected in [(whole, [(8, 2), (14, 3), (24, 4)], 5),
                                           (full, [(8, 1), (14, 2), (24, 4)], 4)]:
+            if first is full:
+                assert c.lookup(previous, latest)["lookup"]["status"] == "ready"
             put(c.cwd / "task.json", task("Boxes for this week's shipment.", examples))
             # Verify the recovered tool with synthetic inputs before supplying the new batch.
             verified = c.run("task.json", "--reuse-only")
@@ -186,6 +204,10 @@ def main():
             put(c.cwd / "unseen.json", {"units": 25})
             used = c.run("task.json", "--reuse-only", "--input", "unseen.json")
             assert used["status"] == "used" and used["result"]["structuredContent"] == {"boxes": expected}
+            assert verified["lookup"]["status"] == "ready" and used["lookup"]["status"] == "consumed"
+            assert verified["lookup"]["id"] == used["lookup"]["id"]
+            assert verified["lookup"]["snapshotSha256"] == used["lookup"]["snapshotSha256"]
+            assert c.run("task.json", "--reuse-only", "--input", "unseen.json")["status"] == "needs_lookup"
             (c.cwd / "unseen.json").unlink()
             for reuse, origin in [(verified, "memory"), (used, "local")]:
                 assert reuse["decision"] == "reuse" and reuse["origin"] == origin
@@ -195,6 +217,7 @@ def main():
         assert not (c.store / "drafts").exists()
         assert before == {p.name: sha(p) for p in vault.iterdir()}
         print("PASS learn third cloud: two indexes, memory verified before real input, both tools reused, all hashes match")
+        print("PASS lookup required for creation and reuse, replay blocked even with a warm cache")
 
 
 if __name__ == "__main__":

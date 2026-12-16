@@ -16,8 +16,11 @@ def add_commands(subs):
     auto = subs.add_parser("auto", help="Decide, test, build or reuse a local MCP for a task")
     learn = subs.add_parser("learn", help="Discover, solve and retain verified tools across private sessions")
     learn.add_argument("task", type=Path, nargs="?", help="Task facts and synthetic checks. Omit to sync or inspect.")
-    learn.add_argument("--library", type=Path,
-                       help="Read and write a trusted mounted directory instead of requesting transfers from Dot")
+    access = learn.add_mutually_exclusive_group()
+    access.add_argument("--library", type=Path,
+                        help="Read and write a trusted mounted directory instead of requesting transfers from Dot")
+    access.add_argument("--lookup", type=Path, metavar="FILE",
+                        help="Start a batch with complete Library search pages from JSON (use - for stdin)")
     bootstrap = learn.add_mutually_exclusive_group()
     bootstrap.add_argument("--empty", action="store_true",
                            help="The private search succeeded and no earlier backups exist")
@@ -169,6 +172,9 @@ def match(task, items, pin):
 def call(opt, root, digest, tool, verify_files):
     if opt.input is None:
         return {"status": "verified"}
+    if opt.action == "learn":
+        # The last barrier, even when reusing a warm cache or completing a draft.
+        opt.consume_lookup()
     args = read(opt.input)
     contract.validate_value(tool["inputSchema"], args, "real input")
     verify_files(root)
