@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "mcp-pack",
-  "version": "1.8.0",
-  "description": "Procesa lotes cifrados LP2 tras consultar la Biblioteca privada y verificar la operación. Admite referencias LP1 con comprobante. Para otras tareas recurrentes recupera o crea herramientas y verifica su guardado.",
+  "version": "1.9.0",
+  "description": "Procesar archivo permite adjuntar un CSV o TSV y reutilizar una operación de tu Biblioteca privada tras verificarla. También admite lotes protegidos LP1 y LP2 y la creación de herramientas para tareas recurrentes.",
   "author": {
     "name": "Mauricio Perera"
   },

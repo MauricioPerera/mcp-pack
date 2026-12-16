@@ -144,6 +144,14 @@ La [memoria de herramientas](../authoring/memory.py) admite paquetes Python de a
 
 El proceso puede salir con código 1 y conservar una respuesta válida si falla el guardado. Hay que leer el JSON además del código de salida. Con `--library RUTA` el propio kit usa un directorio persistente de confianza separado de `--store`. En el modo de Dot, una copia local en la bandeja no acredita una transferencia remota.
 
+### Selector de archivo en Dot
+
+El manifiesto [mcp.json](../integrations/mcp.json) configura el servidor HTTP de [la vista de hilo](../marketplace/processor.mjs). El botón **Procesar archivo** inicia la consulta privada. El servidor sirve la interfaz y solo admite el argumento opcional `ticket`. No accede a las credenciales ni al almacén privado. El selector usa `ui/message` con un único recurso de texto dirigido al hilo activo, sin guardar el archivo en el servicio web.
+
+El [kit](../authoring/attachment.py) genera `lookup.fileTicket` a partir del ID y el vencimiento de una consulta completa con índices. El servidor solo comprueba su estructura y fecha. La referencia permite correlacionar el adjunto con su consulta local. La verificación de la búsqueda y el consumo único ocurren dentro de `learn`. El servidor no puede certificar de forma independiente que Dot consultó la Biblioteca. Adjuntar por el chat directamente deja el contenido a disposición del cliente desde el envío.
+
+`learn --file` sin tarea busca candidatos por cabecera sin leer filas. Con tarea y `--reuse-only`, procesa únicamente tras una coincidencia verificada del inventario privado. La respuesta registra la huella de los bytes originales. Un archivo incompatible o ambiguo nunca da lugar a un cálculo alternativo del kit. [Procedimiento y límites](../LEARN.md#procesar-archivo).
+
 ### Entrega de lotes protegidos
 
 #### Entrega en dos pasos

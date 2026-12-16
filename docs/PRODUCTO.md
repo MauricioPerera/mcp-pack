@@ -33,6 +33,12 @@ mcp-pack ofrece dos formas de empezar. Para una operación conocida, el [catálo
 
 Para distinguir una reutilización de un cálculo nuevo, comprueba qué paquete eligió Dot, qué pruebas pasó y si conserva las huellas originales.
 
+### Trabajar con un archivo sin instrucciones adicionales
+
+En clientes compatibles, **Procesar archivo** inicia la consulta a la Biblioteca privada desde el hilo. **Elegir archivo** permite enviar una tabla CSV o TSV a ese mismo hilo. Si la cabecera y la finalidad identifican una operación previa, Dot la prueba con ejemplos nuevos y devuelve el resultado. El usuario no tiene que seleccionar índices ni cifrar la tabla. Con varias alternativas se aclara el objetivo.
+
+El adjunto nativo también puede activar la skill. En ese caso el archivo está disponible para el chat desde el envío. Para trabajo con requisitos de confidencialidad adicionales se conservan las modalidades de entrega protegida.
+
 ## Quién hace qué
 
 | Participante | Responsabilidad |

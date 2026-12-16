@@ -42,7 +42,7 @@ if [ -n "$repo" ]; then
     ln -s "$repo" "$work/mcp-pack"
 else
     # A standalone installation must not execute another project's copy from $PWD.
-    rev=3e0746964c5b5f16787307e2796f0e1f4bec2594
+    rev=41bbe93331dc6556c8b5f3586aa22e75675db9e0
     git init -q "$work/mcp-pack"
     GIT_TERMINAL_PROMPT=0 git -C "$work/mcp-pack" fetch -q --depth=1 --no-tags \
         https://github.com/MauricioPerera/mcp-pack.git "$rev" </dev/null
@@ -56,6 +56,7 @@ test -f "$work/mcp-pack/authoring/learning.py"
 test -f "$work/mcp-pack/authoring/lookup.py"
 test -f "$work/mcp-pack/authoring/gate.py"
 test -f "$work/mcp-pack/authoring/sealed.py"
+test -f "$work/mcp-pack/authoring/attachment.py"
 (cd "$work/mcp-pack/portable" && sha256sum --strict --quiet -c SHA256SUMS)
 if [ "$learn" = lookup ]; then
     cd "$work"

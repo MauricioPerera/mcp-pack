@@ -20,6 +20,10 @@ mcp-pack convierte servidores MCP por stdio en paquetes para Linux y permite que
 
 **Con Dot en la nube**, [descarga MCP Pack para Dot](https://github.com/MauricioPerera/mcp-pack/raw/refs/heads/main/integrations/mcp-pack.zip). En ChatGPT web abre **Plugins → Añadir archivo ZIP**, elige el archivo y activa el plugin si se solicita. Hazlo una vez por cuenta donde la importación esté disponible. Si ya tienes MCP Pack, evita instalar otra copia. [Importación de plugins](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt) · [Plugins compatibles con Dot](https://learn.chatgpt.com/docs/dots).
 
+**Para reutilizar una operación guardada**, abre **Procesar archivo** en el panel de herramientas del hilo. Tras consultar la Biblioteca, Dot presenta **Elegir archivo**. Adjunta un CSV o TSV sin cifrar. Dot comprueba la cabecera y verifica la operación antes de procesar las filas. Si hay varias opciones te preguntará qué resultado necesitas. [Cómo funciona el selector](LEARN.md#procesar-archivo).
+
+Si el cliente no ofrece el panel, puedes adjuntar el CSV directamente a Dot. El chat recibe esos bytes desde el inicio. El kit comprueba la consulta antes de abrir la tabla y exige una única operación verificada para procesarla. La disponibilidad y la selección automática del plugin dependen del cliente.
+
 **En otros clientes** que acepten skills individuales, [descarga solo procesar-datos](https://github.com/MauricioPerera/mcp-pack/raw/refs/heads/main/integrations/procesar-datos.zip). Elige una de las opciones según tu cliente.
 
 Después pide la tarea con tus palabras. La selección depende del agente. La ejecución requiere Linux AMD64 o ARM64 con glibc. Fuera del proyecto la skill obtiene el kit verificado en cada entorno nuevo. Cada usuario empieza con su propia memoria privada. Los ZIP solo incluyen instrucciones, el arranque y los recursos de la integración.

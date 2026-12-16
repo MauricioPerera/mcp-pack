@@ -8,6 +8,10 @@ Si falta buscar `mcp-pack-memory-` en la Biblioteca privada, completa primero es
 2. Conserva los campos reales `api_tool_source`, `external_connectors_accessed`, `warnings`, `next_cursor` y `results` con `surface` y `name` de cada índice. Para múltiples páginas, pasa el array ordenado y añade a cada página posterior el campo `cursor` con el `next_cursor` de la anterior.
 3. Desde la carpeta padre de `inbox`, con el mismo HOME, lee `mcp-pack/LEARN.md`. Con `needs_library`, recupera los índices de confianza de `missingIndexes` en `inbox` por ID. Ejecuta `sh mcp-pack/mcp-pack learn`. Comprueba `ready` y lee `memory` y `packages`. Solo si la búsqueda terminó sin índices ni respaldos usa `--empty` en selección y creación. Con `needs_lookup` repite la búsqueda y regístrala con `learn --lookup -`. Fuera de Dot usa `--library RUTA` con un directorio privado de confianza.
 
+## Adjunto CSV o TSV
+
+Si recibes «Procesar archivo» o un archivo solo, sigue la sección Procesar archivo de `mcp-pack/LEARN.md` al completar la consulta. Si el selector ya la preparó, conserva la carpeta y el identificador. Usa `learn --file` para comprobar la cabecera y después para entregar el original a la operación verificada. Nunca pidas índices ni cifrado al usuario.
+
 ## Lote protegido LP2
 
 Con «Lote protegido LP2-…» usa en el paso 1 solo la referencia hasta el primer punto, con 32 dígitos después de `LP2-`. Si ya preparaste la carpeta sin referencia, registra las mismas páginas mediante `sh mcp-pack/mcp-pack learn --lookup - --batch "$LOTE"`, con la referencia en `LOTE`. Completa los índices y revisa el esquema de la operación compatible.

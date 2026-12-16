@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 NAME = "procesar-datos"
 SKILL = ROOT / ".agents" / "skills" / NAME
 # Each entry point can bootstrap independently, from one audited script.
-ENTRY_POINTS = ("calculos-recurrentes",)
+ENTRY_POINTS = ("calculos-recurrentes", "procesar-archivo")
 OUTPUT = ROOT / "integrations"
 
 
@@ -40,6 +40,7 @@ def packages():
             plugin[f"mcp-pack/skills/{entry}/{resource}"] = SKILL.parent / entry / resource
         plugin[f"mcp-pack/skills/{entry}/scripts/prepare.sh"] = SKILL / "scripts/prepare.sh"
     plugin["mcp-pack/plugin.json"] = manifest
+    plugin["mcp-pack/mcp.json"] = OUTPUT / "mcp.json"
     plugin["mcp-pack/assets/mark.svg"] = OUTPUT / "assets" / "mark.svg"
     yield OUTPUT / "mcp-pack.zip", archive(plugin)
 
