@@ -35,7 +35,9 @@ Para distinguir una reutilización de un cálculo nuevo, comprueba qué paquete 
 
 ### Trabajar con un archivo sin instrucciones adicionales
 
-En un hilo de Dot con nube Linux, adjunta un único CSV y envíalo sin texto. Si no había otra tarea pendiente, Dot puede iniciar **Procesar archivo** desde el adjunto. Si la cabecera y la finalidad identifican una operación previa, Dot la prueba con ejemplos nuevos y devuelve el resultado. El usuario no tiene que seleccionar índices ni cifrar la tabla. Cuando falte una coincidencia clara se le pregunta qué resultado busca.
+En un hilo de Dot con nube Linux, adjunta una o varias tablas CSV o TSV en un mismo mensaje sin texto. Si no hay otra tarea pendiente, Dot puede iniciar **Procesar archivo** automáticamente. El kit busca una operación guardada compatible con todo el lote y la verifica con ejemplos antes de entregarle las filas. El usuario no tiene que seleccionar índices, cifrar los archivos ni elegir una herramienta.
+
+Para una serie de versiones, conserva el mismo nombre base y añade un sufijo como `_v1` o `_v2`. Si las cabeceras no distinguen las entradas, el kit asigna las versiones de menor a mayor en el orden de entradas obligatorias del contrato. El resultado permite revisar la asignación. Si queda más de una posibilidad se pide aclarar el orden o el objetivo.
 
 El archivo se identifica por el adjunto de ese mensaje, aunque otra tabla tenga el mismo nombre. Se admiten herramientas que reciben listas de registros y herramientas que leen el CSV como texto cuando sus ejemplos guardados permiten comprobar la compatibilidad. Ante una discrepancia de identidad o de contenido el proceso se detiene.
 

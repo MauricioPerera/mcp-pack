@@ -13,7 +13,8 @@ El primer comando imprime el directorio nuevo con los archivos de `site/`
 y los módulos del Worker en `_worker.js/`. Despliega esa carpeta entera.
 El endpoint público `POST /mcp` sirve el selector de archivos del plugin.
 Solo acepta una referencia temporal de consulta al invocar la herramienta.
-El navegador entrega el adjunto al hilo de ChatGPT mediante `ui/message`.
+El navegador valida el lote y entrega todos los adjuntos al hilo de ChatGPT
+en un único `ui/message`, conservando el orden y la misma referencia.
 El selector no requiere D1, cookies, claves ni acceso a la Biblioteca.
 
 En producción, enlaza una base D1 como `MARKET`, aplica `schema.sql` y configura

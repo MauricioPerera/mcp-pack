@@ -2,7 +2,9 @@
 import csv
 import hmac
 import json
+from pathlib import Path
 import re
+from typing import NamedTuple
 
 from . import contract, gate, lookup, memory, sealed, table_probes
 from .contract import require
@@ -22,31 +24,57 @@ def check(state, supplied):
                 and hmac.compare_digest(supplied, ticket(state)), "different or expired file lookup")
 
 
-def bind(path, folder, store, state, ticket_value, receipt):
-    """Pin one delivery per lookup. The host supplies the identities and digest."""
+class Binding(NamedTuple):
+    identity: tuple
+    digest: str | None
+    name: str
+
+
+def bind(paths, folder, store, state, ticket_value, receipt):
+    """Pin the entire ordered delivery, including all host-provided identities, once."""
     check(state, ticket_value)
     require(ticket_value or receipt, "native uploads require --attachment with current-message metadata")
-    digest = size = None
+    multiple = len(paths) > 1
+    identities = [gate.identity(path.lstat()) for path in paths]
+    require(len({i[:2] for i in identities}) == len(paths), "duplicate attachment file")
+    require(sum(i[2] for i in identities) <= gate.MAX_DATA, "attachment batch exceeds 8 MiB")
+    require(all(i[2] <= contract.LIMIT for i in identities), "attachment limit is 2 MiB")
+    if multiple:
+        require(all(p.suffix.lower() in (".csv", ".tsv") for p in paths), "expected CSV or TSV tables")
+    sources = set()
+    records = []
     if receipt:
-        require(not receipt.samefile(path), "separate the transfer metadata from the attachment")
+        require(not any(receipt.samefile(path) for path in paths), "separate the transfer metadata from the attachment")
         try:
-            fields = contract.loads(memory.read(receipt, 4096))
-            contract.fields(fields, {"message_file_id", "file_id", "size_bytes", "workspace_sha256"}, set(),
-                            "attachment")
+            data = contract.loads(memory.read(receipt, min(4096 * len(paths), gate.MAX_DATA)))
+            records = data if isinstance(data, list) else [data]
+            require(len(records) == len(paths), "wrong transfer count")
+            keys = {"message_file_id", "file_id", "size_bytes", "workspace_sha256"}
+            for record in records:
+                contract.fields(record, keys | ({"file_name"} if multiple else set()), {"file_name"}, "attachment")
         except (ValueError, RecursionError):
             raise ValueError("invalid attachment metadata") from None
-        source = fields["message_file_id"]
-        require(isinstance(source, str) and re.fullmatch(r"file[_-][A-Za-z0-9_-]{6,200}", source)
-                and source == fields["file_id"], "transfer does not match the current message")
-        digest, size = fields["workspace_sha256"], fields["size_bytes"]
-        require(isinstance(digest, str) and memory.DIGEST.fullmatch(digest)
-                and type(size) is int and 0 < size <= contract.LIMIT, "invalid attachment metadata")
-    else:
-        source = ticket_value
-    identity = gate.identity(path.lstat())
-    require(identity[2] <= contract.LIMIT, "attachment limit is 2 MiB")
-    require(size is None or size == identity[2], "attachment size differs from the transfer")
-    pin = memory.sha(json.dumps([state["id"], source, digest, str(path.resolve()), identity]).encode())
+    bindings, manifest = [], []
+    for i, (path, identity) in enumerate(zip(paths, identities)):
+        source, digest, name = ticket_value, None, path.name
+        if receipt:
+            fields = records[i]
+            source = fields["message_file_id"]
+            require(isinstance(source, str) and re.fullmatch(r"file[_-][A-Za-z0-9_-]{6,200}", source)
+                    and source == fields["file_id"], "transfer does not match the current message")
+            require(source not in sources, "duplicate attachment ID")
+            sources.add(source)
+            digest, size = fields["workspace_sha256"], fields["size_bytes"]
+            require(isinstance(digest, str) and memory.DIGEST.fullmatch(digest)
+                    and type(size) is int and 0 < size <= contract.LIMIT, "invalid attachment metadata")
+            require(size == identity[2], "attachment size differs from the transfer")
+            name = fields.get("file_name", path.name)
+            require(isinstance(name, str) and not re.search(r"[/\\\x00-\x1f]", name)
+                    and Path(name).suffix.lower() == path.suffix.lower(), "invalid transfer filename")
+        binding = Binding(identity, digest, name)
+        manifest.append([source, str(path.resolve()), binding])
+        bindings.append(binding)
+    pin = memory.sha(json.dumps([state["id"], manifest]).encode())
     marker = folder / ".attachment-v1"
     require(lookup.current(folder, store) == state, "renew the private lookup")
     try:
@@ -54,7 +82,7 @@ def bind(path, folder, store, state, ticket_value, receipt):
             stream.write(pin.encode())
     except FileExistsError:
         require(memory.read(marker, 64) == pin.encode(), "attachment changed since the first selection")
-    return identity, digest
+    return bindings
 
 
 def payload(path, folder, store, *, header_only=False, binding=None):
@@ -66,15 +94,14 @@ def payload(path, folder, store, *, header_only=False, binding=None):
     expected = gate.identity(path.lstat())
     require(expected[2] <= contract.LIMIT, "attachment limit is 2 MiB")
     if binding:
-        require(expected == binding[0], "attachment changed during verification")
+        require(expected == binding.identity, "attachment changed during verification")
     raw = gate.read_bytes(path, expected, header_only=header_only)
-    if binding and binding[1] and not header_only:
-        require(memory.sha(raw) == binding[1], "attachment SHA-256 differs from the transfer")
+    if binding and binding.digest and not header_only:
+        require(memory.sha(raw) == binding.digest, "attachment SHA-256 differs from the transfer")
     return fmt, raw
 
 
-def suggest(path, folder, store, entries, *, binding=None):
-    """Compare structured and text contracts without returning any uploaded fields."""
+def header(path, folder, store, binding):
     fmt, first = payload(path, folder, store, header_only=True, binding=binding)
     delimiter = "," if fmt == "csv" else "\t"
     try:
@@ -84,6 +111,12 @@ def suggest(path, folder, store, entries, *, binding=None):
         require(names and all(sealed.words(k) for k in names), "missing header")
     except (ValueError, csv.Error, StopIteration):
         raise ValueError("invalid UTF-8 table header") from None
+    return names, delimiter
+
+
+def suggest(path, folder, store, entries, *, binding=None):
+    """Compare structured and text contracts without returning any uploaded fields."""
+    names, delimiter = header(path, folder, store, binding)
     matches, missing, probes = [], set(), {}
     for package, item in entries.items():
         doc = None
@@ -133,6 +166,6 @@ def consume(path, folder, store, proof, schema, *, binding=None):
     except (ValueError, csv.Error, RecursionError, OverflowError):
         raise ValueError("attachment is incompatible with the verified schema") from None
     proof.update(inputSha256=memory.sha(raw), inputBytes=len(raw))
-    if binding and binding[1]:
+    if binding and binding.digest:
         proof["attachment"] = "matched_transfer"
     return args

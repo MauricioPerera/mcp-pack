@@ -144,3 +144,43 @@ test("select one raw CSV, preserve every byte, send a single attachment only to 
   await settled();
   assert.equal(f.element("title").textContent,"Archivo enviado");
 });
+
+test("deliver one message with all files in order, one ticket, exact bytes and no instructions",async()=>{
+  const f = await frame({ticket});
+  assert.match(picker, /<input type="file" multiple/);
+  const rows = ["\ufeffcode,tag\r\nA,1\r\n", "code\ttag\nB\t2\n", "code,tag\nC,3\n"];
+  const names = ["a_v10.csv", "a_v2.tsv", "a_v3.csv"];
+  const files = rows.map((row,i) => new File([row], names[i]));
+  await f.drop(...files);
+  await f.drop(...files);
+  assert.equal(f.sent().length,1);
+  const [{msg,target}] = f.sent();
+  assert.equal(target,"https://host.test");
+  assert.equal(msg.params._meta["openai/message"].target,"active");
+  assert.equal(msg.params.content.length,3);
+  for (const [i,item] of msg.params.content.entries()) {
+    assert.equal(item.type, "resource");
+    assert.equal(item.resource.uri,"mcp-pack-file://adjunto/"+ticket+"/"+names[i]);
+    assert.equal(item.resource.text,rows[i]);
+    assert.equal(item.resource.mimeType, i===1?"text/tab-separated-values":"text/csv");
+  }
+  f.deliver({id:msg.id,result:{}});
+  await settled();
+  assert.equal(f.element("title").textContent,"Archivos enviados");
+});
+
+test("never send a partial batch, even if a subsequent file fails or the view closes",async()=>{
+  const f = await frame({ticket});
+  const one = new File(["a,b\n1,2\n"],"first.csv");
+  await f.drop(one,new File([new Uint8Array([255])],"invalid.csv"));
+  await f.drop(one,new File(["a,b\n3,4\n"],"FIRST.csv"));
+  await f.drop(one,new File(["a"],"bad.txt"));
+  await f.drop(...Array.from({length:5},(_,i)=>({
+    name:i+".csv", size:2097152, arrayBuffer:()=>assert.fail("read oversized batch")})));
+  assert.equal(f.sent().length,0);
+  await f.drop(one,{name:"end.csv",size:1,async arrayBuffer(){
+    f.deliver({method:"ui/resource-teardown",params:{}});
+    return Uint8Array.of(65).buffer;
+  }});
+  assert.equal(f.sent().length,0);
+});

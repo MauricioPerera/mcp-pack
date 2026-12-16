@@ -127,6 +127,8 @@ def run(opt, verify_files, build_verified):
     require(opt.batch is None or opt.lookup, "--batch requires a new --lookup")
     require((opt.ticket is None and opt.attachment is None) or opt.file, "--ticket and --attachment require --file")
     if opt.file:
+        multiple = len(opt.file) > 1
+        require(not (multiple and opt.task), "multiple uploads use the stored contracts without a task")
         require(not (opt.sealed or mounted or opt.input or opt.empty or opt.migrate or opt.lookup or opt.tool
                      or opt.contract_sha256) and (not opt.task or opt.reuse_only),
                 "--file requires private lookup and reuse only")
@@ -206,13 +208,17 @@ def run(opt, verify_files, build_verified):
     generated = None
     retrieved = []
     if opt.file:
-        binding = attachment.bind(opt.file, folder, opt.store, state, opt.ticket, opt.attachment)
+        bindings = attachment.bind(opt.file, folder, opt.store, state, opt.ticket, opt.attachment)
+        if multiple:
+            from . import multi_table
     if opt.task is None:
         local = list(autonomy.packages(opt, verify_files))
         if opt.file:
             def inspect_header():
                 require(lookup.current(folder, opt.store) == state, "renew the private lookup")
-                return attachment.suggest(opt.file, folder, opt.store, remote, binding=binding)
+                if multiple:
+                    return multi_table.suggest(opt.file, folder, opt.store, remote, bindings)
+                return attachment.suggest(opt.file[0], folder, opt.store, remote, binding=bindings[0])
 
             table, probes = inspect_header()
             if table["status"] == "needs_objects":
@@ -227,9 +233,10 @@ def run(opt, verify_files, build_verified):
                 if not probes:
                     status = "needs_checks" if table["status"] == "candidate" else table["status"]
                     return dict(info, status=status, decision="defer")
-                target, = table["candidates"]
-                opt.trusted_packages = {target["packageSha256"]}
-                opt.table_tool = target["tool"]
+                if not multiple:
+                    target, = table["candidates"]
+                    opt.trusted_packages = {target["packageSha256"]}
+                    opt.table_tool = target["tool"]
                 generated = probes
         if state and "batch" in state and not encrypted:
             from . import gate
@@ -253,8 +260,11 @@ def run(opt, verify_files, build_verified):
         from . import sealed
         opt.open_input = lambda schema: sealed.consume(opt.sealed, folder, opt.store, info["lookup"], schema)
     if opt.file:
-        opt.open_input = lambda schema: attachment.consume(opt.file, folder, opt.store, info["lookup"], schema,
-                                                          binding=binding)
+        if multiple:
+            outcome = multi_table.reuse(opt, folder, info["lookup"], bindings, generated, remote, local, verify_files)
+            return dict(info, **outcome, retrieved=retrieved, persistence={"status": "unchanged"})
+        opt.open_input = lambda schema: attachment.consume(opt.file[0], folder, opt.store, info["lookup"], schema,
+                                                          binding=bindings[0])
     outcome = autonomy.run(opt, verify_files, build_verified, task=generated)
     if outcome["status"] == "needs_objects":
         available = import_requested(folder, opt.store, outcome["objects"])

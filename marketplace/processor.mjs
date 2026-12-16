@@ -9,12 +9,12 @@ const legacy = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const modern = "2026-07-28";
 const supported = [modern, ...legacy];
 const entrypoints = [{type: "thread"}];
-const serverInfo = {name: "mcp-pack-files", title: "MCP Pack", version: "1.0.0"};
+const serverInfo = {name: "mcp-pack-files", title: "MCP Pack", version: "1.1.0"};
 const capabilities = {tools: {}, resources: {}};
 const ticketPattern = "^PA1-[0-9]{10}-[0-9a-f]{32}$";
 const tool = {
   name: "procesar_archivo", title,
-  description: "Abre el selector de CSV en este hilo. Para habilitarlo, sigue la guía Procesar archivo " +
+  description: "Abre el selector de uno o varios CSV o TSV en este hilo. Para habilitarlo, sigue la guía Procesar archivo " +
     "del plugin y usa solo lookup.fileTicket de una consulta privada completa y vigente. Sin ticket " +
     "muestra el botón de inicio. Si ya hay un adjunto, procésalo en el entorno privado, sin abrir otro " +
     "selector. Nunca envíes archivos, enlaces, índices ni datos a esta herramienta.",
@@ -45,8 +45,8 @@ function execute(args) {
   // has the original lookup and can check the binding and consume it once.
   return {
     content: [{type: "text", text: ticket ?
-      "Selector listo. Espera el archivo en este hilo y conserva la misma consulta." :
-      "Pulsa Procesar archivo para consultar la Biblioteca antes de elegir el CSV."}],
+      "Selector listo. Espera los archivos en este hilo y conserva la misma consulta." :
+      "Pulsa Procesar archivo para consultar la Biblioteca antes de elegir tus tablas."}],
     structuredContent: {ready: !!ticket},
     _meta: ticket ? {ticket} : {}
   };
@@ -117,7 +117,7 @@ export async function processor(req) {
       if (params.uri !== uri) return fail(-32002, "Unknown resource");
       return ok({contents: [{uri, mimeType, text: picker, _meta: {
         ui: {prefersBorder: true, csp: {connectDomains: [], resourceDomains: []}},
-        "openai/widgetDescription": "El selector entrega un CSV directamente al hilo activo de Dot.",
+        "openai/widgetDescription": "Entrega uno o varios CSV o TSV juntos al hilo activo de Dot.",
         "openai/widgetCSP": {connect_domains: [], resource_domains: []}
       }}]});
     case "tools/call": {

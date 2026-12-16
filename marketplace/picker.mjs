@@ -29,11 +29,11 @@ button[hidden]{display:none}small{display:block;font-size:13px;color:var(--muted
 <section id="zone">
 <h1 id="title">Procesar archivo</h1>
 <p role="status" id="status">Conectando con este hilo…</p>
-<input type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values" hidden id="input">
+<input type="file" multiple accept=".csv,.tsv,text/csv,text/tab-separated-values" hidden id="input">
 <button type="button" id="action" disabled><span>Procesar archivo</span><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></button>
-<small id="hint">CSV o TSV en UTF-8 · hasta 2 MiB</small>
+<small id="hint">CSV o TSV en UTF-8 · 2 MiB por archivo · 8 MiB en total</small>
 </section>
-<small id="note">El archivo se envía a este hilo de Dot. El sitio de MCP Pack no recibe las filas.</small>
+<small id="note">Los archivos se envían juntos a este hilo de Dot. El sitio de MCP Pack no recibe las filas.</small>
 </main>
 <script>
 "use strict";
@@ -68,7 +68,7 @@ function initView(value) {
   const key = value._meta?.ticket;
   if (value.isError) return unavailable();
   if (!key && !value.structuredContent?.ready) {
-    show("start", "Usa tus herramientas guardadas", "Dot consultará tu Biblioteca privada. Después podrás elegir un archivo en este hilo.", "Procesar archivo");
+    show("start", "Usa tus herramientas guardadas", "Dot consultará tu Biblioteca privada. Después podrás elegir uno o varios archivos en este hilo.", "Procesar archivo");
     return;
   }
   if (typeof key !== "string" || !/^PA1-[0-9]{10}-[a-f0-9]{32}$/.test(key)) return unavailable();
@@ -77,7 +77,7 @@ function initView(value) {
   const left = expiry - Date.now();
   if (left <= 0 || left > 1860000) return expired();
   timer = setTimeout(expired, left);
-  show("ready", "Adjunta tu archivo", "Elige un CSV o arrástralo aquí. Al seleccionarlo, se enviará a Dot para buscar la operación compatible y comprobarla.", "Elegir archivo");
+  show("ready", "Adjunta tus tablas", "Elige uno o varios archivos o arrástralos aquí. Dot recibirá el lote completo y buscará una operación compatible.", "Elegir archivos");
 }
 function expired() {
   if (phase === "sent" || phase === "sending") return;
@@ -91,30 +91,42 @@ function send(content) {
 async function choose(files) {
   if (phase !== "ready" || !files?.length) return;
   if (!ticket || Date.now() >= expiry) return expired();
-  const file = files[0];
-  if (files.length !== 1 || !/\.(csv|tsv)$/i.test(file.name) || !file.size || file.size > 2097152) {
-    el("status").textContent = "Elige un solo CSV o TSV de hasta 2 MiB que contenga datos.";
+  const batch = Array.from(files);
+  if (batch.some(f => !/\.(csv|tsv)$/i.test(f.name) || !f.size || f.size > 2097152) ||
+      batch.reduce((sum, f) => sum + f.size, 0) > 8388608) {
+    el("status").textContent = "Elige tablas CSV o TSV con datos de hasta 2 MiB cada una y 8 MiB en total.";
     return;
   }
-  show("reading", "Preparando archivo", "Comprobando el formato en tu dispositivo…");
-  let text;
+  const names = batch.map(f => f.name.replace(/[^\p{L}\p{N} ._()-]/gu,"_").slice(-120));
+  if (new Set(names.map(name => name.normalize().toLowerCase())).size !== names.length) {
+    el("status").textContent = "Hay nombres repetidos. Elige archivos con nombres distintos.";
+    return;
+  }
+  show("reading", "Preparando las tablas", "Comprobando el formato en tu dispositivo…");
+  const content = [];
   try {
-    text = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(await file.arrayBuffer());
-    if (!text || text.includes("\0")) throw new Error("invalid");
+    for (const [i, file] of batch.entries()) {
+      if (phase !== "reading" || !ticket) return;
+      const raw = await file.arrayBuffer();
+      const text = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(raw);
+      if (raw.byteLength !== file.size || !text || text.includes("\0")) throw new Error("invalid");
+      const name = names[i];
+      const mimeType = /\.tsv$/i.test(name) ? "text/tab-separated-values" : "text/csv";
+      const uri = "mcp-pack-file://adjunto/" + ticket + "/" + encodeURIComponent(name);
+      content.push({type:"resource", resource:{uri, mimeType, text},
+        _meta:{"openai/title":name, "openai/description":"Procesar archivo · " + ticket}});
+    }
   } catch {
-    if (phase === "reading") show("ready", "No se pudo leer el archivo", "Elige una tabla en UTF-8.", "Elegir archivo");
+    if (phase === "reading") show("ready", "No se pudo leer el lote", "Elige tablas en UTF-8. No se envió ningún archivo.", "Elegir archivos");
     return;
   }
+  if (phase !== "reading") return;
   if (!ticket || Date.now() >= expiry) return expired();
   clearTimeout(timer);
-  const name = file.name.replace(/[^\p{L}\p{N} ._()-]/gu,"_").slice(-120);
-  const mimeType = /\.tsv$/i.test(name) ? "text/tab-separated-values" : "text/csv";
-  const uri = "mcp-pack-file://adjunto/" + ticket + "/" + encodeURIComponent(name);
-  show("sending", "Enviando a Dot", "Entregando el archivo a este hilo…");
+  show("sending", "Enviando a Dot", "Entregando el lote a este hilo…");
   try {
-    await send([{type:"resource", resource:{uri, mimeType, text},
-      _meta:{"openai/title":name, "openai/description":"Procesar archivo · " + ticket}}]);
-    show("sent", "Archivo enviado", "Comprueba el resultado y las pruebas en este hilo.");
+    await send(content);
+    show("sent", content.length === 1 ? "Archivo enviado" : "Archivos enviados", "Comprueba el resultado y las pruebas en este hilo.");
   } catch { unavailable(); }
   ticket = null;
 }
@@ -150,7 +162,7 @@ window.addEventListener("message", event => {
   pending.delete(msg.id);
   if (msg.error) callback.reject(); else callback.resolve(msg.result);
 });
-rpc("ui/initialize", {appInfo:{name:"mcp-pack-files", version:"1.0.0"}, appCapabilities:{}, protocolVersion:"2026-01-26"})
+rpc("ui/initialize", {appInfo:{name:"mcp-pack-files", version:"1.1.0"}, appCapabilities:{}, protocolVersion:"2026-01-26"})
   .then(result => {
     const caps = result?.hostCapabilities;
     if (!caps?.experimental?.["openai/message"] && !caps?.message?.resource) return unavailable();

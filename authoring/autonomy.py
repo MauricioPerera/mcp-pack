@@ -27,12 +27,12 @@ def add_commands(subs):
                         help="Start a batch with complete Library search pages from JSON (use - for stdin)")
     learn.add_argument("--batch", metavar="REFERENCE", help="Bind an LP1 or LP2 delivery to a fresh --lookup")
     learn.add_argument("--sealed", type=Path, metavar="FILE", help="Read an LP2 message only after verified reuse")
-    learn.add_argument("--file", type=Path, metavar="PATH",
-                       help="Match a CSV/TSV header or pass the original file to verified reuse")
+    learn.add_argument("--file", type=Path, metavar="PATH", action="append",
+                       help="Inspect or use one upload. Repeat for a batch of CSV/TSV tables.")
     delivery = learn.add_mutually_exclusive_group()
     delivery.add_argument("--ticket", help="Require the same private lookup that opened the file picker")
     delivery.add_argument("--attachment", type=Path, metavar="FILE",
-                          help="Bind a native upload to the current message and Library transfer metadata")
+                          help="Current-message and transfer metadata, one record or an array in --file order")
     bootstrap = learn.add_mutually_exclusive_group()
     bootstrap.add_argument("--empty", action="store_true",
                            help="The private search succeeded and no earlier backups exist")
@@ -342,6 +342,11 @@ def try_reuse(task, opt, local, info, pin, verify_files):
     if target is not None:
         local = [dict(item, tools=[t for t in item["tools"] if t["name"] == target]) for item in local]
     matches, info["candidates"] = match(task, local, pin)
+    return finish_reuse(matches, opt, info, verify_files)
+
+
+def finish_reuse(matches, opt, info, verify_files):
+    """Only one verified match may cross the live input boundary and enter the cache."""
     if len(matches) > 1:
         return dict(info, decision="defer", status="ambiguous", reason="multiple_matches",
                     next="Add a distinguishing synthetic check before using real data.")

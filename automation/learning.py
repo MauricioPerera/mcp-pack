@@ -380,6 +380,117 @@ def text_delivery(root, vault):
           "stdio reuse, same-name swaps and wrong digest rejected, no replay", flush=True)
 
 
+def batch_delivery(root):
+    """Two versioned uploads, reversed in transport and with unseen non-key columns."""
+    vault = root / "batch vault"
+    vault.mkdir()
+    writer = Cloud(root, "batch author")
+    writer.lookup()
+    writer.flags = ["--empty"]
+    tool = dict(name="growth", description="Compute the change in row count.",
+                inputSchema=dict(type="object", properties={"end": {"type": "string"}, "start": {"type": "string"}},
+                                 required=["start", "end"], additionalProperties=False),
+                outputSchema=dict(type="object", properties={"delta": {"type": "integer"}},
+                                  required=["delta"], additionalProperties=False))
+    put(writer.cwd / "schema.json", tool)
+
+    def sample(n):
+        return "code,name\n" + "".join(f"{k},test\n" for k in range(n))
+
+    put(writer.cwd / "task.json", dict(kind="local", usage="recurring", goal=tool["description"], checks=[
+        dict(id="delta_" + str(i), input=dict(start=sample(a), end=sample(b)), expected={"delta": b-a})
+        for i, (a, b) in enumerate([(1, 2), (3, 1), (2, 2)])]))
+    draft = writer.run("task.json", "--tool", "schema.json")
+    assert draft["status"] == "implement"
+    (Path(draft["source"]) / "implementation.py").write_text(
+        "import csv, io\n"
+        "def count(text):\n"
+        "    rows = csv.DictReader(io.StringIO(text, newline=''))\n"
+        "    if 'code' not in rows.fieldnames: raise ValueError('missing key')\n"
+        "    return len(list(rows))\n"
+        "def call(tool, args): return {'delta': count(args['end']) - count(args['start'])}\n")
+    result = writer.run("task.json", "--contract-sha256", draft["contractSha256"])
+    assert result["status"] == "verified" and result["decision"] == "create"
+    index = writer.transfer(result, vault, 1)
+    before = {p.name: sha(p) for p in vault.iterdir()}
+    reader = Cloud(root, "batch reader", bootstrap_learn=True, indexes=(index.name,))
+    paths = [reader.cwd / v for v in ("batch_v10.csv", "batch_v2.csv")]
+    paths[1].write_bytes(f'\ufeffcode,quantity,group\r\nX,{SECRET},"alpha,beta"\r\n'.encode())
+    paths[0].write_bytes(paths[1].read_bytes() + b"Y,4,test\r\nZ,5,test\r\n")
+    records = [dict(message_file_id=f"file_batch_{i}", file_id=f"file_batch_{i}",
+                    file_name=p.name, size_bytes=p.stat().st_size, workspace_sha256=sha(p))
+               for i, p in enumerate(paths)]
+    metadata = reader.cwd / "batch.json"
+    put(metadata, records)
+    args = ("--file", paths[0].name, "--file", paths[1].name)
+    flags = (*args, "--attachment", metadata.name)
+    assert reader.run(*flags)["status"] == "needs_library"
+    shutil.copy(index, reader.inbox)
+    need = reader.run(*flags)
+    assert need["status"] == "needs_objects" and len(need["objects"]) == 1
+    shutil.copy(vault / need["objects"][0], reader.inbox)
+    ready = reader.run(*flags)
+    chosen, = ready["table"]["candidates"]
+    assert ready["table"]["status"] == "candidate" and chosen["mapping"] == "versions"
+    assert chosen["inputs"] == {"end": 1, "start": 2} and chosen["probes"] == 3
+    assert not (reader.store / "packages").exists() and "result" not in ready
+    used = reader.run(*flags, "--reuse-only")
+    assert used["origin"] == "memory" and used["status"] == "used" and used["decision"] == "reuse"
+    assert used["result"]["structuredContent"] == {"delta": 2} and used["persistence"]["status"] == "unchanged"
+    assert used["lookup"]["id"] == need["lookup"]["id"] and used["lookup"]["status"] == "consumed"
+    assert used["lookup"]["attachment"] == "matched_transfer"
+    assert [item["inputSha256"] for item in used["lookup"]["inputs"]] == list(map(sha, paths))
+    assert [item["field"] for item in used["lookup"]["inputs"]] == ["end", "start"]
+    assert used["packageSha256"] == result["packageSha256"] and used["candidates"][0]["passed"] == 3
+    assert reader.run(*flags, "--reuse-only")["status"] == "needs_lookup"
+    reader.lookup(index)
+    put(metadata, [records[0], dict(records[1], workspace_sha256="1" * 64)])
+    assert "SHA-256 differs" in reader.run(*flags, "--reuse-only", fail=True)["error"]
+    assert reader.run(*flags, "--reuse-only")["status"] == "needs_lookup"
+    reader.lookup(index)
+    put(metadata, [dict(r, file_name=f"sheet_{i}.csv") for i, r in enumerate(records)])
+    blocked = reader.run(*flags, "--reuse-only")
+    assert blocked["status"] == "ambiguous" and blocked["lookup"]["status"] == "ready"
+    picker = reader.lookup(index)["lookup"]["fileTicket"]
+    again = reader.run(*args, "--ticket", picker, "--reuse-only")
+    assert again["origin"] == "local" and again["result"] == used["result"]
+    assert not any(str(SECRET).encode() in f.read_bytes() for f in reader.store.rglob("*") if f.is_file())
+    assert before == {p.name: sha(p) for p in vault.iterdir()}
+    print("PASS multi-table batch: v10 before v2 in transport, unseen columns, 3 + 3 checks, "
+          "one lookup, native and picker, wrong hash, ambiguity and replay blocked", flush=True)
+
+    # A second trusted package has the very same input and output schemas,
+    # but its implementation depends on a column absent from the new tables.
+    rival = Cloud(root, "another author")
+    rival.lookup()
+    rival.flags = ["--empty"]
+    put(rival.cwd / "schema.json", dict(tool, name="distinct", description="Change in distinct names."))
+    put(rival.cwd / "task.json", dict(kind="local", usage="recurring", goal="Change in distinct names.", checks=[
+        dict(id="names_" + str(i), input=dict(start=sample(a), end=sample(b)), expected={"delta": 0})
+        for i, (a, b) in enumerate([(1, 2), (3, 1), (2, 2)])]))
+    draft = rival.run("task.json", "--tool", "schema.json")
+    (Path(draft["source"]) / "implementation.py").write_text(
+        "import csv, io\n"
+        "def count(text):\n"
+        "    rows = csv.DictReader(io.StringIO(text, newline=''))\n"
+        "    return len({r['name'] for r in rows})\n"
+        "def call(tool, args): return {'delta': count(args['end']) - count(args['start'])}\n")
+    candidate = rival.run("task.json", "--contract-sha256", draft["contractSha256"])
+    second = rival.transfer(candidate, vault, 1)
+    reader.lookup(index, second)
+    shutil.copy(second, reader.inbox)
+    put(metadata, records)
+    need = reader.run(*flags, "--reuse-only")
+    assert need["status"] == "needs_objects" and len(need["objects"]) == 1
+    shutil.copy(vault / need["objects"][0], reader.inbox)
+    competing = reader.run(*flags, "--reuse-only")
+    assert competing["table"]["status"] == "verify_candidates"
+    assert competing["packageSha256"] == result["packageSha256"] and competing["result"] == used["result"]
+    assert sorted(c["status"] for c in competing["candidates"]) == ["different_behavior", "matched"]
+    assert not (reader.store / "packages" / candidate["packageSha256"]).exists()
+    print("PASS joint behavior: two real MCPs share the same schemas, only the verified winner used", flush=True)
+
+
 def main():
     interfaces = {line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]}
     assert interfaces == {"lo"} and __debug__
@@ -459,6 +570,7 @@ def main():
         assert before == {p.name: sha(p) for p in vault.iterdir()}
         plain_delivery(root, vault)
         text_delivery(root, vault)
+        batch_delivery(root)
 
 
 if __name__ == "__main__":
