@@ -73,6 +73,24 @@ class Learning(unittest.TestCase):
                 self.assertEqual(result["persistence"]["status"], "unchanged")
                 self.assertFalse(self.other.exists())
 
+    def test_reuse_probe_requires_memory_and_never_creates_or_reads_real_input(self):
+        task = self.write_task()
+        # A fresh session has no evidence about the account until its index arrives.
+        probe = (task, "--reuse-only", "--input", "must-not-be-read.json")
+        self.assertEqual(self.learn(*probe)["status"], "needs_library")
+        empty = self.learn(*probe, "--empty")
+        self.assertEqual((empty["decision"], empty["status"]), ("defer", "no_match"))
+        self.assertFalse(self.other.exists())
+
+        shutil.copy(self.index, self.inbox)
+        self.assertEqual(self.learn()["status"], "ready")
+        need = self.learn(*probe)
+        self.assertEqual((need["status"], need["objects"]), ("needs_objects", [self.obj.name]))
+        self.assertNotIn("result", need)
+        for name in ("packages", "drafts", "pending"):
+            self.assertFalse((self.other / name).exists())
+        self.build.assert_not_called()
+
     def test_missing_or_damaged_match_must_not_fall_back_to_creation(self):
         self.learn()
         shutil.copy(self.index, self.inbox)

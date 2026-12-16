@@ -143,9 +143,11 @@ def main():
         shutil.copy(previous, b.inbox)
         assert b.run()["entries"] == 1
         put(b.cwd / "task.json", task("Only complete groups of six.", [(13, 2), (4, 0), (12, 2)]))
-        request = b.run("task.json", "--input", "missing.json")
+        request = b.run("task.json", "--reuse-only")
         assert request["status"] == "needs_objects" and len(request["objects"]) == 1
         shutil.copy(vault / request["objects"][0], b.inbox)
+        probe = b.run("task.json", "--reuse-only")
+        assert probe["status"] == "no_match" and not (b.store / "drafts").exists()
         rejected = b.run("task.json", "--input", "missing.json")
         assert rejected["status"] == "needs_tool" and rejected["candidates"][0]["status"] == "different_behavior"
         full = b.create("complete_groups", "args['units'] // 6", SECRET // 6)
@@ -155,30 +157,37 @@ def main():
 
         c = Cloud(root, "third cloud")
         before = {p.name: sha(p) for p in vault.iterdir()}
+        shutil.copy(previous, c.inbox)
         shutil.copy(latest, c.inbox)
         initial = c.run()
+        assert initial["status"] == "ready" and initial["indexes"] == 2 and initial["entries"] == 2
         assert len(initial["memory"]) == 2 and not initial["packages"]
-        put(c.cwd / "task.json", task("Count the boxes.", [(6, 1), (18, 3)]))
-        request = c.run("task.json")
+        put(c.cwd / "task.json", task("Count the boxes.", [(6, 1), (18, 3), (30, 5)]))
+        request = c.run("task.json", "--reuse-only")
         assert request["status"] == "needs_objects" and len(request["objects"]) == 2
         for name in request["objects"]:
             shutil.copy(vault / name, c.inbox)
-        assert c.run("task.json", "--input", "missing.json")["status"] == "ambiguous"
+        assert c.run("task.json", "--reuse-only", "--input", "missing.json")["status"] == "ambiguous"
         assert not (c.store / "packages").exists()
-        put(c.cwd / "unseen.json", {"units": 25})
         for first, examples, expected in [(whole, [(8, 2), (14, 3), (24, 4)], 5),
                                           (full, [(8, 1), (14, 2), (24, 4)], 4)]:
             put(c.cwd / "task.json", task("Boxes for this week's shipment.", examples))
-            for origin in ("memory", "local"):
-                reuse = c.run("task.json", "--input", "unseen.json")
+            # Verify the recovered tool with synthetic inputs before supplying the new batch.
+            verified = c.run("task.json", "--reuse-only")
+            assert verified["status"] == "verified" and "result" not in verified
+            assert verified["objectSha256"] in {sha(vault / name) for name in request["objects"]}
+            put(c.cwd / "unseen.json", {"units": 25})
+            used = c.run("task.json", "--reuse-only", "--input", "unseen.json")
+            assert used["status"] == "used" and used["result"]["structuredContent"] == {"boxes": expected}
+            (c.cwd / "unseen.json").unlink()
+            for reuse, origin in [(verified, "memory"), (used, "local")]:
                 assert reuse["decision"] == "reuse" and reuse["origin"] == origin
                 assert reuse["persistence"]["status"] == "unchanged"
-                assert reuse["result"]["structuredContent"] == {"boxes": expected}
                 for field in ("contractSha256", "packageSha256", "implementationSha256"):
                     assert reuse[field] == first[field]
         assert not (c.store / "drafts").exists()
         assert before == {p.name: sha(p) for p in vault.iterdir()}
-        print("PASS learn third cloud: ambiguous until distinguished, both tools reused, all hashes match")
+        print("PASS learn third cloud: two indexes, memory verified before real input, both tools reused, all hashes match")
 
 
 if __name__ == "__main__":
