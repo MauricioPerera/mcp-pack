@@ -20,7 +20,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Check contract validation and failure paths
-        run: python3 -B -m unittest test_authoring test_autonomy test_memory -v
+        run: python3 -B -m unittest test_authoring test_autonomy test_memory test_learning -v
       - name: Create, test, package and use an MCP without network access
         run: |
           sudo unshare --net -- sudo -u "$(id -un)" -- env -i PATH=/usr/bin:/bin \
@@ -30,6 +30,11 @@ jobs:
           sudo unshare --net -- sudo -u "$(id -un)" -- env -i PATH=/usr/bin:/bin \
             bash "$PWD/automation/autonomy.sh"
           git diff --exit-code
+          test -z "$(git status --porcelain)"
+      - name: Learn, confirm private transfers and rediscover across three empty homes
+        run: |
+          sudo unshare --net -- sudo -u "$(id -un)" -- env -i PATH=/usr/bin:/bin \
+            python3 -B "$PWD/automation/learning.py"
           test -z "$(git status --porcelain)"
       - name: Save private memory using synthetic tools
         id: save

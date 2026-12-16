@@ -1,0 +1,162 @@
+"""Exercise the private file handoff in three empty offline homes. Synthetic data only."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+KIT = Path(__file__).resolve().parents[1] / "mcp-pack"
+SECRET = 1700069
+
+
+def schema(name):
+    return {"type": "object", "properties": {name: {"type": "integer", "minimum": 0}},
+            "required": [name], "additionalProperties": False}
+
+
+def task(goal, pairs):
+    return {"kind": "local", "usage": "recurring", "goal": goal, "checks": [
+        {"id": "test" + str(i), "input": {"units": x}, "expected": {"boxes": y}}
+        for i, (x, y) in enumerate(pairs)]}
+
+
+def put(path, data):
+    path.write_text(json.dumps(data), encoding="utf8")
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class Cloud:
+    def __init__(self, root, name):
+        self.cwd = root / name
+        self.home = self.cwd / "home"
+        self.home.mkdir(parents=True)
+        self.store = self.home / ".local/share/mcp-pack"
+        self.inbox = self.cwd / "mcp-pack-inbox"
+        self.env = dict(HOME=str(self.home), PATH=str(root / "minimal"), TMPDIR=str(self.cwd))
+        self.flags = []
+        assert self.run()["status"] == "needs_library"
+        assert not self.store.exists()
+
+    def run(self, *args, fail=False):
+        p = subprocess.run(["sh", KIT, "learn", *self.flags, *args], env=self.env, cwd=self.cwd,
+                           capture_output=True, text=True, timeout=60)
+        assert p.returncode == int(fail), (args, p.stdout, p.stderr)
+        result = json.loads(p.stdout)
+        assert result["ok"] == (not fail), result
+        return result
+
+    def create(self, name, expression, expected, repair=False):
+        goal = json.loads((self.cwd / "task.json").read_bytes())["goal"]
+        put(self.cwd / "schema.json", {"name": name, "description": goal,
+                                       "inputSchema": schema("units"), "outputSchema": schema("boxes")})
+        draft = self.run("task.json", "--tool", "schema.json")
+        assert draft["status"] == "implement" and draft["baseline"]["failed"] > 0
+        code = Path(draft["source"]) / "implementation.py"
+        finish = ("task.json", "--contract-sha256", draft["contractSha256"], "--input", "real.json")
+        if repair:
+            code.write_text("def call(tool, args): return {'boxes': 0}\n", encoding="utf8")
+            assert self.run(*finish, fail=True)["status"] == "repair"
+            assert not (self.store / "pending").exists() and not (self.store / "packages").exists()
+        put(self.cwd / "real.json", {"units": SECRET})
+        code.write_text("def call(tool, args): return {'boxes': " + expression + "}\n", encoding="utf8")
+        result = self.run(*finish)
+        assert result["contractSha256"] == draft["contractSha256"]
+        assert result["status"] == "used" and result["decision"] == "create"
+        assert result["result"]["structuredContent"] == {"boxes": expected}
+        return result
+
+    def transfer(self, result, vault, count):
+        self.flags = []
+        transfer = result["persistence"]
+        for stage in ("save_objects", "save_index"):
+            assert transfer["status"] == stage and len(transfer["files"]) == 1
+            file, = transfer["files"]
+            source = Path(file["path"])
+            assert file["sha256"] == sha(source) and str(SECRET).encode() not in source.read_bytes()
+            # Dropping the request and starting another client must never repeat the real invocation.
+            assert self.run()["persistence"] == transfer
+            target = vault / file["name"]
+            assert not target.exists()
+            shutil.copyfile(source, target)
+            assert self.run()["status"] == "needs_save"
+            copy = self.inbox / target.name
+            if stage == "save_objects":
+                copy.write_bytes(b"broken")
+                assert self.run(fail=True)["status"] == "failed"
+                copy.unlink()
+            shutil.copyfile(target, copy)
+            next_step = self.run()
+            assert "result" not in next_step
+            transfer = next_step["persistence"]
+        assert next_step["status"] == "saved" and transfer["status"] == "verified"
+        assert transfer["entries"] == count and self.run()["status"] == "ready"
+        return target
+
+
+def main():
+    interfaces = {line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]}
+    assert interfaces == {"lo"} and __debug__
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "minimal").mkdir()
+        for name in ("sh", "dirname", "uname"):
+            (root / "minimal" / name).symlink_to(shutil.which(name))
+        vault = root / "private"
+        vault.mkdir()
+        a = Cloud(root, "first cloud")
+        a.flags = ["--empty"]
+        put(a.cwd / "task.json", task("Boxes of six needed for all units.", [(7, 2), (0, 0), (12, 2)]))
+        assert a.run("task.json")["status"] == "needs_tool"
+        whole = a.create("capacity", "(args['units'] + 5) // 6", (SECRET + 5) // 6, repair=True)
+        previous = a.transfer(whole, vault, 1)
+        print("PASS learn first cloud: repair, new tool, interrupted upload, private read-back", flush=True)
+
+        b = Cloud(root, "second cloud")
+        shutil.copy(previous, b.inbox)
+        assert b.run()["entries"] == 1
+        put(b.cwd / "task.json", task("Only complete groups of six.", [(13, 2), (4, 0), (12, 2)]))
+        request = b.run("task.json", "--input", "missing.json")
+        assert request["status"] == "needs_objects" and len(request["objects"]) == 1
+        shutil.copy(vault / request["objects"][0], b.inbox)
+        rejected = b.run("task.json", "--input", "missing.json")
+        assert rejected["status"] == "needs_tool" and rejected["candidates"][0]["status"] == "different_behavior"
+        full = b.create("complete_groups", "args['units'] // 6", SECRET // 6)
+        latest = b.transfer(full, vault, 2)
+        assert len(list(vault.iterdir())) == 4
+        print("PASS learn second cloud: same interface, different behavior, cumulative index", flush=True)
+
+        c = Cloud(root, "third cloud")
+        before = {p.name: sha(p) for p in vault.iterdir()}
+        shutil.copy(latest, c.inbox)
+        initial = c.run()
+        assert len(initial["memory"]) == 2 and not initial["packages"]
+        put(c.cwd / "task.json", task("Count the boxes.", [(6, 1), (18, 3)]))
+        request = c.run("task.json")
+        assert request["status"] == "needs_objects" and len(request["objects"]) == 2
+        for name in request["objects"]:
+            shutil.copy(vault / name, c.inbox)
+        assert c.run("task.json", "--input", "missing.json")["status"] == "ambiguous"
+        assert not (c.store / "packages").exists()
+        put(c.cwd / "unseen.json", {"units": 25})
+        for first, examples, expected in [(whole, [(8, 2), (14, 3), (24, 4)], 5),
+                                          (full, [(8, 1), (14, 2), (24, 4)], 4)]:
+            put(c.cwd / "task.json", task("Boxes for this week's shipment.", examples))
+            for origin in ("memory", "local"):
+                reuse = c.run("task.json", "--input", "unseen.json")
+                assert reuse["decision"] == "reuse" and reuse["origin"] == origin
+                assert reuse["persistence"]["status"] == "unchanged"
+                assert reuse["result"]["structuredContent"] == {"boxes": expected}
+                for field in ("contractSha256", "packageSha256", "implementationSha256"):
+                    assert reuse[field] == first[field]
+        assert not (c.store / "drafts").exists()
+        assert before == {p.name: sha(p) for p in vault.iterdir()}
+        print("PASS learn third cloud: ambiguous until distinguished, both tools reused, all hashes match")
+
+
+if __name__ == "__main__":
+    main()

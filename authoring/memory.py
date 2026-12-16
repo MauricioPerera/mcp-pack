@@ -129,7 +129,11 @@ def write_index(folder, entries):
 
 
 def commit(store, entries, objects):
-    directory = store / "memory"
+    return commit_directory(store / "memory", entries, objects)
+
+
+def commit_directory(directory, entries, objects):
+    """Write immutable objects first, then the cumulative snapshot."""
     require(not directory.is_symlink(), "unexpected memory symlink")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     saved = []

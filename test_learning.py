@@ -1,0 +1,160 @@
+"""Regression tests for learning across ephemeral homes. No network or host runtime installs."""
+import argparse
+from contextlib import chdir
+import json
+from pathlib import Path
+import shutil
+import unittest
+from unittest.mock import Mock, patch
+
+import pack
+import test_memory
+from authoring import autonomy, learning, memory
+
+
+class Learning(unittest.TestCase):
+    # Reuse the package fixture. Its implementation raises if accidentally executed.
+    fixture = test_memory.Memory.fixture
+    rehash = test_memory.Memory.rehash
+
+    def setUp(self):
+        test_memory.Memory.setUp(self)
+        self.enterContext(chdir(self.root))
+        self.vault = self.root / "remote"
+        self.vault.mkdir()
+        self.inbox = self.root / "mcp-pack-inbox"
+        self.build = Mock(side_effect=AssertionError("must not build"))
+
+    def learn(self, *args):
+        parser = argparse.ArgumentParser()
+        autonomy.add_commands(parser.add_subparsers(dest="action", required=True))
+        opt = parser.parse_args(["learn", "--store", str(self.other), *map(str, args)])
+        return learning.run(opt, pack.verify_files, self.build)
+
+    def write_task(self, kind="local", usage="recurring"):
+        path = self.root / "task.json"
+        path.write_text(json.dumps({"goal": "Return the given text", "kind": kind, "usage": usage,
+                                    "checks": [{"id": value, "input": {"text": value},
+                                                "expected": {"text": value}} for value in ("first", "second")]}))
+        return path
+
+    def test_empty_is_a_positive_assertion_and_missing_mount_is_not_created(self):
+        task = self.write_task()
+        self.assertEqual(self.learn(task, "--input", "missing")["status"], "needs_library")
+        self.assertEqual(self.learn(task, "--empty")["status"], "needs_tool")
+        with self.assertRaisesRegex(ValueError, "missing or linked directory"):
+            self.learn("--library", "not-mounted", "--empty")
+        self.assertFalse((self.root / "not-mounted").exists())
+        self.assertFalse(self.other.exists())
+        shutil.copy(self.obj, self.inbox)
+        self.assertEqual(self.learn(task, "--empty")["status"], "needs_library")
+
+    def test_no_save_for_native_external_and_one_time_tasks(self):
+        for kind, usage, route in [("native", "recurring", "direct"), ("judgment", "once", "direct"),
+                                    ("external", "shared", "defer"), ("local", "once", "direct")]:
+            with self.subTest(kind=kind):
+                result = self.learn("--empty", self.write_task(kind, usage), "--input", "missing")
+                self.assertEqual(result["decision"], route)
+                self.assertEqual(result["persistence"]["status"], "unchanged")
+                self.assertFalse(self.other.exists())
+
+    def test_missing_or_damaged_match_must_not_fall_back_to_creation(self):
+        self.learn()
+        shutil.copy(self.index, self.inbox)
+        task = self.write_task()
+        request = self.learn(task, "--input", "missing", "--tool", "also-missing")
+        self.assertEqual(request["objects"], [self.obj.name])
+        self.assertEqual(request["status"], "needs_objects")
+        (self.inbox / self.obj.name).write_bytes(b"truncated")
+        with self.assertRaisesRegex(ValueError, "object fingerprint"):
+            self.learn(task, "--input", "missing")
+        self.assertFalse((self.other / "packages").exists())
+        self.assertFalse((self.other / "drafts").exists())
+        self.assertFalse((self.other / "pending").exists())
+
+    def test_remote_has_priority_over_a_previously_frozen_draft(self):
+        task = self.write_task()
+        schema = self.root / "schema.json"
+        schema.write_text(json.dumps(dict(self.info["tools"][0], name="another")))
+        draft = self.learn(task, "--empty", "--tool", schema)
+        self.assertEqual(draft["status"], "implement")
+        self.assertNotEqual(draft["contractSha256"], self.info["contractSha256"])
+        shutil.copy(self.index, self.inbox)
+        result = self.learn(task, "--contract-sha256", draft["contractSha256"], "--input", "missing")
+        self.assertEqual(result["status"], "needs_objects")
+        self.assertEqual(result["objects"], [self.obj.name])
+        self.assertFalse((self.other / "packages").exists())
+
+    def test_resumable_readback_orders_objects_before_index(self):
+        first = self.learn("--migrate", self.bundle)
+        self.assertEqual(first["status"], "needs_save")
+        transfer = first["persistence"]
+        self.assertEqual(transfer["status"], "save_objects")
+        self.assertEqual(transfer["files"][0]["name"], self.obj.name)
+        self.assertEqual(self.learn("missing-task")["persistence"], transfer)
+        shutil.copy(self.obj, self.inbox)
+        second = self.learn()["persistence"]
+        self.assertEqual(second["status"], "save_index")
+        self.assertEqual(second["files"][0]["name"], self.index.name)
+        index = self.inbox / self.index.name
+        index.write_bytes(self.index.read_bytes() + b" ")
+        with self.assertRaisesRegex(ValueError, "index fingerprint"):
+            self.learn()
+        shutil.copyfile(self.index, index)
+        final = self.learn()
+        self.assertEqual(final["status"], "saved")
+        self.assertEqual(final["persistence"]["status"], "verified")
+        self.assertEqual(self.learn()["status"], "ready")
+        self.assertFalse(any((self.other / "pending").iterdir()))
+
+    def test_readback_rejects_local_alias_and_invalid_private_copy(self):
+        self.learn("--migrate", self.bundle)
+        received = self.inbox / self.obj.name
+        received.hardlink_to(self.other / "memory" / self.obj.name)
+        with self.assertRaisesRegex(ValueError, "separate copy"):
+            self.learn()
+        received.unlink()
+        received.write_bytes(b"interrupted")
+        with self.assertRaisesRegex(ValueError, "read-back mismatch"):
+            self.learn()
+        self.assertTrue(any((self.other / "pending").iterdir()))
+
+    def test_directory_round_trip_and_retry_after_write_failure(self):
+        args = ("--library", self.vault)
+        actual = memory.commit_directory
+
+        def fail_once(folder, *rest):
+            if folder == self.vault:
+                raise OSError("volume not writable")
+            return actual(folder, *rest)
+
+        with patch.object(memory, "commit_directory", side_effect=fail_once):
+            with self.assertRaisesRegex(OSError, "not writable"):
+                self.learn(*args, "--migrate", self.bundle)
+        self.assertFalse(any(self.vault.iterdir()))
+        result = self.learn(*args)
+        self.assertEqual(result["persistence"]["status"], "verified")
+        self.assertEqual((self.vault / self.index.name).read_bytes(), self.index.read_bytes())
+        self.assertEqual((self.vault / self.obj.name).read_bytes(), self.obj.read_bytes())
+        self.assertEqual(self.learn(*args)["entries"], 1)
+        with self.assertRaisesRegex(ValueError, "separate"):
+            self.learn("--library", self.other / "memory")
+
+    def test_concurrent_private_indexes_are_merged_without_copying_existing_objects(self):
+        self.learn("--migrate", self.bundle)
+        shutil.copy(self.obj, self.inbox)
+        previous = self.learn()["persistence"]["files"][0]
+        more = memory.identify(self.fixture("extra"), pack.verify_files)
+        other_index = memory.save(self.root / "other-cloud", [more])
+        shutil.copy(other_index["index"], self.inbox)
+        merged = self.learn()["persistence"]["files"][0]
+        self.assertNotEqual(previous["sha256"], merged["sha256"])
+        data = json.loads(Path(merged["path"]).read_bytes())
+        self.assertEqual(len(data["packages"]), 2)
+        self.assertEqual(list(self.inbox.glob("*.zip")), [self.inbox / self.obj.name])
+        shutil.copy(merged["path"], self.inbox)
+        self.assertEqual(self.learn()["persistence"]["entries"], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

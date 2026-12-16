@@ -14,6 +14,16 @@ from .contract import require
 def add_commands(subs):
     inventory = subs.add_parser("inventory", help="Inspect trusted local MCPs without running them")
     auto = subs.add_parser("auto", help="Decide, test, build or reuse a local MCP for a task")
+    learn = subs.add_parser("learn", help="Discover, solve and retain verified tools across private sessions")
+    learn.add_argument("task", type=Path, nargs="?", help="Task facts and synthetic checks. Omit to sync or inspect.")
+    learn.add_argument("--library", type=Path,
+                       help="Read and write a trusted mounted directory instead of requesting transfers from Dot")
+    bootstrap = learn.add_mutually_exclusive_group()
+    bootstrap.add_argument("--empty", action="store_true",
+                           help="The private search succeeded and no earlier backups exist")
+    bootstrap.add_argument("--migrate", type=Path, nargs="+", metavar="BACKUP",
+                           help="Recover older contract packages into private memory before solving")
+    learn.set_defaults(candidate=[])
     actions = subs.add_parser("memory", help="Move private tools between isolated clouds")
     operations = actions.add_subparsers(dest="operation", required=True)
     export = operations.add_parser("export", help="Export local packages as a compact index and individual objects")
@@ -21,18 +31,19 @@ def add_commands(subs):
     migrate = operations.add_parser("migrate", help="Convert earlier bundle archives or folders to private memory")
     for parser in (load, migrate):
         parser.add_argument("files", type=Path, nargs="+")
-    for parser in (inventory, auto, export, load, migrate):
+    for parser in (inventory, auto, export, load, migrate, learn):
         parser.add_argument("--store", type=Path, default=Path.home() / ".local/share/mcp-pack",
                             help="Private, trusted workspace of local drafts and verified packages")
     for parser in (inventory, auto, export):
         parser.add_argument("--candidate", type=Path, action="append", default=[],
                             help="Also consider this trusted mcp-pack contract bundle (repeatable)")
-    auto.add_argument("--reuse-only", action="store_true",
-                      help="Only recover existing tools, never create a new one or substitute a direct answer")
     auto.add_argument("task", type=Path, help="Task facts and synthetic checks (JSON)")
-    auto.add_argument("--tool", type=Path, help="Tool schemas proposed by Dot if creation is needed")
-    auto.add_argument("--contract-sha256", help="Pin returned by the draft step")
-    auto.add_argument("--input", type=Path, help="Real JSON arguments for the verified tool only")
+    for parser in (auto, learn):
+        parser.add_argument("--reuse-only", action="store_true",
+                            help="Only recover existing tools, never create a new one or substitute a direct answer")
+        parser.add_argument("--tool", type=Path, help="Tool schemas proposed by Dot if creation is needed")
+        parser.add_argument("--contract-sha256", help="Pin returned by the draft step")
+        parser.add_argument("--input", type=Path, help="Real JSON arguments for the verified tool only")
 
 
 def read(path):
@@ -259,6 +270,11 @@ def run(opt, verify_files, build_verified):
         require(re.fullmatch("[0-9a-f]{64}", pin), "invalid contract SHA-256")
         if draft.exists():
             contract.load(draft, pin)
+    # A draft pin protects the contract. It must not hide newly learned tools
+    # when a private index changes between drafting and implementation.
+    if opt.action == "learn":
+        require(pin is None or draft.exists(), "no frozen draft for the supplied pin")
+        pin = None
     local = list(packages(opt, verify_files))
     candidates = [e for e in memory.inventory(opt.store, local)
                   if (pin is None or e["contractSha256"] == pin) and compatible(task, e)]

@@ -343,9 +343,13 @@ def main():
     from authoring import autonomy
     autonomy.add_commands(subs)
     opt = parser.parse_args()
-    if opt.action in ("auto", "inventory", "memory"):
+    if opt.action in ("auto", "inventory", "memory", "learn"):
         try:
-            result = autonomy.run(opt, verify_files, build_verified)
+            if opt.action == "learn":
+                from authoring import learning
+                result = learning.run(opt, verify_files, build_verified)
+            else:
+                result = autonomy.run(opt, verify_files, build_verified)
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             result = {"ok": False, "status": "failed", "error": str(exc)}
         print(json.dumps(result, ensure_ascii=False))
