@@ -1,4 +1,6 @@
 // Cloudflare Pages advanced mode. Only production serves API requests.
+import {processor} from "./processor.mjs";
+
 const BASE = "https://mcp-pack.automators.work";
 const ADMIN = 6507438;
 const PACK = "MauricioPerera/mcp-pack";
@@ -125,6 +127,7 @@ async function handle(req,env,url){
 }
 export default {async fetch(req,env){
   const url=new URL(req.url);
+  if(url.pathname==="/mcp")return url.origin===BASE?processor(req):new Response(null,{status:404});
   if(!url.pathname.startsWith("/api/"))return env.ASSETS.fetch(req);
   try{return await handle(req,env,url)}catch(e){return e instanceof Response?e:json({error:"Servicio temporalmente no disponible. Vuelve a intentarlo."},503)}
 }};

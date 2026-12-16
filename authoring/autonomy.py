@@ -27,6 +27,9 @@ def add_commands(subs):
                         help="Start a batch with complete Library search pages from JSON (use - for stdin)")
     learn.add_argument("--batch", metavar="REFERENCE", help="Bind an LP1 or LP2 delivery to a fresh --lookup")
     learn.add_argument("--sealed", type=Path, metavar="FILE", help="Read an LP2 message only after verified reuse")
+    learn.add_argument("--file", type=Path, metavar="PATH",
+                       help="Match a CSV/TSV header or pass the original file to verified reuse")
+    learn.add_argument("--ticket", help="Require the same private lookup that opened the file picker")
     bootstrap = learn.add_mutually_exclusive_group()
     bootstrap.add_argument("--empty", action="store_true",
                            help="The private search succeeded and no earlier backups exist")
@@ -180,12 +183,13 @@ def match(task, items, pin):
 
 def call(opt, root, digest, tool, verify_files):
     sealed = getattr(opt, "sealed", None)
-    if opt.input is None and not sealed:
+    attachment = getattr(opt, "file", None)
+    if opt.input is None and not (sealed or attachment):
         return {"status": "verified"}
     if opt.action == "learn":
         # The last barrier, even when reusing a warm cache or completing a draft.
         opt.consume_lookup()
-    args = opt.open_sealed(tool["inputSchema"]) if sealed else read(opt.input)
+    args = opt.open_input(tool["inputSchema"]) if sealed or attachment else read(opt.input)
     contract.validate_value(tool["inputSchema"], args, "real input")
     verify_files(root)
     try:
@@ -193,6 +197,8 @@ def call(opt, root, digest, tool, verify_files):
     except (ValueError, OSError, TimeoutError):
         if sealed:
             raise ValueError("verified operation failed for sealed input") from None
+        if attachment:
+            raise ValueError("verified operation failed for the attachment") from None
         raise
     verify_files(root)
     return {"status": "used", "result": result}

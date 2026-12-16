@@ -5,8 +5,16 @@ No despliegues solo el directorio estático. Para preparar el árbol de salida
 desde la raíz del repositorio con Node.js 24, ejecuta el siguiente comando.
 
 ```sh
-node -e "const fs=require('node:fs');fs.cpSync('site','.work/pages',{recursive:true});fs.copyFileSync('marketplace/worker.mjs','.work/pages/_worker.js')"
+node marketplace/pages.mjs
+node --test marketplace/*.test.mjs
 ```
+
+El primer comando imprime el directorio nuevo con los archivos de `site/`
+y los módulos del Worker en `_worker.js/`. Despliega esa carpeta entera.
+El endpoint público `POST /mcp` sirve el selector de archivos del plugin.
+Solo acepta una referencia temporal de consulta al invocar la herramienta.
+El navegador entrega el adjunto al hilo de ChatGPT mediante `ui/message`.
+El selector no requiere D1, cookies, claves ni acceso a la Biblioteca.
 
 En producción, enlaza una base D1 como `MARKET`, aplica `schema.sql` y configura
 `MARKET_KEY` como secreto de Pages con 32 bytes aleatorios en Base64. No cambies

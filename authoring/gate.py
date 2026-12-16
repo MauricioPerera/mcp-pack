@@ -57,14 +57,24 @@ def identity(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, changed
 
 
-def read_payload(path, expected):
+def read_bytes(path, expected, *, header_only=False):
     changed = "input changed during the handoff"
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
-    with os.fdopen(os.open(path, flags), "rb") as stream:
+    with os.fdopen(os.open(path, flags), "rb", buffering=0) as stream:
         require(identity(os.fstat(stream.fileno())) == expected, changed)
-        raw = stream.read(MAX_DATA + 1)
+        # No buffered read-ahead into a data row when suggesting a table schema.
+        raw = stream.readline(16385) if header_only else stream.read(MAX_DATA + 1)
         require(identity(os.fstat(stream.fileno())) == expected, changed)
-    require(len(raw) == expected[2] and identity(path.lstat()) == expected, changed)
+    require(identity(path.lstat()) == expected, changed)
+    if header_only:
+        require(len(raw) <= 16384 and raw.endswith(b"\n"), "expected a single-line header up to 16 KiB")
+    else:
+        require(len(raw) == expected[2], changed)
+    return raw
+
+
+def read_payload(path, expected):
+    raw = read_bytes(path, expected)
     require(b"\0" not in raw, "expected UTF-8 text")
     data = raw.decode("utf-8-sig")
     require(data, "empty text")

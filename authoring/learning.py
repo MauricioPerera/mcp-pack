@@ -116,6 +116,11 @@ def run(opt, verify_files, build_verified):
     require(not opt.migrate or opt.task is None, "migrate backups before starting a task")
     require(not opt.lookup or not (opt.task or opt.empty or opt.migrate), "run --lookup alone before a task")
     require(opt.batch is None or opt.lookup, "--batch requires a new --lookup")
+    require(opt.ticket is None or opt.file, "--ticket requires --file")
+    if opt.file:
+        require(not (opt.sealed or mounted or opt.input or opt.empty or opt.migrate or opt.lookup or opt.tool
+                     or opt.contract_sha256) and (not opt.task or opt.reuse_only),
+                "--file requires private lookup and reuse only")
     if opt.sealed:
         require(opt.task and opt.reuse_only and not (mounted or opt.input or opt.empty or opt.contract_sha256
                                                     or opt.tool or opt.migrate), "LP2 requires a reuse-only task")
@@ -124,6 +129,9 @@ def run(opt, verify_files, build_verified):
         if opt.lookup:
             lookup.refresh(folder, opt.store, opt.lookup, opt.batch)
     state = None if mounted else lookup.current(folder, opt.store)
+    if opt.file and state:
+        from . import attachment
+        attachment.check(state, opt.ticket)
     encrypted = state and state.get("batch", "").startswith("LP2-")
     if encrypted:
         require(not (opt.empty or opt.migrate or opt.input or opt.tool or opt.contract_sha256)
@@ -132,7 +140,7 @@ def run(opt, verify_files, build_verified):
         require(encrypted, "start a fresh LP2 lookup before using --sealed")
     paths, remote = snapshots(folder)
     names = {p.name for p in paths}
-    if encrypted:
+    if encrypted or opt.file:
         opt.trusted_packages = frozenset(remote)
     info = {"ok": True, "mode": "directory" if mounted else "dot", "inbox": str(folder),
             "indexes": len(paths), "entries": len(remote)}
@@ -171,7 +179,7 @@ def run(opt, verify_files, build_verified):
     if memory.index(opt.store).keys() - remote.keys():
         return dict(info, status="needs_library", decision="defer",
                     next="Recover the missing private indexes. For older local packages, use learn --migrate.")
-    if not mounted and (opt.task or opt.lookup) and (not state or names != set(state["indexes"])):
+    if not mounted and (opt.task or opt.lookup or opt.file) and (not state or names != set(state["indexes"])):
         return dict(info, status="needs_lookup", decision="defer",
                     next="Use a clean inbox. Search the private Library and run learn --lookup - with all pages.")
     if not remote:
@@ -183,8 +191,14 @@ def run(opt, verify_files, build_verified):
 
     if mounted or (state and names == set(state["indexes"])):
         info["lookup"]["status"] = "ready"
+        if state and remote and "batch" not in state:
+            from . import attachment
+            info["lookup"]["fileTicket"] = attachment.ticket(state)
     if opt.task is None:
         local = list(autonomy.packages(opt, verify_files))
+        if opt.file:
+            require(lookup.current(folder, opt.store) == state, "renew the private lookup")
+            info["table"] = attachment.suggest(opt.file, folder, opt.store, remote)
         if state and "batch" in state and not encrypted:
             from . import gate
             require(lookup.current(folder, opt.store) == state, "renew the protected lookup")
@@ -204,7 +218,9 @@ def run(opt, verify_files, build_verified):
     opt.consume_lookup = consume_lookup
     if opt.sealed:
         from . import sealed
-        opt.open_sealed = lambda schema: sealed.consume(opt.sealed, folder, opt.store, info["lookup"], schema)
+        opt.open_input = lambda schema: sealed.consume(opt.sealed, folder, opt.store, info["lookup"], schema)
+    if opt.file:
+        opt.open_input = lambda schema: attachment.consume(opt.file, folder, opt.store, info["lookup"], schema)
     outcome = autonomy.run(opt, verify_files, build_verified)
     retrieved = []
     if outcome["status"] == "needs_objects":

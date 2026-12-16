@@ -325,6 +325,120 @@ class Learning(unittest.TestCase):
             self.lookup()
         self.assertEqual(self.learn("missing", "--empty")["status"], "needs_lookup")
 
+    def test_file_selection_requires_all_private_indexes_and_a_live_lookup(self):
+        with patch.object(gate, "read_bytes", side_effect=AssertionError("opened before lookup")):
+            path = self.root / "input.csv"
+            self.assertEqual(self.learn("--file", path)["status"], "needs_lookup")
+            pending = self.lookup(self.index)
+            self.assertNotIn("fileTicket", pending["lookup"])
+            self.assertEqual(self.learn("--file", path)["status"], "needs_library")
+            shutil.copy(self.index, self.inbox)
+            ready = self.learn()
+            token = ready["lookup"]["fileTicket"]
+            self.assertRegex(token, r"^PA1-[0-9]{10}-[0-9a-f]{32}$")
+            self.assertNotIn(ready["lookup"]["id"], token)
+            with self.assertRaisesRegex(ValueError, "expired file lookup"):
+                self.learn("--file", path, "--ticket", "xxxxx")
+            changed = self.lookup(self.index)
+            self.assertNotEqual(token, changed["lookup"]["fileTicket"])
+            with self.assertRaisesRegex(ValueError, "expired file lookup"):
+                self.learn("--file", path, "--ticket", token)
+            with patch.object(time, "time", return_value=time.time() + lookup.TTL + 1):
+                self.assertEqual(self.learn("--file", path)["status"], "needs_lookup")
+            for prefix in ("LP1-", "LP2-"):
+                reserved = self.start_protected(prefix + "0" * 32, self.index)
+                self.assertNotIn("fileTicket", reserved["lookup"])
+                with self.assertRaisesRegex(ValueError, "fresh private file lookup"):
+                    self.learn("--file", path)
+
+    def test_no_live_file_access_for_failed_or_ambiguous_checks(self):
+        self.lookup(self.index)
+        shutil.copy(self.index, self.inbox)
+        task = self.write_task()
+        flags = (task, "--reuse-only", "--file", "secret.csv")
+        with patch.object(gate, "read_bytes", side_effect=AssertionError("opened before verification")):
+            self.assertEqual(self.learn(*flags)["status"], "needs_objects")
+            shutil.copy(self.obj, self.inbox)
+            for n, status in [(0, "no_match"), (2, "ambiguous")]:
+                with patch.object(autonomy, "match", return_value=([None] * n, [])):
+                    self.assertEqual(self.learn(*flags)["status"], status)
+                    self.assertEqual(self.learn()["lookup"]["status"], "ready")
+            for extra in [("--input", "something"), ("--library", self.vault), ("--empty",),
+                          ("--sealed", "x"), ("--tool", "tool.json")]:
+                with self.assertRaises(ValueError):
+                    self.learn(*flags, *extra)
+            with self.assertRaises(ValueError):
+                self.learn(task, "--file", "secret.csv")
+
+    def test_raw_attachment_keeps_original_bytes_and_consumes_the_lookup_once(self):
+        self.lookup(self.index)
+        shutil.copy(self.index, self.inbox)
+        shutil.copy(self.obj, self.inbox)
+        task = self.write_task()
+        path = self.root / "input.csv"
+        raw = b"\xef\xbb\xbflabel,count\r\nBoston,5\r\n"
+        path.write_bytes(raw)
+        ready = self.learn()["lookup"]
+        flags = (task, "--reuse-only", "--file", path, "--ticket", ready["fileTicket"])
+
+        def run(*a, **kw):
+            self.assertIsNone(lookup.current(self.inbox, self.other))
+            self.assertEqual(kw["invocation"][1], {"text": raw.decode("utf-8-sig")})
+            return {"isError": False}
+
+        with patch.object(autonomy, "match", side_effect=lambda _, items, pin:
+                          ([(items[0], items[0]["tools"][0], {})], [])), \
+                patch.object(autonomy.accept, "run", side_effect=run) as invoked:
+            used = self.learn(*flags)
+            self.assertEqual(used["status"], "used")
+            self.assertEqual(used["lookup"]["status"], "consumed")
+            self.assertEqual(used["lookup"]["id"], ready["id"])
+            self.assertEqual(used["lookup"]["inputSha256"], memory.sha(raw))
+            self.assertEqual(used["lookup"]["inputBytes"], len(raw))
+            self.assertEqual(used["persistence"], {"status": "unchanged"})
+            self.assertEqual(self.learn(*flags)["status"], "needs_lookup")
+            invoked.assert_called_once()
+        self.assertFalse(any(b"Boston" in p.read_bytes() for p in self.other.rglob("*") if p.is_file()))
+
+    def test_header_suggestion_is_generic_and_does_not_peek_at_rows(self):
+        from authoring import attachment
+        f = self.root / "example.csv"
+        f.write_bytes("Código,Precio por pieza\r\n".encode() + b"\xffnever-decode-data\n")
+        row = {"type": "object", "required": ["codigo", "pieza"],
+               "properties": {"codigo": {"type": "string"}, "pieza": {"type": "number"}}}
+        schema = {"type": "object", "properties": {"entries": {"type": "array", "items": row}}}
+        entry = {"tools": [{"name": "sum", "inputSchema": schema}]}
+        entries = {"a": entry}
+
+        def suggest():
+            return attachment.suggest(f, self.inbox, self.other, entries)
+
+        self.assertEqual(suggest(), {"status": "candidate", "candidates": [{"packageSha256": "a", "tool": "sum"}],
+                                     "columns": 2})
+        entries["b"] = entry
+        self.assertEqual(suggest()["status"], "ambiguous")
+        for header in ["codigo", "codigo,codigo", "codigo,secret", "codigo,pieza,nope"]:
+            f.write_text(header + "\nredacted\n")
+            self.assertEqual(suggest()["status"], "no_match")
+        f.write_bytes(b'"missing closing quote\nredacted\n')
+        with self.assertRaisesRegex(ValueError, "invalid UTF-8 table header"):
+            suggest()
+
+    def test_attachment_rejects_aliases_and_bad_data_without_including_input(self):
+        from authoring import attachment
+        self.inbox.mkdir()
+        f = self.inbox / "x.csv"
+        f.write_bytes(b"col\nsecret\n")
+        with self.assertRaisesRegex(ValueError, "outside private memory"):
+            attachment.payload(f, self.inbox, self.other)
+        f = self.root / "data.json"
+        f.write_bytes(b'{"text": "hidden secret"')
+        with self.assertRaisesRegex(ValueError, "^attachment is incompatible with the verified schema$"):
+            attachment.consume(f, self.inbox, self.other,
+                               {"source": "files/search", "status": "consumed"}, {})
+        with self.assertRaisesRegex(ValueError, "not consumed"):
+            attachment.consume(f, self.inbox, self.other, {"source": "files/search", "status": "ready"}, {})
+
     def test_consumption_is_single_use_even_on_invalid_input(self):
         self.lookup(self.index)
         shutil.copy(self.index, self.inbox)
