@@ -10,6 +10,16 @@ Para empezar desde cero consulta [la skill incluida y el paquete para Dot](READM
 
 > Clona https://github.com/MauricioPerera/mcp-pack y sigue LEARN.md para [tarea].
 
+## Cuando recibes un lote protegido
+
+Si el mensaje trae `Lote protegido LP1-…`, el emisor conserva los datos. La referencia tiene 32 dígitos hexadecimales después del guion. Es un identificador de un solo lote. No contiene las filas.
+
+1. Busca `mcp-pack-memory-` en la Biblioteca privada, completa la paginación y registra la búsqueda como en el paso 1, añadiendo `--batch "$LOTE"` a `learn --lookup -`. Usa como `LOTE` la referencia completa que empieza por `LP1-`. Si la skill ya registró este lote, continúa en su carpeta.
+2. Recupera los índices de confianza solicitados. Con `learn` sin argumentos comprueba `ready`, el mismo `lookup.batch` y `lookup.receipt`. Devuelve el comprobante `RC1-…` íntegro en una sola línea y espera las filas. Si falta un índice o falla la búsqueda, detente. En esta modalidad necesitas una memoria no vacía.
+3. Al recibir las filas en este hilo, mantén el mismo directorio, HOME y `lookup.id`. Reanuda en el paso 2 con ejemplos sintéticos. Comprueba que el uso real consume la consulta. Si la sesión o la consulta caduca antes de recibir los datos, solicita otra referencia.
+
+[Preparar y verificar el lote desde el equipo del emisor](docs/LOTE-PROTEGIDO.md).
+
 ## 1. Recupera el inventario
 
 Trabaja en un directorio privado temporal de Linux AMD64 o ARM64 con glibc y permiso de ejecución. Usa la misma carpeta de trabajo y el mismo HOME durante la sesión. Ejecuta los comandos desde el directorio que contiene el clon `mcp-pack`.

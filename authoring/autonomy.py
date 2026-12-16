@@ -14,6 +14,9 @@ from .contract import require
 def add_commands(subs):
     inventory = subs.add_parser("inventory", help="Inspect trusted local MCPs without running them")
     auto = subs.add_parser("auto", help="Decide, test, build or reuse a local MCP for a task")
+    gate = subs.add_parser("gate", help="Hold a batch locally until the recipient proves access to private memory")
+    gate.add_argument("--library", type=Path, required=True, help="Trusted sender-side index directory")
+    gate.add_argument("--data", type=Path, required=True, help="UTF-8 file held only by the sender")
     learn = subs.add_parser("learn", help="Discover, solve and retain verified tools across private sessions")
     learn.add_argument("task", type=Path, nargs="?", help="Task facts and synthetic checks. Omit to sync or inspect.")
     access = learn.add_mutually_exclusive_group()
@@ -21,6 +24,7 @@ def add_commands(subs):
                         help="Read and write a trusted mounted directory instead of requesting transfers from Dot")
     access.add_argument("--lookup", type=Path, metavar="FILE",
                         help="Start a batch with complete Library search pages from JSON (use - for stdin)")
+    learn.add_argument("--batch", metavar="LP1-...", help="Bind a protected delivery to a fresh --lookup")
     bootstrap = learn.add_mutually_exclusive_group()
     bootstrap.add_argument("--empty", action="store_true",
                            help="The private search succeeded and no earlier backups exist")

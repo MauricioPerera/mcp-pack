@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import sys
 import tempfile
@@ -13,6 +14,7 @@ from .contract import require
 
 TTL = 30 * 60
 LIMIT = 8 << 20
+BATCH = re.compile(r"LP1-[0-9a-f]{32}")
 
 
 def valid_name(name):
@@ -59,7 +61,7 @@ def scope(folder, store):
     return memory.sha(os.fsencode(folder.resolve()) + b"\0" + os.fsencode(store.resolve()))
 
 
-def refresh(folder, store, source):
+def refresh(folder, store, source, batch=None):
     path = folder / ".lookup-v1.json"
     # An unsuccessful refresh must never leave the preceding grant active.
     require(not path.is_symlink(), "linked lookup state")
@@ -68,6 +70,10 @@ def refresh(folder, store, source):
     count, names = parse(raw)
     state = dict(id=secrets.token_hex(16), issued=int(time.time()), scope=scope(folder, store),
                  pages=count, indexes=names)
+    if batch is not None:
+        require(BATCH.fullmatch(batch), "invalid protected batch")
+        require(names, "a protected batch requires at least one private index")
+        state["batch"] = batch
     with tempfile.TemporaryDirectory(dir=folder) as work:
         tmp = Path(work) / "lookup"
         with tmp.open("xb") as f:
@@ -80,8 +86,11 @@ def current(folder, store):
     if not path.is_symlink() and not path.exists():
         return None
     state = contract.loads(memory.read(path, LIMIT))
-    contract.fields(state, {"id", "issued", "scope", "pages", "indexes"}, set(), "lookup")
-    require(isinstance(state["id"], str) and len(state["id"]) == 32
+    contract.fields(state, {"id", "issued", "scope", "pages", "indexes"}, {"batch"}, "lookup")
+    if "batch" in state:
+        require(isinstance(state["batch"], str) and BATCH.fullmatch(state["batch"]) and state["indexes"],
+                "invalid protected batch")
+    require(isinstance(state["id"], str) and re.fullmatch("[0-9a-f]{32}", state["id"])
             and type(state["issued"]) is int and type(state["pages"]) is int and state["pages"] > 0
             and isinstance(state["indexes"], list) and all(map(valid_name, state["indexes"])),
             "invalid lookup state")

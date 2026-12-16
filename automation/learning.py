@@ -37,6 +37,51 @@ def private_page(names):
                            warnings=[], next_cursor=None, results=[dict(surface="library", name=n) for n in names]))
 
 
+def handoff(root, vault, cloud, previous, latest):
+    """The sending process receives the private path. The recipient gets only a challenge."""
+    private = root / "held.json"
+    put(private, {"units": 25})
+    command = ["sh", PROJECT / "mcp-pack", "gate", "--library", vault, "--data", private]
+    denied = subprocess.run(command, cwd=root, input="ready\n", capture_output=True, text=True, timeout=30)
+    assert denied.returncode == 1 and "units" not in denied.stdout and private.name not in denied.stdout
+    assert json.loads(denied.stdout.splitlines()[-1])["status"] == "failed"
+    with subprocess.Popen(command, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True) as sender:
+        try:
+            first = json.loads(sender.stdout.readline())
+            assert set(first) == {"status", "batch", "expiresIn"} and first["status"] == "sealed"
+            batch = first["batch"]
+            pending = cloud.run("--lookup", "-", "--batch", batch,
+                                stdin=private_page([latest.name, previous.name]))
+            assert pending["lookup"]["batch"] == batch and "receipt" not in pending["lookup"]
+            shutil.copy(previous, cloud.inbox)
+            partial = cloud.run("unread.json", "--empty", "--input", "not-yet-created.json")
+            assert partial["status"] == "needs_library" and partial["missingIndexes"] == [latest.name]
+            assert "receipt" not in partial["lookup"] and not cloud.store.exists()
+            shutil.copy(latest, cloud.inbox)
+            initial = cloud.run()
+            assert initial["expectedIndexes"] == 2 and initial["missingIndexes"] == []
+            assert initial["status"] == "ready" and initial["indexes"] == 2 and initial["entries"] == 2
+            assert len(initial["memory"]) == 2 and not initial["packages"]
+            proof = initial["lookup"]
+            assert proof["batch"] == batch and proof["id"] == pending["lookup"]["id"]
+            output, errors = sender.communicate(proof["receipt"] + "\n", timeout=30)
+            assert sender.returncode == 0 and not errors
+            released = json.loads(output)
+            assert released["status"] == "released" and released["batch"] == batch
+            assert released["lookupId"] == proof["id"] and released["snapshotSha256"] == proof["snapshotSha256"]
+            assert released["data"] == private.read_text()
+        finally:
+            if sender.poll() is None:
+                sender.kill()
+    replay = subprocess.run(command, cwd=root, input=proof["receipt"] + "\n", capture_output=True,
+                            text=True, timeout=30)
+    assert replay.returncode == 1 and "units" not in replay.stdout
+    print("PASS protected handoff: withheld before full lookup, valid receipt released once, replay rejected",
+          flush=True)
+    return released
+
+
 class Cloud:
     def __init__(self, root, name, *, bootstrap_learn=False, indexes=()):
         # Bootstrap the repository skill from a different cwd without network access.
@@ -182,15 +227,7 @@ def main():
         c = Cloud(root, "third cloud", bootstrap_learn=True, indexes=(previous.name, latest.name))
         assert len(c.run()["missingIndexes"]) == 2
         before = {p.name: sha(p) for p in vault.iterdir()}
-        shutil.copy(previous, c.inbox)
-        partial = c.run("unread.json", "--empty", "--input", "not-yet-created.json")
-        assert partial["status"] == "needs_library" and partial["missingIndexes"] == [latest.name]
-        assert not c.store.exists()
-        shutil.copy(latest, c.inbox)
-        initial = c.run()
-        assert initial["expectedIndexes"] == 2 and initial["missingIndexes"] == []
-        assert initial["status"] == "ready" and initial["indexes"] == 2 and initial["entries"] == 2
-        assert len(initial["memory"]) == 2 and not initial["packages"]
+        released = handoff(root, vault, c, previous, latest)
         put(c.cwd / "task.json", task("Count the boxes.", [(6, 1), (18, 3), (30, 5)]))
         request = c.run("task.json", "--reuse-only")
         assert request["status"] == "needs_objects" and len(request["objects"]) == 2
@@ -207,7 +244,10 @@ def main():
             verified = c.run("task.json", "--reuse-only")
             assert verified["status"] == "verified" and "result" not in verified
             assert verified["objectSha256"] in {sha(vault / name) for name in request["objects"]}
-            put(c.cwd / "unseen.json", {"units": 25})
+            if first is whole:
+                assert verified["lookup"]["id"] == released["lookupId"]
+                assert verified["lookup"]["batch"] == released["batch"]
+            (c.cwd / "unseen.json").write_text(released["data"])
             used = c.run("task.json", "--reuse-only", "--input", "unseen.json")
             assert used["status"] == "used" and used["result"]["structuredContent"] == {"boxes": expected}
             assert verified["lookup"]["status"] == "ready" and used["lookup"]["status"] == "consumed"

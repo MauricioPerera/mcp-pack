@@ -4,6 +4,7 @@ from contextlib import chdir
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -49,6 +50,153 @@ class Learning(unittest.TestCase):
         path = self.root / "search.json"
         path.write_text(json.dumps(self.page(*files) if pages is None else pages))
         return self.learn("--lookup", path)
+
+    def start_protected(self, batch, *files):
+        path = self.root / "pages.json"
+        path.write_text(json.dumps(self.page(*files)))
+        return self.learn("--lookup", path, "--batch", batch)
+
+    def test_protected_input_is_not_read_until_a_different_workspace_proves_the_indexes(self):
+        from authoring import gate
+        shutil.copy(self.index, self.vault)
+        data = self.root / "do-not-send.csv"
+        data.write_bytes(b"Never show this in the challenge\n")
+        with patch.object(gate, "read_payload", wraps=gate.read_payload) as read:
+            sender = gate.Sender(self.vault, data)
+            self.assertNotIn(data.name, json.dumps(sender.challenge()))
+            self.assertNotIn("Never show", json.dumps(sender.challenge()))
+            started = self.start_protected(sender.batch, self.index)
+            self.assertEqual(started["status"], "needs_library")
+            self.assertNotIn("receipt", started["lookup"])
+            read.assert_not_called()
+            shutil.copy(self.index, self.inbox)
+            proof = self.learn()["lookup"]
+            self.assertEqual((proof["status"], proof["batch"]), ("ready", sender.batch))
+            read.assert_not_called()
+            result = sender.release(proof["receipt"])
+            self.assertEqual(result["data"], data.read_text())
+            self.assertEqual(result["lookupId"], proof["id"])
+            self.assertEqual(result["snapshotSha256"], proof["snapshotSha256"])
+            with self.assertRaisesRegex(ValueError, "closed"):
+                sender.release(proof["receipt"])
+            read.assert_called_once()
+
+    def test_closed_on_guess_replay_incomplete_or_changed_memory(self):
+        from authoring import gate
+        extra = Path(memory.save(self.store, [memory.identify(self.fixture("extra"), pack.verify_files)])["index"])
+        for p in (extra, self.index):
+            shutil.copy(p, self.vault)
+        data = self.root / "private.csv"
+        data.write_bytes(b"sensitive")
+        with patch.object(gate, "read_payload", side_effect=AssertionError("opened the data")):
+            first = gate.Sender(self.vault, data)
+            self.start_protected(first.batch, self.index)
+            shutil.copy(self.index, self.inbox)
+            with self.assertRaisesRegex(ValueError, "receipt"):
+                first.release(self.learn()["lookup"]["receipt"])
+            valid = gate.Sender(self.vault, data)
+            self.start_protected(valid.batch, extra, self.index)
+            shutil.copy(extra, self.inbox)
+            proof = self.learn()["lookup"]
+            for response in ("", "ready", "RC1-" + proof["id"] + "-" + proof["snapshotSha256"],
+                             proof["receipt"], proof["receipt"] + " extra"):
+                with self.assertRaises(ValueError):
+                    gate.Sender(self.vault, data).release(response)
+            (self.vault / extra.name).unlink()
+            with self.assertRaisesRegex(ValueError, "changed"):
+                valid.release(proof["receipt"])
+
+    def test_empty_forged_and_expired_batches_cannot_release(self):
+        from authoring import gate
+        data = self.root / "private.csv"
+        data.write_bytes(b"sensitive")
+        with self.assertRaisesRegex(ValueError, "index"):
+            gate.Sender(self.vault, data)
+        shutil.copy(self.index, self.vault)
+        with patch.object(time, "monotonic", return_value=0):
+            sender = gate.Sender(self.vault, data)
+        for invalid in ("LP1-", "LP1-" + "g" * 32, sender.batch + "/x", "X" + sender.batch):
+            with self.assertRaisesRegex(ValueError, "batch"):
+                self.start_protected(invalid, self.index)
+        with self.assertRaisesRegex(ValueError, "lookup"):
+            self.learn("--batch", sender.batch)
+        with self.assertRaisesRegex(ValueError, "index"):
+            self.start_protected(sender.batch)
+        self.start_protected(sender.batch, self.index)
+        shutil.copy(self.index, self.inbox)
+        receipt = self.learn()["lookup"]["receipt"]
+        with patch.object(time, "monotonic", return_value=lookup.TTL), patch.object(gate, "read_payload") as read:
+            with self.assertRaisesRegex(ValueError, "expired"):
+                sender.release(receipt)
+            read.assert_not_called()
+
+    def test_proof_does_not_accept_public_hashes_or_another_lookup_id(self):
+        from authoring import gate
+        shutil.copy(self.index, self.vault)
+        data = self.root / "private.csv"
+        data.write_bytes(b"private records")
+        with patch.object(gate, "read_payload", side_effect=AssertionError("premature data access")):
+            for kind in ("names", "index", "id", "file"):
+                host = gate.Sender(self.vault, data)
+                self.start_protected(host.batch, self.index)
+                shutil.copy(self.index, self.inbox)
+                verified = self.learn()["lookup"]
+                identifier = verified["id"]
+                if kind in ("names", "index"):
+                    digest = verified["snapshotSha256"] if kind == "names" else memory.file_sha(self.index)
+                    fake = gate.tag(bytes.fromhex(digest), host.batch, identifier)
+                    response = f"RC1-{identifier}-{fake}"
+                elif kind == "id":
+                    response = verified["receipt"].replace(identifier, "f" * 32)
+                else:
+                    response = verified["receipt"]
+                    data.write_bytes(b"different inputs")
+                with self.assertRaises(ValueError):
+                    host.release(response)
+
+    def test_sender_rejects_input_aliases_and_closed_batches_before_payload_access(self):
+        from authoring import gate
+        shutil.copy(self.index, self.vault)
+        with self.assertRaisesRegex(ValueError, "outside"):
+            gate.Sender(self.vault, self.vault / self.index.name)
+        data = self.root / "local.txt"
+        data.write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "nonempty"):
+            gate.Sender(self.vault, data)
+        data.write_bytes(b"abc")
+        sender = gate.Sender(self.vault, data)
+        self.start_protected(sender.batch, self.index)
+        shutil.copy(self.index, self.inbox)
+        proof = self.learn()["lookup"]
+        with patch.object(gate, "read_payload", side_effect=AssertionError("unexpected release")):
+            with self.assertRaisesRegex(ValueError, "invalid receipt"):
+                sender.release("")
+            with self.assertRaisesRegex(ValueError, "closed"):
+                sender.release(proof["receipt"])
+
+    def test_receipt_is_not_issued_from_stale_or_consumed_state(self):
+        batch = "LP1-" + "1" * 32
+        self.start_protected(batch, self.index)
+        shutil.copy(self.index, self.inbox)
+        state = lookup.current(self.inbox, self.other)
+        with patch.object(time, "time", return_value=state["issued"] + lookup.TTL):
+            self.assertNotIn("lookup", self.learn())
+        lookup.claim(self.inbox, self.other, state)
+        self.assertNotIn("lookup", self.learn())
+
+    @unittest.skipUnless(shutil.which("node"), "Node required for WebCrypto cross-check only")
+    def test_offline_html_and_cli_share_receipts_and_never_open_rejected_files(self):
+        extra = Path(memory.save(self.store, [memory.identify(self.fixture("second"), pack.verify_files)])["index"])
+        files = sorted([extra, self.index], reverse=True)
+        batch = "LP1-0123456789abcdef0123456789abcdef"
+        self.start_protected(batch, *files)
+        for p in files:
+            shutil.copy(p, self.inbox)
+        proof = self.learn()["lookup"]
+        case = dict(indexes=[dict(name=p.name, text=p.read_bytes().decode()) for p in files],
+                    batch=batch, receipt=proof["receipt"], snapshot=proof["snapshotSha256"], id=proof["id"])
+        script = Path(__file__).resolve().parent / "automation" / "gate.mjs"
+        subprocess.run(["node", script], input=json.dumps(case).encode(), check=True, timeout=20)
 
     def test_no_task_with_only_a_warm_cache_a_list_of_names_or_an_empty_claim(self):
         self.inbox.mkdir()

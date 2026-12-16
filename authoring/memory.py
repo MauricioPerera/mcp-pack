@@ -97,6 +97,7 @@ def parse_index(path, entries):
             for schema in ("inputSchema", "outputSchema"):
                 contract.check_schema(tool[schema], key + "." + schema)
         merge(entries, entry)
+    return raw
 
 
 def index(store):

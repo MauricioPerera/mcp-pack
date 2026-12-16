@@ -115,10 +115,11 @@ def run(opt, verify_files, build_verified):
             "supply a task to run a tool")
     require(not opt.migrate or opt.task is None, "migrate backups before starting a task")
     require(not opt.lookup or not (opt.task or opt.empty or opt.migrate), "run --lookup alone before a task")
+    require(opt.batch is None or opt.lookup, "--batch requires a new --lookup")
     if not mounted:
         folder.mkdir(mode=0o700, exist_ok=True)
         if opt.lookup:
-            lookup.refresh(folder, opt.store, opt.lookup)
+            lookup.refresh(folder, opt.store, opt.lookup, opt.batch)
     state = None if mounted else lookup.current(folder, opt.store)
     paths, remote = snapshots(folder)
     names = {p.name for p in paths}
@@ -129,6 +130,8 @@ def run(opt, verify_files, build_verified):
     expected = set() if mounted else expected_indexes(folder)
     if state or mounted:
         info["lookup"] = lookup.proof(state, state["indexes"] if state else names)
+    if state and "batch" in state:
+        info["lookup"]["batch"] = state["batch"]
     if state:
         expected.update(state["indexes"])
     if expected:
@@ -171,6 +174,10 @@ def run(opt, verify_files, build_verified):
         info["lookup"]["status"] = "ready"
     if opt.task is None:
         local = list(autonomy.packages(opt, verify_files))
+        if state and "batch" in state:
+            from . import gate
+            require(lookup.current(folder, opt.store) == state, "renew the protected lookup")
+            info["lookup"]["receipt"] = gate.receipt(folder, info["lookup"], state["batch"])
         return dict(info, status="ready", packages=local, memory=list(memory.inventory(opt.store, local)))
 
     def consume_lookup():

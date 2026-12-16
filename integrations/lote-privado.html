@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Lote protegido · MCP Pack</title>
+<style>
+*{box-sizing:border-box}
+:root{font:16px/1.5 system-ui,sans-serif;color:#171e38;background:#f8f8f4;--blue:#354eff;--line:#d4d9e7}
+body{max-width:970px;margin:auto;padding:0 24px 48px}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid var(--line);padding:22px 0;font-weight:750;letter-spacing:-.04em;font-size:20px}
+.brand{display:flex;align-items:center;gap:8px}
+.eyebrow,small{font:600 12px/1.55 ui-monospace,monospace;letter-spacing:.04em;color:#465173}
+.eyebrow{color:var(--blue);text-transform:uppercase}
+h1,h2,p{margin:0}
+h1{font-size:clamp(34px,5vw,50px);letter-spacing:-.06em;line-height:1.12;margin:30px 0 12px}
+h2{font-size:22px;letter-spacing:-.035em}
+p{max-width:68ch;color:#465173}
+strong{color:#171e38}
+section{margin-top:22px;border:1px solid var(--line);background:white;padding:clamp(18px,4vw,32px);border-radius:18px;box-shadow:0 3px #18234206}
+.step{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.step span{display:grid;place-items:center;border-radius:50%;width:32px;height:32px;flex:none;background:#ecefff}
+label{display:block;font-size:15px;font-weight:680;margin:16px 0 6px}
+input,textarea{min-width:0;width:100%;border:1px solid #b9c1d8;border-radius:8px;padding:11px;color:inherit;background:#fafbff;font:14px/1.5 ui-monospace,monospace}
+input[type=file]{font:14px system-ui,sans-serif;padding:8px}
+input::file-selector-button{padding:7px 10px;margin-right:12px;font:inherit;color:#22399d;border:0;border-radius:5px;background:#e9edff;cursor:pointer}
+textarea{resize:vertical;display:block}
+button{font:650 15px/1.4 system-ui,sans-serif;padding:12px 19px;border:0;background:var(--blue);color:white;border-radius:9px;cursor:pointer}
+button.secondary{background:#ecefff;color:#2339ac}
+button:hover{filter:brightness(.94)}
+button:disabled{opacity:.58;cursor:default}
+:focus-visible{outline:3px solid #3148ff;outline-offset:3px}
+details{margin-top:10px}
+summary{color:#263ec6;cursor:pointer;font-weight:600;font-size:14px}
+.actions{margin-top:20px;border-top:1px solid #e2e6f0;padding-top:18px}
+#status{font-size:14px;font-weight:650;letter-spacing:0;background:#e6ebff;color:#2039b4;border-radius:20px;padding:6px 13px}
+#alert{color:#a01f26;font-weight:600;margin-top:12px}
+#alert:empty{display:none}
+#names{font:12px/1.6 ui-monospace,monospace;margin:10px 0 0;color:#394564;overflow-wrap:anywhere;padding-left:18px}
+#summary{display:block;color:#465173;overflow-wrap:anywhere;padding-top:12px}
+#batch{font-size:15px;color:#2039b4;font-weight:700}
+#proof{margin-top:20px}
+footer{margin:22px 0 0;font-size:14px;color:#465173}
+@media(max-width:560px){body{padding:0 14px 24px}button{width:100%}h2{font-size:19px}.row{gap:10px}}
+</style>
+<header>
+  <div class="brand"><svg width="32" height="32" viewBox="-3 -2 46 46" aria-hidden="true"><path fill="#354eff" d="M20 1 38 11 20 21 2 11ZM2 15l18 10 18-10v7L20 32 2 22Zm0 11 18 10 18-10v5L20 41 2 31Z"/></svg>MCP Pack</div>
+  <span id="status" role="status">Archivo cerrado</span>
+</header>
+<main>
+<h1>Lote protegido</h1>
+<p>Entrega los datos en dos pasos. Dot recibe una referencia y devuelve un comprobante. Esta página solo abre tu archivo si el comprobante coincide con tu memoria privada.</p>
+<noscript>Activa JavaScript para usar el emisor local.</noscript>
+<section id="setup">
+  <div class="step"><span class="eyebrow">01</span><h2>Prepara el lote en tu equipo</h2></div>
+  <p>Usa un equipo y una carpeta a los que Dot no tenga acceso. Todo se procesa en esta pestaña.</p>
+  <label for="indices">Índices de tu Biblioteca</label>
+  <input type="file" multiple id="indices" accept=".json">
+  <small>Elige todos los archivos mcp-pack-memory-*.json de confianza. Puedes añadirlos por separado.</small>
+  <details id="manual">
+    <summary>Añadir un índice desde la vista previa</summary>
+    <label for="filename">Nombre completo del índice</label>
+    <input id="filename" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="mcp-pack-memory-….json">
+    <label for="indexText">Contenido original del índice</label>
+    <textarea id="indexText" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+    <div class="row" style="margin-top:10px"><button id="add" class="secondary">Añadir índice</button></div>
+  </details>
+  <ul id="names" aria-live="polite"></ul>
+  <label for="data">Archivo que quieres entregar</label>
+  <input id="data" type="file" accept=".csv,.json,.txt,.tsv">
+  <small>Texto UTF-8 de hasta 8 MiB. Seleccionarlo solo registra sus metadatos.</small>
+  <div class="row actions"><button class="secondary reset">Empezar de nuevo</button><button id="issue" disabled>Generar referencia →</button></div>
+</section>
+<section id="challenge" hidden>
+  <div class="step"><span class="eyebrow">02</span><h2>Envía la referencia a Dot</h2></div>
+  <p>En un hilo nuevo, describe la tarea y añade esta línea. <strong>Reserva las filas y el archivo.</strong> Comprueba que la actividad del hilo muestre la búsqueda de Biblioteca de este lote.</p>
+  <label for="batch">Línea para el mensaje</label>
+  <textarea id="batch" readonly rows="2" spellcheck="false"></textarea>
+  <div class="row" style="margin-top:10px"><small id="time"></small><button class="secondary" data-copy="batch">Copiar referencia</button></div>
+  <div id="proof">
+    <label for="receipt">Comprobante devuelto por Dot</label>
+    <textarea id="receipt" rows="2" placeholder="RC1-…" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+    <small>Solo hay un intento. Si el comprobante falla o caduca, genera otra referencia.</small>
+    <div class="row actions"><button class="secondary reset">Cancelar lote</button><button id="verify" disabled>Comprobar y abrir →</button></div>
+  </div>
+</section>
+<section id="opened" hidden>
+  <div class="step"><span class="eyebrow">03</span><h2>Entrega las filas en el mismo hilo</h2></div>
+  <p>El comprobante coincide. Revisa el contenido y comparte solo lo necesario. Nada se envía automáticamente.</p>
+  <label for="rows">Datos del lote</label>
+  <textarea id="rows" autocomplete="off" readonly rows="8" spellcheck="false"></textarea>
+  <small id="summary"></small>
+  <div class="row actions"><button class="secondary reset">Cerrar lote</button><button data-copy="rows">Copiar datos</button></div>
+</section>
+<p id="alert" role="alert"></p>
+<button id="again" class="secondary reset" hidden>Preparar otro lote</button>
+<footer>El comprobante demuestra acceso al contenido de los índices seleccionados. Una copia anterior idéntica también sirve. Para confirmar que la consulta es nueva, revisa la actividad de Biblioteca en el hilo antes de abrir el lote. Cierra la pestaña al terminar.</footer>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const encode = text => new TextEncoder().encode(text);
+const decode = raw => new TextDecoder("utf-8", {fatal:true}).decode(raw);
+const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
+const hash = bytes => crypto.subtle.digest("SHA-256", bytes);
+const check = (ok, message) => { if (!ok) throw new Error(message) };
+const indexes = new Map();
+const deadline = 30 * 60 * 1000;
+let phase = "setup", pending = 0, invalid = false, held, key, batch, snapshot, start, wall, timer;
+function controls() {
+  const busy = !!pending || phase !== "setup";
+  for (const id of ["indices", "add", "filename", "indexText", "data"]) $(id).disabled = busy;
+  $("issue").disabled = busy || invalid || !indexes.size || !$("data").files.length;
+  $("verify").disabled = phase !== "waiting" || !$("receipt").value.trim();
+}
+function expired() {
+  return performance.now() - start >= deadline || Date.now() - wall >= deadline || Date.now() < wall;
+}
+function closeBatch(message) {
+  phase = "closed";
+  clearTimeout(timer);
+  held = key = undefined;
+  indexes.clear();
+  $("receipt").value = $("rows").value = "";
+  $("status").textContent = "Lote cerrado";
+  $("alert").textContent = message;
+  $("challenge").hidden = $("setup").hidden = $("opened").hidden = true;
+  $("again").hidden = false;
+  controls();
+}
+async function addIndex(name, raw, pasted) {
+  check(/^mcp-pack-memory-[0-9a-f]{64}\.json$/.test(name), "Se necesita el nombre original completo.");
+  check(raw.length && raw.length <= 16 * 1024 * 1024, "Tamaño de índice inválido.");
+  const matches = async bytes => name === "mcp-pack-memory-" + hex(await hash(bytes)) + ".json";
+  // Some Library previews omit the trailing LF. Accept only the exact digest.
+  if (!(await matches(raw))) {
+    check(pasted, "La huella del índice no coincide.");
+    const withLF = new Uint8Array(raw.length + 1);
+    withLF.set(raw); withLF[raw.length] = 10;
+    check(await matches(withLF), "El contenido difiere del índice original. Usa el archivo descargado.");
+    raw = withLF;
+  }
+  const value = JSON.parse(decode(raw));
+  const keys = ["packageSha256","contractSha256","implementationSha256","objectSha256"];
+  check(value.format === "mcp-pack/memory-v1" && Array.isArray(value.packages) && value.packages.length &&
+    value.packages.every(p => keys.every(k => typeof p[k] === "string" && /^[a-f0-9]{64}$/.test(p[k])) &&
+        typeof p.purpose === "string" && Array.isArray(p.tools) && p.tools.length), "Índice de memoria inválido.");
+  indexes.set(name, raw);
+}
+async function register(files) {
+  if (pending || phase !== "setup") return;
+  pending++; controls();
+  $("alert").textContent = "";
+  try {
+    if (files) {
+      for (const file of files) {
+        check(file.size <= 16 * 1024 * 1024 && /^mcp-pack-memory-[0-9a-f]{64}\.json$/.test(file.name),
+              "Selecciona solo índices originales mcp-pack-memory-*.json.");
+        await addIndex(file.name, new Uint8Array(await file.arrayBuffer()), false);
+      }
+    } else {
+      await addIndex($("filename").value.trim(), encode($("indexText").value), true);
+    }
+    $("indices").value = $("filename").value = $("indexText").value = "";
+    $("names").replaceChildren(...Array.from(indexes.keys()).sort().map(name => {
+      const li = document.createElement("li");
+      li.textContent = "✓ " + name;
+      return li;
+    }));
+  } catch (e) {
+    invalid = true;
+    $("alert").textContent = (e.constructor === Error ? e.message : "No se pudo validar el índice.") +
+      " Vuelve a empezar con todos los índices correctos.";
+  } finally {
+    pending--; controls();
+  }
+}
+async function issue() {
+  if (phase !== "setup" || pending || invalid || !indexes.size || !$("data").files.length) return;
+  phase = "issuing"; controls();
+  try {
+    held = $("data").files[0];
+    check(held.size && held.size <= 8 * 1024 * 1024, "Elige un archivo de 1 byte a 8 MiB.");
+    const names = Array.from(indexes.keys()).sort();
+    check(!names.includes(held.name), "El archivo de datos debe estar separado de los índices.");
+    const domain = encode("mcp-pack/private-index/v1\0");
+    const material = new Uint8Array(names.reduce((n, name) => n + 8 + indexes.get(name).length, domain.length));
+    material.set(domain);
+    let offset = domain.length;
+    for (const name of names) {
+      const raw = indexes.get(name);
+      new DataView(material.buffer).setBigUint64(offset, BigInt(raw.length));
+      material.set(raw, offset + 8);
+      offset += raw.length + 8;
+    }
+    key = await crypto.subtle.importKey("raw", await hash(material),
+      {name:"HMAC", hash:"SHA-256"}, false, ["verify"]);
+    material.fill(0); indexes.clear();
+    snapshot = hex(await hash(encode(names.join("\n"))));
+    batch = "LP1-" + hex(crypto.getRandomValues(new Uint8Array(16)));
+    wall = Date.now(); start = performance.now();
+    $("batch").value = "Lote protegido " + batch;
+    $("time").textContent = names.length + (names.length === 1 ? " índice" : " índices") +
+      " · Caduca a las " + new Date(wall + deadline).toLocaleTimeString("es-MX");
+    $("status").textContent = "En espera del comprobante";
+    $("setup").hidden = true;
+    $("challenge").hidden = false;
+    $("alert").textContent = "";
+    phase = "waiting"; controls();
+    timer = setTimeout(() => closeBatch("La referencia caducó. Vuelve a empezar."), deadline);
+    $("batch").focus();
+  } catch (e) { closeBatch(e.constructor === Error ? e.message : "No se pudo preparar el lote.") }
+}
+async function verify() {
+  if (phase !== "waiting") return;
+  phase = "checking"; controls();
+  const deny = "Comprobante inválido o caducado. El archivo sigue cerrado.";
+  try {
+    const match = /^RC1-([0-9a-f]{32})-([0-9a-f]{64})$/.exec($("receipt").value.trim());
+    check(match && !expired(), deny);
+    const tag = Uint8Array.from(match[2].match(/../g), pair => parseInt(pair, 16));
+    const ok = await crypto.subtle.verify("HMAC", key, tag, encode(batch + "\n" + match[1]));
+    key = undefined;
+    check(ok && !expired() && phase === "checking", deny);
+    const data = decode(await held.arrayBuffer());
+    check(data && !data.includes("\0") && !expired() && phase === "checking", deny);
+    clearTimeout(timer);
+    phase = "opened";
+    held = undefined;
+    $("receipt").value = $("data").value = "";
+    $("summary").textContent = "Consulta " + match[1] + " · SHA-256 del inventario " + snapshot;
+    $("rows").value = data;
+    $("status").textContent = "Comprobante válido";
+    $("challenge").hidden = true;
+    $("opened").hidden = false;
+    $("alert").textContent = "";
+    $("rows").focus();
+  } catch (e) { closeBatch(e.constructor === Error ? e.message : "No se pudo abrir el archivo UTF-8 seleccionado.") }
+}
+$("indices").onchange = event => register(Array.from(event.target.files));
+$("add").onclick = () => register();
+$("data").onchange = $("receipt").oninput = controls;
+$("issue").onclick = issue;
+$("verify").onclick = verify;
+for (const button of document.querySelectorAll("[data-copy]")) {
+  button.onclick = async () => {
+    const field = $(button.dataset.copy);
+    try {
+      await navigator.clipboard.writeText(field.value);
+      $("alert").textContent = "";
+      const text = button.textContent;
+      button.textContent = "Copiado";
+      setTimeout(() => {button.textContent = text}, 1600);
+    } catch {
+      field.focus(); field.select();
+      $("alert").textContent = "Copia la selección con Ctrl+C o ⌘C.";
+    }
+  };
+}
+function forget() {
+  for (const field of document.querySelectorAll("input, textarea")) field.value = "";
+  held = key = undefined;
+  indexes.clear();
+}
+for (const button of document.querySelectorAll(".reset")) button.onclick = () => { forget(); location.reload() };
+window.addEventListener("pagehide", forget);
+window.addEventListener("pageshow", event => { if (event.persisted) location.reload() });
+forget(); controls();
+if (!window.crypto?.subtle) closeBatch("Usa un navegador moderno y abre el archivo localmente.");
+</script>
+</html>

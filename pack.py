@@ -343,9 +343,12 @@ def main():
     from authoring import autonomy
     autonomy.add_commands(subs)
     opt = parser.parse_args()
-    if opt.action in ("auto", "inventory", "memory", "learn"):
+    if opt.action in ("auto", "inventory", "memory", "learn", "gate"):
         try:
-            if opt.action == "learn":
+            if opt.action == "gate":
+                from authoring import gate
+                result = gate.run(opt)
+            elif opt.action == "learn":
                 from authoring import learning
                 result = learning.run(opt, verify_files, build_verified)
             else:

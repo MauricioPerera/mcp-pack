@@ -14,7 +14,7 @@ Hay dos entradas al sistema. El convertidor prepara servidores ya existentes par
 | [Selección](../authoring/autonomy.py) y [memoria](../authoring/learning.py) | Comparan ejemplos con herramientas de confianza y coordinan la recuperación y el guardado. Dot transporta los archivos de su Biblioteca. |
 | [Publicador](../marketplace/worker.mjs) e [indexador](../automation/catalog.py) | El primero prepara el repositorio del autor. El segundo verifica publicaciones y compone el catálogo web. |
 
-La versión del generador es `mcp-pack/0.4.0`. El [plugin de Dot](../integrations/plugin.json) tiene versión `1.1.0`. El contrato de autoría se identifica como `mcp-pack/v1` y el índice privado como `mcp-pack/memory-v1`. Cada paquete declara su propio generador y origen. Actualizar el convertidor no cambia los paquetes publicados ni las [copias de plugins ya importadas](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt).
+La versión del generador es `mcp-pack/0.4.0`. La versión del [plugin de Dot](../integrations/plugin.json) se indica en su manifiesto. El contrato de autoría se identifica como `mcp-pack/v1` y el índice privado como `mcp-pack/memory-v1`. Cada paquete declara su propio generador y origen. Actualizar el convertidor no cambia los paquetes publicados ni las [copias de plugins ya importadas](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt).
 
 ## Distribución y ejecución
 
@@ -143,6 +143,19 @@ La [memoria de herramientas](../authoring/memory.py) admite paquetes Python de a
 4. **Reanudar.** Una transferencia pendiente tiene prioridad sobre la siguiente tarea. `needs_save` o `saved` pueden referirse a una operación anterior. Si una llamada válida termina con `persistence.status` igual a `failed`, conserva el resultado, corrige el almacenamiento y reintenta `learn` con `persistence.retry`, sin volver a enviar la tarea ni los datos.
 
 El proceso puede salir con código 1 y conservar una respuesta válida si falla el guardado. Hay que leer el JSON además del código de salida. Con `--library RUTA` el propio kit usa un directorio persistente de confianza separado de `--store`. En el modo de Dot, una copia local en la bandeja no acredita una transferencia remota.
+
+### Entrega de lotes protegidos
+
+El [emisor independiente](LOTE-PROTEGIDO.md) mantiene el archivo fuera de la cuenta y del sistema de archivos del receptor. La [consola](../authoring/gate.py) y el [HTML local](../integrations/lote-privado.html) solo consultan los metadatos del archivo al preparar el lote. Se admite texto UTF-8 de hasta 8 MiB.
+
+1. El emisor genera `LP1-` y 16 bytes aleatorios en hexadecimal minúsculo. Conserva el estado en ese proceso o pestaña durante 30 minutos.
+2. `learn --lookup - --batch LP1-…` liga la referencia a la consulta nueva. Exige uno o más índices. Al reunir exactamente los archivos esperados, `learn` devuelve `lookup.receipt`. El formato es `RC1-<id>-<etiqueta>`. El identificador tiene 32 caracteres y la etiqueta 64, en hexadecimal minúsculo.
+3. Ambos extremos ordenan por nombre los índices únicos. La clave es SHA-256 del prefijo ASCII `mcp-pack/private-index/v1` seguido de un byte cero y de cada índice precedido de su longitud de ocho bytes sin signo en orden de red. Se usan los bytes originales, incluido el salto de línea final. La etiqueta es HMAC-SHA-256 de la referencia completa, un LF y el identificador en ASCII. La huella de los nombres unidos por LF sirve para auditoría.
+4. El emisor acepta un único intento. Comprueba la etiqueta y el plazo antes de leer el archivo. La consola revalida también los índices y los metadatos del archivo. El navegador mantiene la selección original. Tras entregar el texto, el cliente conserva en el mismo hilo la relación entre referencia e identificador hasta consumir la consulta.
+
+Este protocolo presupone que solo las partes autorizadas tienen el contenido de los índices. Carece de una firma del proveedor que acredite cuándo se recuperaron. El emisor contrasta la actividad del hilo antes de autorizar la entrega. Quedan fuera del alcance los datos ya compartidos y el control general del cliente después de entregar las filas.
+
+[Pruebas de rechazo](../test_learning.py) · [Interoperabilidad con WebCrypto](../automation/gate.mjs) · [Flujo aislado en Linux](../automation/learning.py).
 
 ## Publicación y actualizaciones
 
