@@ -3,15 +3,15 @@
 set -eu
 umask 077
 usage() {
-    echo "Usage: sh scripts/prepare.sh [--lookup [LP1-...] | --learn [INDEX_NAME ...]]" >&2
+    echo "Usage: sh scripts/prepare.sh [--lookup [LP1-...|LP2-...] | --learn [INDEX_NAME ...]]" >&2
     exit 2
 }
 learn=no
 if [ "${1-}" = "--lookup" ]; then
     [ "$#" -le 2 ] || usage
     if [ "$#" -eq 2 ]; then
-        nonce=${2#LP1-}
-        [ "$2" = "LP1-$nonce" ] && [ "${#nonce}" -eq 32 ] || usage
+        case "$2" in LP1-*|LP2-*) nonce=${2#????} ;; *) usage ;; esac
+        [ "${#nonce}" -eq 32 ] || usage
         case "$nonce" in *[!0123456789abcdef]*) usage ;; esac
     fi
     learn=lookup
@@ -42,7 +42,7 @@ if [ -n "$repo" ]; then
     ln -s "$repo" "$work/mcp-pack"
 else
     # A standalone installation must not execute another project's copy from $PWD.
-    rev=f9359e09d900019af095614e87a6120801e6bad8
+    rev=3e0746964c5b5f16787307e2796f0e1f4bec2594
     git init -q "$work/mcp-pack"
     GIT_TERMINAL_PROMPT=0 git -C "$work/mcp-pack" fetch -q --depth=1 --no-tags \
         https://github.com/MauricioPerera/mcp-pack.git "$rev" </dev/null
@@ -55,6 +55,7 @@ test -f "$work/mcp-pack/LEARN.md"
 test -f "$work/mcp-pack/authoring/learning.py"
 test -f "$work/mcp-pack/authoring/lookup.py"
 test -f "$work/mcp-pack/authoring/gate.py"
+test -f "$work/mcp-pack/authoring/sealed.py"
 (cd "$work/mcp-pack/portable" && sha256sum --strict --quiet -c SHA256SUMS)
 if [ "$learn" = lookup ]; then
     cd "$work"

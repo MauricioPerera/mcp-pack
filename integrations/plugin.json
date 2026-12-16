@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "mcp-pack",
-  "version": "1.7.0",
-  "description": "Abre lotes protegidos LP1 y devuelve su comprobante antes de recibir los datos. Consulta la Biblioteca privada y prueba las operaciones con ejemplos sintéticos. Si hace falta una operación nueva, la crea y verifica su guardado.",
+  "version": "1.8.0",
+  "description": "Procesa lotes cifrados LP2 tras consultar la Biblioteca privada y verificar la operación. Admite referencias LP1 con comprobante. Para otras tareas recurrentes recupera o crea herramientas y verifica su guardado.",
   "author": {
     "name": "Mauricio Perera"
   },

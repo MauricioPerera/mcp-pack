@@ -96,6 +96,7 @@ class Cloud:
             # Initialization must never assume an empty private library.
             for flags in (["--empty"], ["--lookup", "--empty"], ["--learn", "--empty"], ["--learn", "../invalid.json"],
                           ["--lookup", "LP1-" + "g" * 32], ["--lookup", "LP1-123"],
+                          ["--lookup", "LP2-" + "0" * 32 + ".extra"], ["--lookup", "LP3-" + "a" * 32],
                           ["--lookup", "LP1-" + "f" * 32, "--empty"],
                           ["--learn", "mcp-pack-memory-" + "x" * 64 + ".json"]):
                 rejected = subprocess.run(["sh", PREPARE, *flags], text=True, cwd=session,
@@ -201,12 +202,12 @@ def encrypted_delivery(root, vault):
         cwd=root, timeout=30))
     assert packet["status"] == "sealed" and packet["batch"].startswith("LP2-")
     assert not any(item in packet["message"] for item in ('"units"', path.name))
-    d = Cloud(root, "fourth cloud")
-    args = ("task.json", "--reuse-only", "--sealed", "encrypted.txt")
-    assert d.run(*args)["status"] == "needs_lookup"
     indexes = sorted(vault.glob("mcp-pack-memory-*.json"))
-    state = d.run("--lookup", "-", "--batch", packet["batch"], stdin=private_page(p.name for p in indexes))
-    assert state["status"] == "needs_library"
+    d = Cloud(root, "fourth cloud", bootstrap_learn=True,
+              indexes=tuple(p.name for p in indexes), batch=packet["batch"])
+    args = ("task.json", "--reuse-only", "--sealed", "encrypted.txt")
+    state = d.run(*args)
+    assert state["status"] == "needs_library" and state["lookup"]["batch"] == packet["batch"]
     for index in indexes:
         shutil.copy(index, d.inbox)
     ready = d.run()

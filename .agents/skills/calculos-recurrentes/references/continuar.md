@@ -4,9 +4,19 @@
 
 Si falta buscar `mcp-pack-memory-` en la Biblioteca privada, completa primero ese paso. Respeta los permisos de acceso y el almacenamiento privado autorizado.
 
-1. En Linux AMD64 o ARM64 con glibc ejecuta `sh scripts/prepare.sh --lookup` (para un lote protegido, añade la referencia `LP1-…` como segundo argumento) desde la skill, con el JSON de `structuredContent` de la búsqueda por stdin. Si el lector entrega el script como texto, cópialo íntegro en una carpeta privada. En el repositorio usa [el original de procesar-datos](../../procesar-datos/scripts/prepare.sh). Si la nube está desconectada usa el gestor autorizado.
+1. En Linux AMD64 o ARM64 con glibc ejecuta `sh scripts/prepare.sh --lookup` (para un lote protegido, añade la referencia `LP1-…` o `LP2-…` hasta el primer punto como segundo argumento) desde la skill, con el JSON de `structuredContent` de la búsqueda por stdin. Si el lector entrega el script como texto, cópialo íntegro en una carpeta privada. En el repositorio usa [el original de procesar-datos](../../procesar-datos/scripts/prepare.sh). Si la nube está desconectada usa el gestor autorizado.
 2. Conserva los campos reales `api_tool_source`, `external_connectors_accessed`, `warnings`, `next_cursor` y `results` con `surface` y `name` de cada índice. Para múltiples páginas, pasa el array ordenado y añade a cada página posterior el campo `cursor` con el `next_cursor` de la anterior.
 3. Desde la carpeta padre de `inbox`, con el mismo HOME, lee `mcp-pack/LEARN.md`. Con `needs_library`, recupera los índices de confianza de `missingIndexes` en `inbox` por ID. Ejecuta `sh mcp-pack/mcp-pack learn`. Comprueba `ready` y lee `memory` y `packages`. Solo si la búsqueda terminó sin índices ni respaldos usa `--empty` en selección y creación. Con `needs_lookup` repite la búsqueda y regístrala con `learn --lookup -`. Fuera de Dot usa `--library RUTA` con un directorio privado de confianza.
+
+## Lote protegido LP2
+
+Con «Lote protegido LP2-…» usa en el paso 1 solo la referencia hasta el primer punto, con 32 dígitos después de `LP2-`. Si ya preparaste la carpeta sin referencia, registra las mismas páginas mediante `sh mcp-pack/mcp-pack learn --lookup - --batch "$LOTE"`, con la referencia en `LOTE`. Completa los índices y revisa el esquema de la operación compatible.
+
+1. El archivo adjunto o la línea completa desde `LP2-`, incluidos los puntos y el texto cifrado, es `lote.txt`. Si está en el mensaje, cópiala literalmente en una línea de un archivo privado sin agregar comillas ni formato. Evita transcribir un adjunto. No solicites datos en claro.
+2. En este turno, sigue la verificación sintética de abajo hasta obtener `verified` con `--reuse-only` y una única operación. Elige los casos según la tarea y el esquema. No necesitas ver las filas. Si faltan objetos, recupera los solicitados y repite la verificación.
+3. Sustituye la llamada con entrada real por `sh mcp-pack/mcp-pack learn tarea.json --reuse-only --sealed lote.txt`. El kit adapta el archivo y lo entrega a la operación. Usa el resultado de `used` con la misma consulta en `consumed`. Indica el total solicitado y una breve evidencia con el nombre y el número de pruebas. Conserva `lookup.envelopeSha256` para contrastar la entrega.
+
+Si falta el entorno, intenta conectarlo con el gestor autorizado. Si persiste un bloqueo, detente y comunica el paso exacto. Evita imprimir el contenido descifrado, crear otra herramienta o calcular por fuera del flujo.
 
 ## Lote protegido LP1
 
