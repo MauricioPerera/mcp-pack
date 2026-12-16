@@ -37,6 +37,8 @@ Para distinguir una reutilización de un cálculo nuevo, comprueba qué paquete 
 
 En un hilo de Dot con nube Linux, adjunta un único CSV y envíalo sin texto. Si no había otra tarea pendiente, Dot puede iniciar **Procesar archivo** desde el adjunto. Si la cabecera y la finalidad identifican una operación previa, Dot la prueba con ejemplos nuevos y devuelve el resultado. El usuario no tiene que seleccionar índices ni cifrar la tabla. Cuando falte una coincidencia clara se le pregunta qué resultado busca.
 
+El archivo se identifica por el adjunto de ese mensaje, aunque otra tabla tenga el mismo nombre. Se admiten herramientas que reciben listas de registros y herramientas que leen el CSV como texto cuando sus ejemplos guardados permiten comprobar la compatibilidad. Ante una discrepancia de identidad o de contenido el proceso se detiene.
+
 Para separar la consulta de la entrega, inicia **Procesar archivo** y espera a que el kit valide la memoria. Los clientes con la vista integrada permiten pulsar **Elegir archivo**. En el resto se usa el clip del mismo hilo. El botón de la ficha general de ChatGPT prepara el mensaje en un chat nuevo que puede tener herramientas diferentes de las de Dot.
 
 Dot decide qué skill abrir. Si el cliente necesita una indicación, se puede elegir **MCP Pack · Procesar archivo** con `@`. El adjunto nativo está disponible para el chat desde el envío. Para trabajo con requisitos de confidencialidad adicionales se conservan las modalidades de entrega protegida.

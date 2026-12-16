@@ -66,6 +66,7 @@ def refresh(folder, store, source, batch=None):
     # An unsuccessful refresh must never leave the preceding grant active.
     require(not path.is_symlink(), "linked lookup state")
     path.unlink(missing_ok=True)
+    (folder / ".attachment-v1").unlink(missing_ok=True)
     raw = sys.stdin.buffer.read(LIMIT + 1) if source == Path("-") else memory.read(source, LIMIT)
     count, names = parse(raw)
     state = dict(id=secrets.token_hex(16), issued=int(time.time()), scope=scope(folder, store),

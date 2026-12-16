@@ -29,7 +29,10 @@ def add_commands(subs):
     learn.add_argument("--sealed", type=Path, metavar="FILE", help="Read an LP2 message only after verified reuse")
     learn.add_argument("--file", type=Path, metavar="PATH",
                        help="Match a CSV/TSV header or pass the original file to verified reuse")
-    learn.add_argument("--ticket", help="Require the same private lookup that opened the file picker")
+    delivery = learn.add_mutually_exclusive_group()
+    delivery.add_argument("--ticket", help="Require the same private lookup that opened the file picker")
+    delivery.add_argument("--attachment", type=Path, metavar="FILE",
+                          help="Bind a native upload to the current message and Library transfer metadata")
     bootstrap = learn.add_mutually_exclusive_group()
     bootstrap.add_argument("--empty", action="store_true",
                            help="The private search succeeded and no earlier backups exist")
@@ -266,7 +269,7 @@ def create(opt, task, draft, info, verify_files, build_verified):
                 implementationSha256=implementation, **outcome)
 
 
-def run(opt, verify_files, build_verified):
+def run(opt, verify_files, build_verified, *, task=None):
     opt.store = opt.store.absolute()
     if opt.action == "memory":
         if opt.operation == "import":
@@ -283,7 +286,8 @@ def run(opt, verify_files, build_verified):
                 "memory": list(memory.inventory(opt.store, local))}
     reuse_only = getattr(opt, "reuse_only", False)
     require(not (reuse_only and opt.tool), "--reuse-only cannot create a new tool")
-    task = read(opt.task)
+    if task is None:
+        task = read(opt.task)
     early = assess(task)
     key = task_id(task)
     draft = opt.store / "drafts" / key
@@ -305,8 +309,10 @@ def run(opt, verify_files, build_verified):
         require(pin is None or draft.exists(), "no frozen draft for the supplied pin")
         pin = None
     local = list(packages(opt, verify_files))
+    allowed = getattr(opt, "trusted_packages", None)
     candidates = [e for e in memory.inventory(opt.store, local)
-                  if (pin is None or e["contractSha256"] == pin) and compatible(task, e)]
+                  if (allowed is None or e["packageSha256"] in allowed)
+                  and (pin is None or e["contractSha256"] == pin) and compatible(task, e)]
     missing = [entry["object"] for entry in candidates if not entry["available"]]
     if missing:
         return dict(info, decision="defer", status="needs_objects", objects=missing,
@@ -330,6 +336,11 @@ def run(opt, verify_files, build_verified):
 
 
 def try_reuse(task, opt, local, info, pin, verify_files):
+    # A generated probe belongs to one specific table interface. A second tool
+    # in the same package must never inherit permission to receive the upload.
+    target = getattr(opt, "table_tool", None)
+    if target is not None:
+        local = [dict(item, tools=[t for t in item["tools"] if t["name"] == target]) for item in local]
     matches, info["candidates"] = match(task, local, pin)
     if len(matches) > 1:
         return dict(info, decision="defer", status="ambiguous", reason="multiple_matches",

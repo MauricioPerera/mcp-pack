@@ -15,7 +15,7 @@ from zipfile import ZipFile
 
 import pack
 import test_memory
-from authoring import autonomy, gate, learning, lookup, memory, project, sealed
+from authoring import attachment, autonomy, gate, learning, lookup, memory, project, sealed, table_probes
 
 
 class DotPlugin(unittest.TestCase):
@@ -81,6 +81,13 @@ class Learning(unittest.TestCase):
         path = self.root / "pages.json"
         path.write_text(json.dumps(self.page(*files)))
         return self.learn("--lookup", path, "--batch", batch)
+
+    def native(self, path, **extra):
+        receipt = self.root / "receipt.json"
+        info = dict(message_file_id="file_messageA", file_id="file_messageA",
+                    size_bytes=path.stat().st_size, workspace_sha256=memory.file_sha(path))
+        receipt.write_text(json.dumps(dict(info, **extra)))
+        return "--file", path, "--attachment", receipt
 
     def test_protected_input_is_not_read_until_a_different_workspace_proves_the_indexes(self):
         shutil.copy(self.index, self.vault)
@@ -380,7 +387,9 @@ class Learning(unittest.TestCase):
         self.lookup(self.index)
         shutil.copy(self.index, self.inbox)
         task = self.write_task()
-        flags = (task, "--reuse-only", "--file", "secret.csv")
+        path = self.root / "secret.csv"
+        path.write_bytes(b"field\nsensitive\n")
+        flags = (task, "--reuse-only", *self.native(path))
         with patch.object(gate, "read_bytes", side_effect=AssertionError("opened before verification")):
             self.assertEqual(self.learn(*flags)["status"], "needs_objects")
             shutil.copy(self.obj, self.inbox)
@@ -426,7 +435,6 @@ class Learning(unittest.TestCase):
         self.assertFalse(any(b"Boston" in p.read_bytes() for p in self.other.rglob("*") if p.is_file()))
 
     def test_header_suggestion_is_generic_and_does_not_peek_at_rows(self):
-        from authoring import attachment
         f = self.root / "example.csv"
         f.write_bytes("Código,Precio por pieza\r\n".encode() + b"\xffnever-decode-data\n")
         row = {"type": "object", "required": ["codigo", "pieza"],
@@ -436,7 +444,9 @@ class Learning(unittest.TestCase):
         entries = {"a": entry}
 
         def suggest():
-            return attachment.suggest(f, self.inbox, self.other, entries)
+            table, synthetic = attachment.suggest(f, self.inbox, self.other, entries)
+            self.assertIsNone(synthetic)
+            return table
 
         self.assertEqual(suggest(), {"status": "candidate", "candidates": [{"packageSha256": "a", "tool": "sum"}],
                                      "columns": 2})
@@ -450,7 +460,6 @@ class Learning(unittest.TestCase):
             suggest()
 
     def test_attachment_rejects_aliases_and_bad_data_without_including_input(self):
-        from authoring import attachment
         self.inbox.mkdir()
         f = self.inbox / "x.csv"
         f.write_bytes(b"col\nsecret\n")
@@ -463,6 +472,150 @@ class Learning(unittest.TestCase):
                                {"source": "files/search", "status": "consumed"}, {})
         with self.assertRaisesRegex(ValueError, "not consumed"):
             attachment.consume(f, self.inbox, self.other, {"source": "files/search", "status": "ready"}, {})
+
+    def test_same_name_never_authorizes_a_different_transfer(self):
+        self.lookup(self.index)
+        shutil.copy(self.index, self.inbox)
+        current = self.root / "data.csv"
+        stale = self.vault / current.name
+        current.write_bytes(b"label,count\nnew,9\n")
+        stale.write_bytes(b"label,count\nold,1\n")
+        with patch.object(gate, "read_bytes", side_effect=AssertionError("premature read")):
+            with self.assertRaisesRegex(ValueError, "current-message"):
+                self.learn("--file", stale)
+            with self.assertRaisesRegex(ValueError, "separate the transfer"):
+                self.learn("--file", current, "--attachment", current)
+            for change in ({"file_id": "file_messageB"}, {"size_bytes": 1}, {"size_bytes": True},
+                           {"workspace_sha256": "a"}, {"message_file_id": None}, {"extra": True}):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    self.learn(*self.native(current, **change))
+        flags = self.native(current)
+        result = self.learn(*flags)
+        self.assertEqual(result["status"], "needs_objects")
+        self.assertNotIn("file_message", json.dumps(result))
+        self.assertNotIn("file_message", (self.inbox / ".attachment-v1").read_text())
+        with self.assertRaisesRegex(ValueError, "changed since"):
+            self.learn("--file", stale, *flags[-2:])
+        with self.assertRaisesRegex(ValueError, "changed since"):
+            self.learn(*self.native(current, file_id="file_messageB", message_file_id="file_messageB"))
+        with self.assertRaisesRegex(ValueError, "changed since"):
+            self.learn("--file", current, "--ticket", result["lookup"]["fileTicket"])
+        self.lookup(self.index)
+        self.assertEqual(self.learn(*self.native(stale))["status"], "needs_objects")
+
+    def test_wrong_digest_or_changed_bytes_cannot_reach_real_invocation(self):
+        self.lookup(self.index)
+        shutil.copy(self.index, self.inbox)
+        shutil.copy(self.obj, self.inbox)
+        path = self.root / "input.csv"
+        path.write_bytes(b"label,count\nX,5\n")
+        task = self.write_task()
+        with patch.object(autonomy, "match", side_effect=lambda _, items, pin:
+                          ([(items[0], items[0]["tools"][0], {})], [])), \
+                patch.object(autonomy.accept, "run", side_effect=AssertionError("received mismatched upload")):
+            flags = self.native(path, workspace_sha256=memory.sha(b"label,count\nX,4\n"))
+            with self.assertRaisesRegex(ValueError, "SHA-256 differs"):
+                self.learn(task, "--reuse-only", *flags)
+            self.assertEqual(self.learn(*flags)["status"], "needs_lookup")
+            self.lookup(self.index)
+            flags = self.native(path)
+            self.assertEqual(self.learn(*flags)["table"]["status"], "no_match")
+            path.write_bytes(b"label,count\nX,32\n")
+            with self.assertRaisesRegex(ValueError, "size differs"):
+                self.learn(task, "--reuse-only", *flags)
+
+    def test_text_examples_require_positive_distinct_tables_and_preserve_results(self):
+        tool = self.entry["tools"][0]
+        def case(value, positive=True):
+            row = dict(tool=tool["name"], input={"text": value})
+            return dict(row, expected={"text": "out"}) if positive else dict(row, expected_error={})
+
+        a, b = "Name,Amount\nA,4\n", 'Name,Amount\n"B, C",9\n'
+        def probes(*cases, names=("Name", "Amount"), delim=","):
+            return table_probes.probes({"acceptance_tests": list(cases)}, tool, "text", names, delim)
+
+        for bad in (case(b, False), case(a), case("Name,Amount\n"), case("Name,Amount\nx\n"),
+                    case('"Name",Amount\r\nA,4\r\n'), case(b.replace("Amount", "Other")),
+                    case("Name,Amount\n\"unfinished,1\n"), case("anything")):
+            self.assertFalse(probes(case(a), bad))
+        self.assertFalse(probes(case(a), case(b), names=("Amount", "Name")))
+        self.assertFalse(probes(case(a), case(b), delim="\t"))
+        self.assertFalse(probes(case("X,X\n1,2\n"), case("X,X\n3,4\n"), names=("X", "X")))
+        self.assertFalse(probes(case("X\n1\n"), case("X\n3\n"), names=("X",)))
+        fresh = probes(case(a), case(b))
+        self.assertEqual(len(fresh), 2)
+        self.assertTrue(all(p["input"]["text"] not in (a, b) and p["expected"] == {"text": "out"}
+                            for p in fresh))
+        self.assertIn('"B, C"', fresh[1]["input"]["text"])
+        self.assertEqual(len(probes(case("X\tY\n1\t2\n"), case("X\tY\n3\t4\n"),
+                                    names=("X", "Y"), delim="\t")), 2)
+
+    def test_text_and_structured_matches_compete_without_exposing_rows(self):
+        f = self.root / "db.csv"
+        f.write_bytes(b"name,count\n\xffnot valid rows\n")
+        entry = self.entry
+        package = entry["packageSha256"]
+        row = {"type": "object", "properties": {"name": {"type": "string"}, "count": {"type": "integer"}}}
+        schema = {"properties": {"records": {"type": "array", "items": row}}}
+        entries = {package: entry, "other": {"tools": [{"name": "total", "inputSchema": schema}]}}
+        facts, task = attachment.suggest(f, self.inbox, self.other, entries)
+        self.assertEqual(facts["status"], "needs_objects")
+        self.assertIsNone(task)
+        examples = [{"tool": "echo", "input": {"text": "name,count\nX," + i + "\n"},
+                     "expected": {"text": i}} for i in ("1", "2")]
+        with patch.object(table_probes, "document", return_value={"acceptance_tests": examples}):
+            facts, task = attachment.suggest(f, self.inbox, self.other, entries)
+            self.assertEqual(facts["status"], "ambiguous")
+            self.assertIsNone(task)
+            del entries["other"]
+            facts, task = attachment.suggest(f, self.inbox, self.other, entries)
+            self.assertEqual(facts["status"], "candidate")
+            self.assertEqual(facts["candidates"][0]["evidence"], "text_table")
+            self.assertNotIn("name,count", json.dumps(facts))
+            self.assertIsNone(autonomy.assess(task))
+
+    def test_candidate_object_and_contract_are_pinned_before_header_matching(self):
+        memory.import_files(self.other, [self.index, self.obj])
+        self.assertEqual(table_probes.document(self.entry, self.other)["tools"], self.entry["tools"])
+        with self.assertRaisesRegex(ValueError, "contract fingerprint"):
+            table_probes.document(dict(self.entry, contractSha256="0" * 64), self.other)
+        (self.other / "memory" / self.obj.name).write_bytes(b"bad")
+        with self.assertRaisesRegex(ValueError, "object fingerprint"):
+            table_probes.document(self.entry, self.other)
+
+    def test_false_positive_text_header_fails_behavior_before_data_access(self):
+        self.lookup(self.index)
+        shutil.copy(self.index, self.inbox)
+        shutil.copy(self.obj, self.inbox)
+        path = self.root / "small.csv"
+        path.write_bytes(b"key,value\n\xffnever-read-this\n")
+        cases = [{"tool": "echo", "input": {"text": "key,value\nx," + n + "\n"},
+                  "expected": {"text": n}} for n in ("3", "5")]
+        calls = []
+
+        def header_only(source, identity, *, header_only=False):
+            self.assertTrue(header_only)
+            return b"key,value\n"
+
+        def reject(*args, **kwargs):
+            self.assertNotIn("invocation", kwargs)
+            checks = kwargs.get("checks", [])
+            calls.append(len(checks))
+            if checks:
+                raise autonomy.accept.FailedCases({"failed": len(checks)})
+            return {"ok": True}
+
+        with patch.object(table_probes, "document", return_value={"acceptance_tests": cases}), \
+                patch.object(gate, "read_bytes", side_effect=header_only), \
+                patch.object(autonomy.accept, "run", side_effect=reject):
+            result = self.learn("--reuse-only", *self.native(path))
+        self.assertEqual(calls, [0, 2])
+        self.assertEqual(result["status"], "no_match")
+        self.assertEqual(result["candidates"][0]["status"], "different_behavior")
+        self.assertEqual(result["lookup"]["status"], "ready")
+        self.assertNotIn("inputSha256", result["lookup"])
+        self.assertNotIn("result", result)
+        self.assertFalse((self.other / "packages").exists())
 
     def test_consumption_is_single_use_even_on_invalid_input(self):
         self.lookup(self.index)

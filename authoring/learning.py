@@ -103,6 +103,14 @@ def transfer_result(info, persistence):
     return dict(info, status="needs_save", persistence=persistence)
 
 
+def import_requested(folder, store, names):
+    """Only import requested, content-addressed objects. Fail on a bad copy."""
+    available = [folder / name for name in names if (folder / name).exists() or (folder / name).is_symlink()]
+    if available:
+        memory.import_files(store, available)
+    return [describe(path) for path in available]
+
+
 def run(opt, verify_files, build_verified):
     """Use the same gate for access, discovery, recovery, fresh creation and read-back."""
     opt.store = opt.store.absolute()
@@ -111,12 +119,13 @@ def run(opt, verify_files, build_verified):
     require(not opt.store.is_symlink() and not folder.is_symlink(), "linked library or store")
     require(not folder.resolve().is_relative_to(opt.store.resolve())
             and not opt.store.resolve().is_relative_to(folder.resolve()), "separate the library from the local store")
-    require(opt.task is not None or not (opt.input or opt.tool or opt.contract_sha256 or opt.reuse_only),
+    require(opt.task is not None or not (opt.input or opt.tool or opt.contract_sha256
+                                         or (opt.reuse_only and not opt.file)),
             "supply a task to run a tool")
     require(not opt.migrate or opt.task is None, "migrate backups before starting a task")
     require(not opt.lookup or not (opt.task or opt.empty or opt.migrate), "run --lookup alone before a task")
     require(opt.batch is None or opt.lookup, "--batch requires a new --lookup")
-    require(opt.ticket is None or opt.file, "--ticket requires --file")
+    require((opt.ticket is None and opt.attachment is None) or opt.file, "--ticket and --attachment require --file")
     if opt.file:
         require(not (opt.sealed or mounted or opt.input or opt.empty or opt.migrate or opt.lookup or opt.tool
                      or opt.contract_sha256) and (not opt.task or opt.reuse_only),
@@ -194,16 +203,40 @@ def run(opt, verify_files, build_verified):
         if state and remote and "batch" not in state:
             from . import attachment
             info["lookup"]["fileTicket"] = attachment.ticket(state)
+    generated = None
+    retrieved = []
+    if opt.file:
+        binding = attachment.bind(opt.file, folder, opt.store, state, opt.ticket, opt.attachment)
     if opt.task is None:
         local = list(autonomy.packages(opt, verify_files))
         if opt.file:
-            require(lookup.current(folder, opt.store) == state, "renew the private lookup")
-            info["table"] = attachment.suggest(opt.file, folder, opt.store, remote)
+            def inspect_header():
+                require(lookup.current(folder, opt.store) == state, "renew the private lookup")
+                return attachment.suggest(opt.file, folder, opt.store, remote, binding=binding)
+
+            table, probes = inspect_header()
+            if table["status"] == "needs_objects":
+                retrieved = import_requested(folder, opt.store, table["objects"])
+                if retrieved:
+                    table, probes = inspect_header()
+            info["table"] = table
+            if table["status"] == "needs_objects":
+                return dict(info, status="needs_objects", decision="defer", objects=table["objects"],
+                            next="Retrieve the exact missing contracts into the inbox and repeat the same command.")
+            if opt.reuse_only:
+                if not probes:
+                    status = "needs_checks" if table["status"] == "candidate" else table["status"]
+                    return dict(info, status=status, decision="defer")
+                target, = table["candidates"]
+                opt.trusted_packages = {target["packageSha256"]}
+                opt.table_tool = target["tool"]
+                generated = probes
         if state and "batch" in state and not encrypted:
             from . import gate
             require(lookup.current(folder, opt.store) == state, "renew the protected lookup")
             info["lookup"]["receipt"] = gate.receipt(folder, info["lookup"], state["batch"])
-        return dict(info, status="ready", packages=local, memory=list(memory.inventory(opt.store, local)))
+        if generated is None:
+            return dict(info, status="ready", packages=local, memory=list(memory.inventory(opt.store, local)))
 
     def consume_lookup():
         # Selection may have executed synthetic checks. Recheck the actual files
@@ -220,17 +253,14 @@ def run(opt, verify_files, build_verified):
         from . import sealed
         opt.open_input = lambda schema: sealed.consume(opt.sealed, folder, opt.store, info["lookup"], schema)
     if opt.file:
-        opt.open_input = lambda schema: attachment.consume(opt.file, folder, opt.store, info["lookup"], schema)
-    outcome = autonomy.run(opt, verify_files, build_verified)
-    retrieved = []
+        opt.open_input = lambda schema: attachment.consume(opt.file, folder, opt.store, info["lookup"], schema,
+                                                          binding=binding)
+    outcome = autonomy.run(opt, verify_files, build_verified, task=generated)
     if outcome["status"] == "needs_objects":
-        # Exact, schema-compatible objects only. Do not read unrelated ZIPs.
-        available = [folder / name for name in outcome["objects"]
-                     if (folder / name).exists() or (folder / name).is_symlink()]
+        available = import_requested(folder, opt.store, outcome["objects"])
         if available:
-            memory.import_files(opt.store, available)
-            retrieved = [describe(path) for path in available]
-            outcome = autonomy.run(opt, verify_files, build_verified)
+            retrieved.extend(available)
+            outcome = autonomy.run(opt, verify_files, build_verified, task=generated)
         if outcome["status"] == "needs_objects":
             outcome["next"] = "Retrieve only these objects into the inbox and repeat the same learn command."
 

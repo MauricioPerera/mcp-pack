@@ -238,6 +238,13 @@ def encrypted_delivery(root, vault):
           flush=True)
 
 
+def native_flags(reader, path, *, digest=None):
+    put(reader.cwd / "attachment.json",
+        dict(message_file_id="file_current_upload", file_id="file_current_upload",
+             size_bytes=path.stat().st_size, workspace_sha256=digest or sha(path)))
+    return "--file", path.name, "--attachment", "attachment.json"
+
+
 def plain_delivery(root, vault):
     """Rehydrate in a fresh HOME, then consume exactly one original file, offline."""
     indexes = sorted(vault.glob("mcp-pack-memory-*.json"))
@@ -266,7 +273,7 @@ def plain_delivery(root, vault):
     assert result["status"] == "verified" and result["decision"] == "create"
     indexes.append(writer.transfer(result, vault, 3))
     for picker in (False, True):
-        variant = "CSV from picker" if picker else "native CSV without a ticket"
+        variant = "CSV from picker" if picker else "native CSV bound to the current message"
         reader = Cloud(root, variant, bootstrap_learn=True, indexes=tuple(p.name for p in indexes))
         assert reader.run("--file", "unread.csv")["status"] == "needs_library"
         for index in indexes:
@@ -280,10 +287,13 @@ def plain_delivery(root, vault):
         else:
             # An unprompted native attachment must not pick an unrelated saved operation.
             source.write_bytes(b"unrelated header\n\xff\n")
-            unmatched = reader.run(*args)
+            unmatched = reader.run(*native_flags(reader, source))
             assert unmatched["table"]["status"] == "no_match"
             assert unmatched["lookup"]["status"] == "ready" and "result" not in unmatched
+            ready = reader.lookup(*indexes)
         source.write_bytes(f"\ufeffAvailable units\r\n{SECRET}\r\n4\r\n".encode())
+        if not picker:
+            args = native_flags(reader, source)
         matched = reader.run(*args)
         assert matched["table"]["status"] == "candidate"
         assert matched["table"]["candidates"] == [{"tool": spec["name"], "packageSha256": result["packageSha256"]}]
@@ -303,6 +313,71 @@ def plain_delivery(root, vault):
         assert not any(str(SECRET).encode() in f.read_bytes() for f in reader.store.rglob("*") if f.is_file())
         print(f"PASS {variant}: header match, 3 indexes, 1 object, 3 + 3 checks, original bytes, no replay",
               flush=True)
+
+
+def text_delivery(root, vault):
+    """A new cloud has only the original v1 schemas. Never name a tool in the request."""
+    indexes = sorted(vault.glob("mcp-pack-memory-*.json"))
+    writer = Cloud(root, "text author")
+    writer.lookup(*indexes)
+    for index in indexes:
+        shutil.copy(index, writer.inbox)
+    tool = {"name": "summarize", "description": "Total by batch.",
+            "inputSchema": {"type": "object", "properties": {"source": {"type": "string"}},
+                            "required": ["source"], "additionalProperties": False},
+            "outputSchema": schema("total")}
+    put(writer.cwd / "schema.json", tool)
+    put(writer.cwd / "task.json", {"kind": "local", "usage": "recurring", "goal": tool["description"],
+        "checks": [{"id": "row" + str(i), "input": {"source": "item,pieces\n" + rows},
+                    "expected": {"total": n}} for i, (rows, n) in enumerate(
+                        [("A,8\n", 8), ('"B, C",3\nD,5\n', 8), ("E,1\nF,14\n", 15)])]})
+    draft = writer.run("task.json", "--tool", "schema.json")
+    assert draft["status"] == "implement"
+    (Path(draft["source"]) / "implementation.py").write_text(
+        "import csv, io\n"
+        "def call(tool, args):\n"
+        "    rows = csv.DictReader(io.StringIO(args['source'], newline=''))\n"
+        "    return {'total': sum(int(r['pieces']) for r in rows)}\n")
+    result = writer.run("task.json", "--contract-sha256", draft["contractSha256"])
+    assert result["status"] == "verified" and result["decision"] == "create"
+    indexes.append(writer.transfer(result, vault, 4))
+    before = {p.name: sha(p) for p in vault.iterdir()}
+    reader = Cloud(root, "single text field", bootstrap_learn=True, indexes=tuple(p.name for p in indexes))
+    for index in indexes:
+        shutil.copy(index, reader.inbox)
+    source = reader.cwd / "data.csv"
+    stale = reader.home / source.name
+    source.write_bytes(f'\ufeffitem,pieces\r\n"X,Y",{SECRET}\r\nZ,7\r\n'.encode())
+    stale.write_bytes(source.read_bytes().replace(b"Z,7", b"Z,8"))
+    flags = native_flags(reader, source)
+    assert "require --attachment" in reader.run("--file", source.name, fail=True)["error"]
+    need = reader.run(*flags)
+    assert need["status"] == "needs_objects" and len(need["objects"]) == 1
+    assert "changed since" in reader.run("--file", stale, *flags[-2:], fail=True)["error"]
+    shutil.copy(vault / need["objects"][0], reader.inbox)
+    table = reader.run(*flags)
+    assert table["status"] == "ready" and table["table"]["status"] == "candidate"
+    assert table["table"]["candidates"] == [dict(tool=tool["name"], packageSha256=result["packageSha256"],
+                                                 evidence="text_table", probes=3)]
+    assert not (reader.store / "packages").exists() and str(SECRET) not in json.dumps(table)
+    used = reader.run(*flags, "--reuse-only")
+    assert used["status"] == "used" and used["origin"] == "memory" and used["decision"] == "reuse"
+    assert used["acceptance"]["passed"] == used["candidates"][0]["passed"] == 3
+    assert used["packageSha256"] == result["packageSha256"] and used["persistence"]["status"] == "unchanged"
+    assert used["lookup"]["id"] == need["lookup"]["id"] and used["lookup"]["status"] == "consumed"
+    assert used["lookup"]["attachment"] == "matched_transfer" and used["lookup"]["inputSha256"] == sha(source)
+    assert used["result"]["structuredContent"] == {"total": SECRET + 7}
+    assert reader.run(*flags, "--reuse-only")["status"] == "needs_lookup"
+    reader.lookup(*indexes)
+    assert "SHA-256 differs" in reader.run(*native_flags(reader, source, digest=sha(stale)),
+                                           "--reuse-only", fail=True)["error"]
+    reader.lookup(*indexes)
+    cached = reader.run(*native_flags(reader, source), "--reuse-only")
+    assert cached["origin"] == "local" and cached["result"] == used["result"]
+    assert not any(str(SECRET).encode() in f.read_bytes() for f in reader.store.rglob("*") if f.is_file())
+    assert before == {p.name: sha(p) for p in vault.iterdir()}
+    print("PASS text CSV: current upload only, one v1 object, 3 original + 3 generated probes, "
+          "stdio reuse, same-name swaps and wrong digest rejected, no replay", flush=True)
 
 
 def main():
@@ -383,6 +458,7 @@ def main():
         encrypted_delivery(root, vault)
         assert before == {p.name: sha(p) for p in vault.iterdir()}
         plain_delivery(root, vault)
+        text_delivery(root, vault)
 
 
 if __name__ == "__main__":
