@@ -265,35 +265,44 @@ def plain_delivery(root, vault):
     result = writer.run("task.json", "--contract-sha256", draft["contractSha256"])
     assert result["status"] == "verified" and result["decision"] == "create"
     indexes.append(writer.transfer(result, vault, 3))
-    reader = Cloud(root, "file recipient", bootstrap_learn=True, indexes=tuple(p.name for p in indexes))
-    assert reader.run("--file", "unread.csv")["status"] == "needs_library"
-    for index in indexes:
-        shutil.copy(index, reader.inbox)
-    ready = reader.run()
-    assert ready["entries"] == 3 and ready["indexes"] == len(indexes)
-    ticket = ready["lookup"]["fileTicket"]
-    source = reader.cwd / "table.csv"
-    source.write_bytes(f"\ufeffAvailable units\r\n{SECRET}\r\n4\r\n".encode())
-    args = ("--file", source.name, "--ticket", ticket)
-    matched = reader.run(*args)
-    assert matched["table"]["status"] == "candidate"
-    assert matched["table"]["candidates"] == [{"tool": spec["name"], "packageSha256": result["packageSha256"]}]
-    put(reader.cwd / "task.json", request([[4, 7], [0, 0, 1], [25]]))
-    verify = ("task.json", "--reuse-only")
-    req = reader.run(*verify)
-    assert req["status"] == "needs_objects" and len(req["objects"]) == 1
-    shutil.copy(vault / req["objects"][0], reader.inbox)
-    verified = reader.run(*verify)
-    assert verified["status"] == "verified" and verified["origin"] == "memory"
-    used = reader.run(*verify, *args)
-    assert used["status"] == "used" and used["result"]["structuredContent"] == {"total": SECRET + 4}
-    assert used["lookup"]["id"] == verified["lookup"]["id"] == ready["lookup"]["id"]
-    assert used["lookup"]["inputSha256"] == sha(source) and used["lookup"]["status"] == "consumed"
-    assert used["packageSha256"] == result["packageSha256"] and used["persistence"]["status"] == "unchanged"
-    assert reader.run(*verify, *args)["status"] == "needs_lookup"
-    assert not any(str(SECRET).encode() in f.read_bytes() for f in reader.store.rglob("*") if f.is_file())
-    print("PASS plain CSV: header match, 3 indexes, 1 object, 3 + 3 checks, original bytes, no replay",
-          flush=True)
+    for picker in (False, True):
+        variant = "CSV from picker" if picker else "native CSV without a ticket"
+        reader = Cloud(root, variant, bootstrap_learn=True, indexes=tuple(p.name for p in indexes))
+        assert reader.run("--file", "unread.csv")["status"] == "needs_library"
+        for index in indexes:
+            shutil.copy(index, reader.inbox)
+        ready = reader.run()
+        assert ready["entries"] == 3 and ready["indexes"] == len(indexes)
+        source = reader.cwd / ("table.csv" if picker else "upload.CSV")
+        args = ("--file", source.name)
+        if picker:
+            args += ("--ticket", ready["lookup"]["fileTicket"])
+        else:
+            # An unprompted native attachment must not pick an unrelated saved operation.
+            source.write_bytes(b"unrelated header\n\xff\n")
+            unmatched = reader.run(*args)
+            assert unmatched["table"]["status"] == "no_match"
+            assert unmatched["lookup"]["status"] == "ready" and "result" not in unmatched
+        source.write_bytes(f"\ufeffAvailable units\r\n{SECRET}\r\n4\r\n".encode())
+        matched = reader.run(*args)
+        assert matched["table"]["status"] == "candidate"
+        assert matched["table"]["candidates"] == [{"tool": spec["name"], "packageSha256": result["packageSha256"]}]
+        put(reader.cwd / "task.json", request([[4, 7], [0, 0, 1], [25]]))
+        verify = ("task.json", "--reuse-only")
+        req = reader.run(*verify)
+        assert req["status"] == "needs_objects" and len(req["objects"]) == 1
+        shutil.copy(vault / req["objects"][0], reader.inbox)
+        verified = reader.run(*verify)
+        assert verified["status"] == "verified" and verified["origin"] == "memory"
+        used = reader.run(*verify, *args)
+        assert used["status"] == "used" and used["result"]["structuredContent"] == {"total": SECRET + 4}
+        assert used["lookup"]["id"] == verified["lookup"]["id"] == ready["lookup"]["id"]
+        assert used["lookup"]["inputSha256"] == sha(source) and used["lookup"]["status"] == "consumed"
+        assert used["packageSha256"] == result["packageSha256"] and used["persistence"]["status"] == "unchanged"
+        assert reader.run(*verify, *args)["status"] == "needs_lookup"
+        assert not any(str(SECRET).encode() in f.read_bytes() for f in reader.store.rglob("*") if f.is_file())
+        print(f"PASS {variant}: header match, 3 indexes, 1 object, 3 + 3 checks, original bytes, no replay",
+              flush=True)
 
 
 def main():

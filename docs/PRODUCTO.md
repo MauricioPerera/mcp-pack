@@ -35,11 +35,11 @@ Para distinguir una reutilización de un cálculo nuevo, comprueba qué paquete 
 
 ### Trabajar con un archivo sin instrucciones adicionales
 
-En un hilo de Dot con nube Linux, elige **MCP Pack · Procesar archivo** en el menú de menciones y adjunta el CSV o TSV sin escribir la tarea. Si la cabecera y la finalidad identifican una operación previa, Dot la prueba con ejemplos nuevos y devuelve el resultado. El usuario no tiene que seleccionar índices ni cifrar la tabla. Con varias alternativas se aclara el objetivo.
+En un hilo de Dot con nube Linux, adjunta un único CSV y envíalo sin texto. Si no había otra tarea pendiente, Dot puede iniciar **Procesar archivo** desde el adjunto. Si la cabecera y la finalidad identifican una operación previa, Dot la prueba con ejemplos nuevos y devuelve el resultado. El usuario no tiene que seleccionar índices ni cifrar la tabla. Cuando falte una coincidencia clara se le pregunta qué resultado busca.
 
 Para separar la consulta de la entrega, inicia **Procesar archivo** y espera a que el kit valide la memoria. Los clientes con la vista integrada permiten pulsar **Elegir archivo**. En el resto se usa el clip del mismo hilo. El botón de la ficha general de ChatGPT prepara el mensaje en un chat nuevo que puede tener herramientas diferentes de las de Dot.
 
-El adjunto nativo también puede activar la skill. En ese caso el archivo está disponible para el chat desde el envío. Para trabajo con requisitos de confidencialidad adicionales se conservan las modalidades de entrega protegida.
+Dot decide qué skill abrir. Si el cliente necesita una indicación, se puede elegir **MCP Pack · Procesar archivo** con `@`. El adjunto nativo está disponible para el chat desde el envío. Para trabajo con requisitos de confidencialidad adicionales se conservan las modalidades de entrega protegida.
 
 ## Quién hace qué
 

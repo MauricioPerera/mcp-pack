@@ -4,15 +4,40 @@ from contextlib import chdir
 import json
 from pathlib import Path
 import platform
+import posixpath
+import re
 import shutil
 import subprocess
 import time
 import unittest
 from unittest.mock import Mock, patch
+from zipfile import ZipFile
 
 import pack
 import test_memory
 from authoring import autonomy, gate, learning, lookup, memory, project, sealed
+
+
+class DotPlugin(unittest.TestCase):
+    def test_csv_entry_reaches_same_file_workflow_in_exported_plugin(self):
+        # Test the installed layout. A relative reference can work in the repo yet
+        # point to a file omitted from the allowlist used to build the archive.
+        archive = Path(__file__).resolve().parent / "integrations" / "mcp-pack.zip"
+        with ZipFile(archive) as z:
+            def links(path):
+                targets = re.findall(r"\]\(([^) ]+)\)", z.read(path).decode("utf-8"))
+                return {posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+                        for target in targets if target.endswith(".md")}
+
+            base = "mcp-pack/skills/"
+            route = base + "csv-adjunto-sin-texto/"
+            workflow = base + "procesar-archivo/"
+            self.assertIn(workflow + "SKILL.md", links(route + "SKILL.md"))
+            self.assertIn(workflow + "references/continuar.md", links(workflow + "SKILL.md"))
+            self.assertTrue(z.read(workflow + "references/continuar.md"))
+            self.assertTrue(z.getinfo(workflow + "scripts/prepare.sh").external_attr >> 16 & 0o100)
+            for entry in (route, workflow):
+                self.assertIn(b"allow_implicit_invocation: true", z.read(entry + "agents/openai.yaml"))
 
 
 class Learning(unittest.TestCase):

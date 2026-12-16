@@ -1,0 +1,6 @@
+interface:
+  display_name: "CSV sin texto"
+  short_description: "Reconoce un CSV enviado sin instrucciones"
+  default_prompt: "Usa $csv-adjunto-sin-texto para procesar este CSV con mi operación habitual."
+policy:
+  allow_implicit_invocation: true

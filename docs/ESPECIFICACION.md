@@ -144,7 +144,11 @@ La [memoria de herramientas](../authoring/memory.py) admite paquetes Python de a
 
 El proceso puede salir con código 1 y conservar una respuesta válida si falla el guardado. Hay que leer el JSON además del código de salida. Con `--library RUTA` el propio kit usa un directorio persistente de confianza separado de `--store`. En el modo de Dot, una copia local en la bandeja no acredita una transferencia remota.
 
-### Selector de archivo en Dot
+### Activación y selector de archivo en Dot
+
+Con un solo CSV enviado sin texto ni otra tarea en curso, la skill [csv-adjunto-sin-texto](../.agents/skills/csv-adjunto-sin-texto/SKILL.md) dirige el turno a [procesar-archivo](../.agents/skills/procesar-archivo/SKILL.md). La selección implícita está habilitada en ambas. El nombre de la primera permite identificar el caso en clientes que solo muestran los nombres de las skills al agente. Un saludo previo no cambia la intención. Se conserva cualquier consigna explícita sobre el archivo.
+
+El agente decide si activa la skill. El kit recibe el adjunto nativo con `--file` sin abrir un selector ni requerir un pase. La prueba en Dot debe registrar el envío sin texto ni mención, la consulta anterior a la lectura, la coincidencia, las pruebas y el uso del mismo paquete. La prueba sin conexión en CI cubre el recorrido del archivo con y sin pase en entornos nuevos. La elección del agente se verifica en el cliente.
 
 El [manifiesto del plugin](../integrations/plugin.json) indica `requires_local_executor: false` para habilitar el inicio en la nube. En Dot, la mención **MCP Pack · Procesar archivo** permite dirigir un adjunto al plugin en un solo envío. La ficha de ChatGPT incluye «Procesar archivo» en `defaultPrompt` y prepara el mensaje en una conversación nueva. El entorno debe permitir ejecutar el kit en Linux. Si carece de esa capacidad, una búsqueda de la Biblioteca por sí sola no constituye una verificación.
 

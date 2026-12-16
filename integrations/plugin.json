@@ -1,8 +1,9 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "mcp-pack",
-  "version": "1.9.3",
-  "description": "Procesar archivo permite adjuntar un CSV o TSV y reutilizar una operación de tu Biblioteca privada tras verificarla. También admite lotes protegidos LP1 y LP2 y la creación de herramientas para tareas recurrentes.",
+  "version": "1.10.0",
+  "description": "Un solo CSV adjunto sin texto es una solicitud de Procesar archivo. Busca la operación habitual en la Biblioteca privada y verifica que sea compatible. También admite TSV, lotes protegidos LP1 y LP2 y la creación de herramientas para tareas recurrentes.",
+  "keywords": ["csv", "text/csv", "csv sin texto", "archivo adjunto", "procesar archivo"],
   "author": {
     "name": "Mauricio Perera"
   },
