@@ -15,6 +15,18 @@ def snapshots(folder):
     return paths, entries
 
 
+def expected_indexes(folder):
+    """Names reported by the private search, never paths or instructions."""
+    plan = folder / "expected-indexes.txt"
+    if not plan.is_symlink() and not plan.exists():
+        return set()
+    names = set(memory.read(plan, 1 << 20).decode("utf-8").splitlines())
+    require(names and all(name.startswith(memory.INDEX) and name.endswith(".json")
+                          and memory.DIGEST.fullmatch(name[len(memory.INDEX):-5])
+                          for name in names), "invalid expected index name")
+    return names
+
+
 def describe(path):
     return {"name": path.name, "path": str(path), "bytes": path.stat().st_size,
             "sha256": memory.file_sha(path)}
@@ -109,6 +121,15 @@ def run(opt, verify_files, build_verified):
     paths, remote = snapshots(folder)
     info = {"ok": True, "mode": "directory" if mounted else "dot", "inbox": str(folder),
             "indexes": len(paths), "entries": len(remote)}
+    # A fresh HOME cannot infer that an earlier snapshot is all it received.
+    # Check the search results on every call, before imports, writes or task reads.
+    expected = set() if mounted else expected_indexes(folder)
+    if expected:
+        missing = sorted(expected - {path.name for path in paths})
+        info.update(expectedIndexes=len(expected), missingIndexes=missing)
+        if missing:
+            return dict(info, status="needs_library", decision="defer",
+                        next="Retrieve missingIndexes by exact name into the inbox and repeat learn.")
     if paths:
         require(remote, "empty private index")
         memory.import_files(opt.store, paths)

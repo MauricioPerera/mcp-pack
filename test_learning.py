@@ -91,6 +91,38 @@ class Learning(unittest.TestCase):
             self.assertFalse((self.other / name).exists())
         self.build.assert_not_called()
 
+    def test_search_results_pin_all_indexes_before_import_or_use(self):
+        self.inbox.mkdir()
+        latest = Path(memory.save(self.store, [memory.identify(self.fixture("another"), pack.verify_files)])["index"])
+        plan = self.inbox / "expected-indexes.txt"
+        plan.write_text(f"{latest.name}\n{self.index.name}\n{latest.name}\n")
+        shutil.copy(self.index, self.inbox)
+        pending = self.learn("unread-task", "--empty", "--input", "unread-input")
+        self.assertEqual(pending["status"], "needs_library")
+        self.assertEqual(pending["expectedIndexes"], 2)
+        self.assertEqual(pending["missingIndexes"], [latest.name])
+        self.assertFalse(self.other.exists())
+        retrieved = Path(shutil.copy(latest, self.inbox))
+        ready = self.learn()
+        self.assertEqual(ready["status"], "ready")
+        self.assertEqual(ready["missingIndexes"], [])
+        self.assertEqual(ready["entries"], 2)
+        # The same condition applies on subsequent calls, even with a warm cache.
+        retrieved.unlink()
+        self.assertEqual(self.learn("unread-task", "--reuse-only")["missingIndexes"], [latest.name])
+        self.build.assert_not_called()
+
+    def test_search_results_accept_only_exact_index_filenames(self):
+        self.inbox.mkdir()
+        plan = self.inbox / "expected-indexes.txt"
+        for line in ("", "../" + self.index.name, self.obj.name, self.index.name.upper(),
+                     self.index.name + "\n--empty", "mcp-pack-memory-not-a-sha256.json"):
+            with self.subTest(line=line):
+                plan.write_text(line)
+                with self.assertRaisesRegex(ValueError, "expected index"):
+                    self.learn("--empty")
+        self.assertFalse(self.other.exists())
+
     def test_missing_or_damaged_match_must_not_fall_back_to_creation(self):
         self.learn()
         shutil.copy(self.index, self.inbox)
