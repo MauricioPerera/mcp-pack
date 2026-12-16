@@ -1,14 +1,12 @@
 ---
 name: calculos-recurrentes
-description: "Para cualquier cálculo periódico o por lote, busca primero en la Biblioteca privada con files/search. Incluye inventarios, reposición, pedidos, turnos, saldos y conciliación, incluso con pocas filas y una fórmula sencilla. Excluye cálculos aislados y recordatorios."
+description: "Abre cualquier lote protegido LP1-… y devuelve su comprobante RC1-… aunque falten las filas. Consulta la Biblioteca antes de cada cálculo periódico, inventario, reposición, pedido, turno, saldo o conciliación por lote, incluso con una fórmula sencilla. Excluye cálculos aislados y recordatorios."
 ---
 
 # Consultar antes de calcular
 
-El ejecutable necesita una consulta nueva de Biblioteca por lote.
+1. En Dot abre `openai-library:library` y busca ahora `mcp-pack-memory-` en la Biblioteca privada. Conserva todas las páginas de `files/search` y los ID de los índices de confianza. Aprovecha la consulta si ya se hizo para este lote.
+2. Sigue [la ejecución del lote](references/continuar.md). Con «Lote protegido LP1-…» registra la búsqueda mediante `sh scripts/prepare.sh --lookup LP1-…` usando la referencia completa. Recupera los índices. Devuelve únicamente el `lookup.receipt` real de `learn` y espera los datos.
+3. Al recibir las filas reutiliza directorio, HOME y consulta de este hilo. Verifica la operación y úsala hasta `consumed` antes de dar cifras.
 
-1. Abre `openai-library:library` y ejecuta **ahora** la búsqueda de archivos en la Biblioteca privada con la consulta literal `mcp-pack-memory-`. Usa solo el prefijo. Aprovecha la búsqueda si ya se hizo para este lote.
-2. Obtén todas las páginas. Conserva `structuredContent` y los ID de los índices de confianza. Si el resultado está vacío, consérvalo igualmente.
-3. Sigue [la ejecución del lote](references/continuar.md) en este turno, desde el registro de la consulta hasta `lookup.status` igual a `consumed`.
-
-Espera a la ejecución para calcular o anunciar cifras. Si se impide el acceso o el usuario excluye la consulta, respeta el límite y explícalo. Fuera de Dot, usa el directorio privado autorizado descrito en la referencia.
+Si falta acceso, detente. Nunca anticipes las filas ni las busques en otros hilos. Respeta los límites del usuario.

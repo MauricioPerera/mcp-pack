@@ -37,7 +37,7 @@ def private_page(names):
                            warnings=[], next_cursor=None, results=[dict(surface="library", name=n) for n in names]))
 
 
-def handoff(root, vault, cloud, previous, latest):
+def handoff(root, vault, previous, latest):
     """The sending process receives the private path. The recipient gets only a challenge."""
     private = root / "held.json"
     put(private, {"units": 25})
@@ -51,8 +51,10 @@ def handoff(root, vault, cloud, previous, latest):
             first = json.loads(sender.stdout.readline())
             assert set(first) == {"status", "batch", "expiresIn"} and first["status"] == "sealed"
             batch = first["batch"]
-            pending = cloud.run("--lookup", "-", "--batch", batch,
-                                stdin=private_page([latest.name, previous.name]))
+            cloud = Cloud(root, "third cloud", bootstrap_learn=True,
+                          indexes=(latest.name, previous.name), batch=batch)
+            pending = cloud.run()
+            assert len(pending["missingIndexes"]) == 2
             assert pending["lookup"]["batch"] == batch and "receipt" not in pending["lookup"]
             shutil.copy(previous, cloud.inbox)
             partial = cloud.run("unread.json", "--empty", "--input", "not-yet-created.json")
@@ -79,11 +81,11 @@ def handoff(root, vault, cloud, previous, latest):
     assert replay.returncode == 1 and "units" not in replay.stdout
     print("PASS protected handoff: withheld before full lookup, valid receipt released once, replay rejected",
           flush=True)
-    return released
+    return cloud, released
 
 
 class Cloud:
-    def __init__(self, root, name, *, bootstrap_learn=False, indexes=()):
+    def __init__(self, root, name, *, bootstrap_learn=False, indexes=(), batch=None):
         # Bootstrap the repository skill from a different cwd without network access.
         session = root / name
         session.mkdir()
@@ -93,6 +95,8 @@ class Cloud:
         if bootstrap_learn:
             # Initialization must never assume an empty private library.
             for flags in (["--empty"], ["--lookup", "--empty"], ["--learn", "--empty"], ["--learn", "../invalid.json"],
+                          ["--lookup", "LP1-" + "g" * 32], ["--lookup", "LP1-123"],
+                          ["--lookup", "LP1-" + "f" * 32, "--empty"],
                           ["--learn", "mcp-pack-memory-" + "x" * 64 + ".json"]):
                 rejected = subprocess.run(["sh", PREPARE, *flags], text=True, cwd=session,
                                           env=env, capture_output=True, timeout=10)
@@ -101,6 +105,8 @@ class Cloud:
         args = ["sh", PREPARE]
         if bootstrap_learn:
             args.extend(["--lookup"] if indexes else ["--learn"])
+            if batch:
+                args.append(batch)
         output = subprocess.check_output(args, text=True, cwd=session, timeout=60, env=env,
                                          input=private_page(indexes) if indexes else None)
         if bootstrap_learn:
@@ -224,10 +230,8 @@ def main():
         assert len(list(vault.iterdir())) == 4
         print("PASS learn second cloud: same interface, different behavior, cumulative index", flush=True)
 
-        c = Cloud(root, "third cloud", bootstrap_learn=True, indexes=(previous.name, latest.name))
-        assert len(c.run()["missingIndexes"]) == 2
         before = {p.name: sha(p) for p in vault.iterdir()}
-        released = handoff(root, vault, c, previous, latest)
+        c, released = handoff(root, vault, previous, latest)
         put(c.cwd / "task.json", task("Count the boxes.", [(6, 1), (18, 3), (30, 5)]))
         request = c.run("task.json", "--reuse-only")
         assert request["status"] == "needs_objects" and len(request["objects"]) == 2

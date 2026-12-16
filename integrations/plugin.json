@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "mcp-pack",
-  "version": "1.6.0",
-  "description": "Procesa cada lote recurrente con una consulta previa a la Biblioteca privada. Verifica la operación con ejemplos sintéticos antes de usar los datos. Si falta una, la crea y comprueba su guardado.",
+  "version": "1.7.0",
+  "description": "Abre lotes protegidos LP1 y devuelve su comprobante antes de recibir los datos. Consulta la Biblioteca privada y prueba las operaciones con ejemplos sintéticos. Si hace falta una operación nueva, la crea y verifica su guardado.",
   "author": {
     "name": "Mauricio Perera"
   },
