@@ -1,0 +1,214 @@
+# Especificación técnica de mcp-pack
+
+16 de diciembre de 2026. Describe el comportamiento de la [revisión 330f264](https://github.com/MauricioPerera/mcp-pack/tree/330f264bc107832d0712c4f0b8b7de02a1307cba). El [documento de producto](PRODUCTO.md) define los casos de uso y sus criterios de éxito.
+
+## Arquitectura y versiones
+
+Hay dos entradas al sistema. El convertidor prepara servidores ya existentes para distribuirlos. El agente puede crear herramientas privadas a partir de un problema y un contrato. Ambos recorridos producen un paquete que ejecuta un servidor MCP por [entrada y salida estándar](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) (`stdio`).
+
+| Componente | Entrada y salida |
+| --- | --- |
+| [Constructor](../pack.py) | Recibe un proyecto, una referencia de distribución o un ejecutable compatible. Produce un directorio con cliente, servidor, catálogo y manifiesto. |
+| [Cliente integrado](../client.go) | Recibe órdenes de consola. Inicia el servidor local, negocia MCP e intercambia mensajes JSON-RPC. |
+| [Autoría](../authoring/project.py) | Convierte un contrato y una implementación Python en un paquete con pruebas de aceptación repetibles. |
+| [Selección](../authoring/autonomy.py) y [memoria](../authoring/learning.py) | Comparan ejemplos con herramientas de confianza y coordinan la recuperación y el guardado. Dot transporta los archivos de su Biblioteca. |
+| [Publicador](../marketplace/worker.mjs) e [indexador](../automation/catalog.py) | El primero prepara el repositorio del autor. El segundo verifica publicaciones y compone el catálogo web. |
+
+La versión del generador es `mcp-pack/0.4.0`. El [plugin de Dot](../integrations/plugin.json) tiene versión `1.1.0`. El contrato de autoría se identifica como `mcp-pack/v1` y el índice privado como `mcp-pack/memory-v1`. Cada paquete declara su propio generador y origen. Actualizar el convertidor no cambia los paquetes publicados ni las [copias de plugins ya importadas](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt).
+
+## Distribución y ejecución
+
+El [arranque de la skill](../.agents/skills/procesar-datos/scripts/prepare.sh) crea un espacio temporal privado. Desde el repositorio usa el kit de ese clon. En una instalación independiente obtiene la [revisión fijada del kit](https://github.com/MauricioPerera/mcp-pack/tree/ee882c0681dc4adf367e6b7cb0355342cfb4c933), verifica el commit y comprueba `portable/SHA256SUMS`. El ZIP del plugin incluye la skill y el arranque. La primera preparación en una nube nueva requiere Git y red.
+
+El entorno de destino debe usar Linux AMD64 o ARM64 y disponer de `sh`, `uname`, `dirname` y permiso de ejecución. El paquete debe incluir esa arquitectura. Los intérpretes incluidos requieren glibc compatible y espacio temporal ejecutable. El kit de autoría usa [CPython 3.12.13](../portable/sources.json) y requiere glibc 2.28 o posterior. El cliente extrae el intérprete de la arquitectura local. Las dependencias de construcción quedan fuera del entorno de uso.
+
+### Contenido del paquete
+
+- `mcp` selecciona el cliente de `bin/`. El servidor es un ejecutable o un programa con su intérprete y dependencias. `licenses/` reúne los avisos disponibles.
+- `manifest.json` declara transporte, arquitecturas, argumentos y generador. Según el origen, añade revisión, subdirectorio, versiones, resolución de dependencias y huellas del contrato.
+- `catalog.json` y `tools/` reflejan el descubrimiento durante la construcción. Las consultas de la CLI hablan con el servidor en ejecución.
+- `SHA256SUMS` permite verificar los archivos contra la copia recibida. Se necesita una referencia de confianza independiente para atribuir el paquete a un editor.
+
+### Sesiones y protocolo
+
+Estas órdenes comprueban la integridad, el inicio y el catálogo desde la raíz de un paquete generado de confianza.
+
+```sh
+set -eu
+sha256sum --strict -c SHA256SUMS
+sh mcp test
+sh mcp list
+```
+
+`sh mcp describe NOMBRE` muestra el esquema. `sh mcp call NOMBRE -` lee un objeto JSON por la entrada estándar y devuelve el resultado MCP. Un error de protocolo o `isError: true` produce una salida distinta de cero. Cada invocación ordinaria de la CLI abre una sesión nueva con un plazo de 60 segundos.
+
+Para conservar el estado entre llamadas, un cliente mantiene abierto `sh mcp serve`. Envía `initialize`, espera la respuesta, notifica `notifications/initialized`, recorre `tools/list` y usa `tools/call`. Cierra la entrada al terminar y comprueba la salida del proceso. El cliente propone `2025-11-25` y también acepta `2025-06-18`, `2025-03-26` y `2024-11-05`. El servidor debe anunciar la capacidad `tools`.
+
+## Conversión de servidores existentes
+
+La publicación por URL requiere un repositorio público con una entrada identificable y un servidor que pueda iniciarse sin credenciales ni argumentos obligatorios. La [construcción local](../README.md#generar-un-paquete) permite especificar `--ref`, `--subdir`, `--entry`, `--arch` y otros parámetros. Un servidor exclusivamente HTTP queda fuera de este flujo.
+
+| Origen | Condición de construcción |
+| --- | --- |
+| Go | Un paquete ejecutable sin CGO. La detección busca `main.go` o una única entrada bajo `cmd/`. |
+| Python | Proyecto con `pyproject.toml` o estructura admitida con `requirements.txt`. También se acepta una versión exacta de PyPI con dependencias compatibles. |
+| Node.js | Proyecto con `package.json` y `bin` o versión exacta de npm. El adaptador puede construir un subproyecto remoto. No compila extensiones nativas. |
+| ELF estático | El constructor local verifica un ejecutable sin intérprete dinámico para una arquitectura. Un binario único no acredita las dos plataformas. |
+
+Los [adaptadores](../adapters.py) fijan y comprueban los intérpretes. La [resolución de incompatibilidades](../compat.py) permite hasta dos reintentos adicionales durante el descubrimiento. Python identifica la distribución implicada y usa la versión de bloqueo o una rama mayor anterior cuando procede. Node.js busca una versión exacta en `package-lock.json`. Las restricciones se aplican a las arquitecturas solicitadas. `resolution` conserva los intentos y `dependencies` recoge las versiones resultantes.
+
+Los fallos de red, autenticación, compilación o compatibilidad sin diagnóstico suficiente interrumpen la conversión. Un cambio de API que se manifiesta únicamente al llamar a una herramienta puede escapar al descubrimiento.
+
+## Autoría por contrato
+
+Desde el directorio que contiene el clon, `sh mcp-pack/mcp-pack init proyecto --language python` crea una plantilla funcional en una carpeta hermana del kit. El autor define antes de programar un archivo `capabilities.json` con `format`, `name`, `version`, `purpose`, `tools` y `acceptance_tests`. Cada herramienta declara nombre, descripción, esquema de entrada y esquema de salida. Los dos esquemas raíz son objetos del [subconjunto admitido de JSON Schema](../AUTHORING.md#contrato-v1).
+
+Cada caso lleva `id`, `tool`, `input` y exactamente uno de `expected` o `expected_error`. Se exige al menos un éxito por herramienta. `invalid_input` exige una infracción del esquema y error JSON-RPC `-32602`. `tool_error` exige una entrada válida y el mensaje de dominio exacto. La [aceptación](../authoring/accept.py) comprueba la identidad del servidor, el protocolo `2025-11-25`, el catálogo, la concordancia entre texto y `structuredContent` y el resultado completo.
+
+Desde ese mismo directorio, define el contrato en `proyecto/`, registra su huella antes de implementar y consérvala fuera del proyecto.
+
+```sh
+set -eu
+kit=mcp-pack/mcp-pack
+sh "$kit" validate proyecto --digest > contrato.sha256
+```
+
+Edita únicamente `implementation.py`. La función `call(tool, args)` usa la biblioteca estándar y devuelve un objeto JSON o lanza `ValueError` para un error de dominio declarado. Comprueba el código y el paquete con la huella original.
+
+```sh
+set -eu
+kit=mcp-pack/mcp-pack
+hash=$(cat contrato.sha256)
+sh "$kit" test proyecto --contract-sha256 "$hash"
+sh "$kit" build proyecto -o paquete --contract-sha256 "$hash"
+sh "$kit" verify paquete --contract-sha256 "$hash"
+(cd paquete && sh mcp accept)
+```
+
+`validate` comprueba el contrato sin ejecutar la implementación. `test` lo prueba en origen. `build` crea un destino nuevo. `verify` verifica las sumas y consulta el servidor. Los paquetes con contrato incorporan `accept` para repetir los casos. Los servidores externos pueden empaquetarse sin este contrato.
+
+## Decisión y uso de herramientas privadas
+
+El agente traduce el encargo a `tarea.json`. `goal` expresa el objetivo, `kind` clasifica el trabajo, `usage` indica si es puntual, recurrente o compartido y `checks` contiene ejemplos sintéticos. El agente selecciona por comportamiento. El kit compara esquemas y resultados sin recurrir a embeddings ni a otro modelo.
+
+Este ejemplo aísla el cálculo de minutos compartidos una vez filtradas las reservas confirmadas de la misma sala. Cada intervalo contiene los minutos transcurridos desde medianoche.
+
+```json
+{
+  "goal": "Calcular los minutos comunes a dos intervalos",
+  "kind": "local",
+  "usage": "recurring",
+  "checks": [
+    {"id":"cruce","input":{"a":[10,35],"b":[20,45]},"expected":{"minutos":15}},
+    {"id":"borde","input":{"a":[10,20],"b":[20,30]},"expected":{"minutos":0}},
+    {"id":"dentro","input":{"a":[10,50],"b":[20,25]},"expected":{"minutos":5}}
+  ]
+}
+```
+
+[`auto`](../AUTONOMY.md) trabaja sobre el inventario disponible. [`learn`](../LEARN.md) añade sincronización y recuperación. Desde el directorio que contiene el clon, `sh mcp-pack/mcp-pack learn` consulta la memoria. Con `sh mcp-pack/mcp-pack learn tarea.json` se evalúa la tarea. `--input entrada.json` entrega la entrada real solo a la herramienta que supera la selección.
+
+| Condición | Respuesta y acción |
+| --- | --- |
+| `native` o `judgment` | `direct`. El agente usa su capacidad existente o aplica su criterio. |
+| `external` | `defer`. Se necesita acceso externo. |
+| `local` con ejemplos insuficientes o repetidos | `needs_checks`. Corrige los casos antes de comparar. Un uso `once` sin ejemplos se resuelve directamente. |
+| Faltan paquetes compatibles | `needs_objects`. Recupera únicamente los ZIP solicitados y repite la decisión. |
+| Pasan dos o más candidatos | `ambiguous`. Añade un ejemplo que los distinga o aclara la regla con el usuario. |
+| Pasa un único candidato | `reuse`. `verified` confirma las pruebas. `used` incluye el resultado de la llamada real. |
+| Ningún candidato pasa | `once` permite una respuesta directa. `recurring` y `shared` conducen a `create`. Compartir como motivo de uso no autoriza publicar. |
+
+La [validación de la tarea](../authoring/autonomy.py) admite hasta 128 casos y requiere al menos dos entradas distintas con resultado esperado para comparar. La guía de Dot pide tres o más casos para comparar o crear. Un resultado de cero minutos cuenta como caso de éxito. Con `--reuse-only` se bloquean la creación y la sustitución por una respuesta directa. Si no hay candidato válido se devuelve `no_match` o se solicita la evidencia que falte.
+
+### Creación y reparación
+
+Con `needs_tool`, el agente propone una interfaz mediante `--tool herramienta.json`. El kit fija los ejemplos en el contrato y exige que falle la plantilla sin implementar. En `implement`, el agente conserva `contractSha256` fuera del borrador y edita solo `implementation.py`. Para verificar y usar el borrador, ejecuta `sh mcp-pack/mcp-pack learn tarea.json --contract-sha256 "$hash" --input entrada.json` con el valor de `contractSha256` del borrador en `hash`. Ante `repair` corrige el código y reintenta con la huella original. `learn` vuelve a comprobar si apareció una alternativa compatible antes de construir.
+
+Las huellas usan SHA-256. La huella del contrato identifica los bytes de `capabilities.json`. La huella de implementación identifica `implementation.py`. `packageSha256` identifica el archivo `SHA256SUMS` del paquete completo. Coincidir en unos ejemplos no demuestra equivalencia para cualquier entrada. Por eso se contrasta la respuesta de negocio con un cálculo independiente.
+
+## Memoria y recuperación
+
+La [memoria de herramientas](../authoring/memory.py) admite paquetes Python de autoría con contrato. Las órdenes `inventory` y `memory import` inspeccionan o incorporan archivos sin ejecutar la implementación. `memory export` prepara la copia compacta. Un índice acumulativo `mcp-pack-memory-<sha256>.json` describe los paquetes. Cada `mcp-pack-object-<sha256>.zip` contiene los archivos propios de un paquete. Los nombres incluyen la huella de los bytes de cada archivo. El límite por índice es 16 MiB y por objeto, 32 MiB. Los clientes e intérpretes comunes se recuperan del kit compatible.
+
+1. **Descubrir.** Con `needs_library`, Dot recupera los índices privados de confianza en `mcp-pack-inbox/`. `--empty` solo corresponde a una búsqueda completa sin índices ni respaldos. `--migrate` permite incorporar respaldos compatibles. Un índice local conocido que falta en la vista recuperada impide seguir como si la biblioteca estuviera vacía.
+2. **Seleccionar.** `ready` permite consultar el inventario sin ejecutar herramientas. El kit verifica cada objeto solicitado y reconstruye el paquete temporalmente. Para reutilizarlo deben pasar los casos originales y los actuales. `origin: memory` indica recuperación y `origin: local` indica uso de la copia local.
+3. **Confirmar.** Con `persistence.status` igual a `save_objects`, Dot guarda los ZIP y devuelve copias leídas del destino. Con `save_index` hace lo mismo con el índice. `verified` confirma la comprobación de las copias. `unchanged` indica que no había archivos nuevos.
+4. **Reanudar.** Una transferencia pendiente tiene prioridad sobre la siguiente tarea. `needs_save` o `saved` pueden referirse a una operación anterior. Si una llamada válida termina con `persistence.status` igual a `failed`, conserva el resultado, corrige el almacenamiento y reintenta `learn` con `persistence.retry`, sin volver a enviar la tarea ni los datos.
+
+El proceso puede salir con código 1 y conservar una respuesta válida si falla el guardado. Hay que leer el JSON además del código de salida. Con `--library RUTA` el propio kit usa un directorio persistente de confianza separado de `--store`. En el modo de Dot, una copia local en la bandeja no acredita una transferencia remota.
+
+## Publicación y actualizaciones
+
+El [publicador web](../README.md#publicación-con-github-app) acepta un repositorio público activo de la cuenta personal autenticada. La GitHub App necesita autorización e instalación. Registra la solicitud y devuelve el destino ya asociado si se repite. El [lanzador local](../publish.py) usa GitHub CLI y solicita un destino nuevo en cada lanzamiento. También existe un [formulario para el propietario](../.github/workflows/publish.yml). El repositorio puede existir antes de que haya un paquete disponible.
+
+La [plantilla del destino](../automation/bundle.yml.in) fija el convertidor por commit y separa cuatro trabajos.
+
+1. `check` resuelve el origen y compara la revisión con la última publicación. Tras el primer paquete sigue la rama indicada o la predeterminada si se recibió una etiqueta, un SHA o una URL sin rama.
+2. `build` prepara y verifica una sola copia y sube un artefacto identificado por ID. Una actualización del propio flujo puede forzar esta prueba aunque el origen no haya cambiado.
+3. `validate` descarga ese ID en ejecutores nativos de Linux AMD64 y ARM64. Las dos comprobaciones tienen que terminar correctamente.
+4. `publish` requiere cambios de origen o una primera publicación. Es el único trabajo de esa plantilla con escritura en el repositorio. [Comprueba](../automation/stage.py) procedencia, estructura, hashes y versión anterior sin ejecutar el candidato. Publica en el mismo destino sin forzar la actualización de Git. Si falla un control obligatorio, la versión anterior sigue disponible.
+
+La programación solicita una revisión a las 00:17, 06:17, 12:17 y 18:17 UTC. Para un monorepo, [el detector](../automation/upstream.py) compara el subdirectorio y determinados archivos compartidos de sus antecesores. Un cambio aislado en un registro externo de dependencias no activa el flujo. Los horarios son solicitudes de ejecución, sin garantía de latencia.
+
+## Qué validan las pruebas
+
+### Protocolo y funciones
+
+La construcción y la obtención del artefacto necesitan red. En la [validación nativa](../.github/workflows/native.yml), un contenedor sin red externa ni privilegios clona una copia local del candidato. El [verificador](../automation/verify_native.py) comprueba CPU y binarios, sumas, `test`, `list`, `describe`, esquemas y catálogo paginado por MCP. Comprueba que el proceso termine con código cero, que las sumas se conserven y que el clon quede limpio. Si existe contrato, repite `accept`.
+
+El [generador de pruebas](../automation/generated.py) selecciona lecturas y operaciones que declaran efectos compatibles. Excluye operaciones destructivas, abiertas al exterior o con determinados campos sensibles. Genera argumentos acotados, contrasta los esquemas y limita la sesión a 32 llamadas positivas. Aplaza ciertas consultas hasta disponer de un identificador. El verificador también exige el rechazo de una herramienta inexistente. [Time y Sequential Thinking](../automation/dot_cases.py) tienen comprobaciones adicionales de dominio.
+
+Una llamada generada que falla bloquea la publicación. `SKIP` identifica una omisión. La cobertura positiva puede ser cero aunque el protocolo pase. Las anotaciones proceden del servidor y el aislamiento de CI no se traslada automáticamente al entorno del usuario.
+
+### Persistencia de datos del servidor
+
+El servidor puede guardar registros en disco o conservarlos solo durante una sesión. Esta prueba mide qué datos reaparecen después de cerrar el proceso y volver a iniciarlo.
+
+El [planificador](../automation/persistence.py) busca una escritura con `readOnlyHint`, `destructiveHint` y `openWorldHint` explícitamente falsos, capaz de admitir un marcador, y hasta seis lecturas compatibles. Si no puede inferir el recorrido, informa `SKIP persistence`. Si lo inicia, cualquier incumplimiento bloquea la publicación.
+
+| Sesión | Almacenamiento | Condición de aceptación |
+| --- | --- | --- |
+| 1. Escritura | Original | Verificar la ausencia inicial, escribir tres marcadores distintos y registrar contenido y relaciones. |
+| 2. Reinicio | Original | Volver a leer los tres registros y comprobar las huellas y los vínculos. |
+| 3. Control negativo | Vacío e independiente | Ningún marcador ni recurso original debe aparecer. |
+| 4. Recuperación | Original | Recuperar los tres registros anteriores con sus relaciones, sin repetir escrituras. |
+
+Cada sesión abre y cierra un proceso. El [verificador de relaciones](../automation/records.py) distingue enlaces dirigidos, referencias al padre y etiquetas compartidas. Las etiquetas acreditan agrupación. Si no hay relación inferible, `unavailable` limita la prueba a los registros. Cuando solo se obtienen metadatos, se pueden leer recursos anunciados por el servidor. El alcance es el reinicio del proceso, con un directorio de almacenamiento separado para el control.
+
+## Catálogo, permisos y datos
+
+La [landing](https://mcp-pack.automators.work/) se sirve desde Cloudflare Pages. Su [Worker](../marketplace/README.md) usa D1 para las sesiones y solicitudes del publicador. Las sesiones de GitHub vencen a los 30 minutos y el token se almacena cifrado. El autor controla el repositorio de destino. El mantenimiento de la web requiere desplegar los archivos de `site/` junto con el Worker para conservar la API. La memoria privada del agente no forma parte de esa base de datos.
+
+El [flujo de catálogo](../.github/workflows/catalog.yml) admite ejecución manual, eventos de moderación y comprobaciones programadas cada 20 minutos. El indexador valida las sumas de los metadatos y agrupa las publicaciones propias por origen y subdirectorio. Genera descripciones en español a partir de identificadores, campos, enumeraciones y vocabularios de acciones y objetos. El [catálogo público](../site/catalog.json) ofrece una tarea de ejemplo y la web compone el prompt. La demo original tiene una ficha especial.
+
+Para la comunidad, el responsable aprueba un commit mediante la aplicación o una solicitud en GitHub. El indexador comprueba el flujo fijado al convertidor, los trabajos requeridos y la procedencia de esa publicación. Una actualización del repositorio no concede aprobación automática a su nuevo commit. El respaldo estático de la web excluye las fichas comunitarias.
+
+**El código se ejecuta con los permisos del proceso**, tanto al construir el servidor como al usarlo. Revisa procedencia, permisos y licencias antes de usarlo o redistribuirlo. Los argumentos del servidor figuran en texto claro en el manifiesto. Mantén secretos y datos reales fuera de argumentos publicados, código, ejemplos y contratos. El kit no añade las entradas reales de `--input` ni sus resultados a los objetos de memoria. Un programa de terceros puede tener su propio almacenamiento.
+
+## Evidencia de ejecución
+
+Las siguientes ejecuciones tienen trabajos nativos satisfactorios en las dos arquitecturas. La columna de cobertura cuenta herramientas con al menos una llamada positiva generada sobre el total anunciado. La evidencia corresponde a la revisión probada en cada ejecución.
+
+| Ejecución | Cobertura por CPU | Qué quedó probado |
+| --- | --- | --- |
+| [Memory](https://github.com/MauricioPerera/memory-dot/actions/runs/49644675233) | 6 de 9 | Tres registros y dos enlaces dirigidos en cuatro sesiones. |
+| [Notas SQLite](https://github.com/MauricioPerera/mcp-knowledge-server-dot/actions/runs/49644678206) | 4 de 6 | Tres registros y dos agrupaciones por etiquetas en cuatro sesiones. |
+| [Unconventional Thinking](https://github.com/MauricioPerera/Unconventional-thinking-dot/actions/runs/49644676430) | 3 de 3 | Tres registros y dos referencias al padre en cuatro sesiones. |
+| [Time](https://github.com/MauricioPerera/time-dot-b3573f3b/actions/runs/49631337150) | 3 de 3 | Consultas y conversiones horarias. |
+| [Sequential Thinking](https://github.com/MauricioPerera/sequentialthinking-dot-94b79d1a/actions/runs/49631327953) | 1 de 1 | Historial de sesión y reinicio del contador. |
+| [Calculator](https://github.com/MauricioPerera/mcp-calculator-dot/actions/runs/49651702859) | 0 de 101 | Publicación con protocolo validado, sin llamadas positivas generadas. |
+| [Unit Converter](https://github.com/MauricioPerera/mcp-unit-converter-dot/actions/runs/49654234546) | 0 de 4 | Publicación con protocolo validado, sin llamadas positivas generadas. |
+| [Diff Python](https://github.com/MauricioPerera/mcp-server-diff-python-dot/actions/runs/49656750600) | 0 de 1 | Publicación con protocolo validado, sin llamadas positivas generadas. |
+
+Las cinco primeras ejecuciones revalidaron candidatos y omitieron `publish`. Las tres últimas sí publicaron. El [manifiesto histórico de Time](https://github.com/MauricioPerera/time-dot-ff747a86/blob/47c631e191e84a729db2472652e1b509f32c9c15/manifest.json) registra la recuperación de una dependencia en dos intentos. El generador `0.3.0` pasó de `mcp 2.3.0` a `1.30.0` al aplicar la restricción `>=1.0.0,<2` deducida de `uv.lock`.
+
+La [prueba de autoría y memoria](https://github.com/MauricioPerera/mcp-pack/actions/runs/49702818975) verificó la creación y reutilización sin red en ambas CPU, el guardado interrumpido, la selección ambigua y la recuperación cruzada entre AMD64 y ARM64. Utilizó datos sintéticos y transferencias controladas. La importación de un plugin en una cuenta nueva de Dot se comprueba aparte.
+
+### Comprobación del ejemplo de reservas
+
+El 16 de diciembre de 2026 se ejecutó el ejemplo de intervalos con el kit de referencia en Linux AMD64, aislado de la red. Se usaron dos directorios `HOME` vacíos y una biblioteca temporal compartida mediante `--library`.
+
+1. Al crear la herramienta, los tres casos de `tarea.json` fallaron con la plantilla. Tras implementar la intersección, los tres pasaron con el mismo contrato. Para A y B, `{"a":[540,600],"b":[580,630]}` devolvió `{"minutos":20}`. El kit confirmó el guardado con `persistence.status` igual a `verified`.
+2. En el segundo entorno, `learn tarea.json --reuse-only` recuperó un objeto y devolvió `origin: memory`. Al mover el inicio de B al minuto 600, la llamada con `--input` devolvió `{"minutos":0}` y `origin: local`. Coincidieron las huellas del contrato, la implementación y el paquete.
+
+Esta comprobación cubre la intersección y la recuperación desde un directorio. La selección de sala y estado se contrastó por separado con las cinco filas del [ejemplo de producto](PRODUCTO.md#la-primera-tarea-y-la-siguiente). La transferencia por la Biblioteca de Dot queda fuera de esta prueba.

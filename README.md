@@ -2,7 +2,13 @@
 
 [Explorar herramientas y copiar prompts para Dot](https://mcp-pack.automators.work/) · [Código de la página](site/)
 
-Convierte un servidor MCP por stdio en un directorio Linux listo para clonar y ejecutar. El cliente incluido habla JSON-RPC por tuberías con el **servidor original**. No replica sus funciones. Sin FUSE ni instalación en destino.
+[Documento de producto](docs/PRODUCTO.md) · [Especificación técnica](docs/ESPECIFICACION.md) · [Evidencia de ejecución](docs/ESPECIFICACION.md#evidencia-de-ejecución)
+
+mcp-pack convierte servidores MCP por stdio en paquetes para Linux y permite que un agente cree, pruebe y reutilice herramientas privadas. El cliente incluido se comunica con el servidor por JSON-RPC. Para ejecutar un paquete compatible no hace falta instalar dependencias, usar FUSE ni registrar el servidor.
+
+- **Resolver una tarea con Dot.** [Descarga el plugin y prueba el ejemplo de reservas](https://mcp-pack.automators.work/#dot). Después puedes pedir la tarea con tus propias palabras.
+- **Usar un servidor existente.** Elige un paquete del [catálogo](https://mcp-pack.automators.work/#catalogo) y copia su prompt. Esta opción funciona sin el plugin.
+- **Distribuir un servidor propio.** [Publica con GitHub](https://mcp-pack.automators.work/#publicar) y sigue las pruebas de ambas arquitecturas en el repositorio de destino.
 
 **[Probar el paquete ya generado con Dot](https://github.com/MauricioPerera/mcp-time-portable)** · [Fuente de mcp-time](https://github.com/TheoBrigitte/mcp-time/tree/275571e41cb5da687c623df96023f292d18ca563)
 
@@ -322,7 +328,7 @@ if test -f bin/server-amd64 || test -f bin/server-arm64; then git update-index -
 
 Cada orden CLI abre una sesión nueva de hasta 60 segundos. Los servidores con estado en memoria requieren un cliente persistente. Los accesos directos reflejan el catálogo inicial. Las llamadas de la CLI utilizan el servidor en vivo.
 
-## Alcance de la versión 0.3
+## Alcance y requisitos de ejecución
 
 Servidores MCP stdio con herramientas. Se admiten Go sin CGO, ELF estáticos, Python y Node.js bajo las condiciones anteriores. El paquete no proporciona servicios externos, credenciales, permisos especiales ni componentes del sistema requeridos por terceros. Los ejemplos de Python y Node.js usan glibc. Los servidores HTTP sin transporte stdio quedan fuera del alcance.
 
