@@ -10,7 +10,7 @@ Si falta buscar `mcp-pack-memory-` en la Biblioteca privada, completa primero es
 
 ## Adjunto CSV o TSV
 
-Si recibes «Procesar archivo» o un archivo solo, sigue la sección Procesar archivo de `mcp-pack/LEARN.md` al completar la consulta. Si el selector ya la preparó, conserva la carpeta y el identificador. Usa `learn --file` para comprobar la cabecera y después para entregar el original a la operación verificada. Nunca pidas índices ni cifrado al usuario.
+Si recibes «Procesar archivo» o un archivo solo, sigue la sección Procesar archivo de `mcp-pack/LEARN.md` al completar la consulta. Conserva la carpeta y el identificador del selector si procede. Para un adjunto nativo, materializa por el ID del mensaje actual en una ruta nueva y usa `--file` con `--attachment adjunto.json`. Nunca elijas por nombre ni pidas índices o cifrado al usuario. Completa `needs_objects` antes de interpretar la selección. El candidato `text_table` se verifica con `--reuse-only` sin tarea.
 
 ## Lote protegido LP2
 

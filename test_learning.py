@@ -34,7 +34,15 @@ class DotPlugin(unittest.TestCase):
             workflow = base + "procesar-archivo/"
             self.assertIn(workflow + "SKILL.md", links(route + "SKILL.md"))
             self.assertIn(workflow + "references/continuar.md", links(workflow + "SKILL.md"))
-            self.assertTrue(z.read(workflow + "references/continuar.md"))
+            instructions = z.read(workflow + "references/continuar.md").decode()
+            for flag in ("message_file_id", "workspace_sha256", "size_bytes", "text_table",
+                         "--attachment adjunto.json", "matched_transfer", "--reuse-only"):
+                self.assertIn(flag, instructions)
+            self.assertIn(b"file_id", z.read(route + "SKILL.md"))
+            bootstrap = z.read(workflow + "scripts/prepare.sh")
+            self.assertIn(b"authoring/table_probes.py", bootstrap)
+            for entry in ("calculos-recurrentes", "procesar-datos"):
+                self.assertEqual(z.read(base + entry + "/scripts/prepare.sh"), bootstrap)
             self.assertTrue(z.getinfo(workflow + "scripts/prepare.sh").external_attr >> 16 & 0o100)
             for entry in (route, workflow):
                 self.assertIn(b"allow_implicit_invocation: true", z.read(entry + "agents/openai.yaml"))
