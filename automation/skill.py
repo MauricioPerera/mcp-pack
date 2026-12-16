@@ -40,8 +40,9 @@ def packages():
             plugin[f"mcp-pack/skills/{entry}/{resource}"] = SKILL.parent / entry / resource
         plugin[f"mcp-pack/skills/{entry}/scripts/prepare.sh"] = SKILL / "scripts/prepare.sh"
     # Attachment-only discovery leads to procesar-archivo, which owns the workflow.
-    for resource in ("SKILL.md", "agents/openai.yaml"):
-        plugin[f"mcp-pack/skills/csv-adjunto-sin-texto/{resource}"] = SKILL.parent / "csv-adjunto-sin-texto" / resource
+    for route in ("csv-adjunto-sin-texto", "varios-csv-sin-texto"):
+        for resource in ("SKILL.md", "agents/openai.yaml"):
+            plugin[f"mcp-pack/skills/{route}/{resource}"] = SKILL.parent / route / resource
     plugin["mcp-pack/plugin.json"] = manifest
     plugin["mcp-pack/mcp.json"] = OUTPUT / "mcp.json"
     plugin["mcp-pack/assets/mark.svg"] = OUTPUT / "assets" / "mark.svg"

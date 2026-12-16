@@ -1,0 +1,6 @@
+interface:
+  display_name: "Varios CSV sin texto"
+  short_description: "Procesa varias tablas como un solo lote"
+  default_prompt: "Usa $varios-csv-sin-texto para procesar estas tablas con mi operación habitual."
+policy:
+  allow_implicit_invocation: true

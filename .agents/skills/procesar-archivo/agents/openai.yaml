@@ -1,6 +1,6 @@
 interface:
   display_name: "Procesar archivo"
-  short_description: "Adjunta un CSV y usa tu operación guardada"
+  short_description: "Adjunta una o varias tablas en un mensaje"
   default_prompt: "Usa $procesar-archivo para preparar el selector de archivo de este hilo."
 policy:
   allow_implicit_invocation: true
