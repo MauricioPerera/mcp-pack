@@ -108,7 +108,7 @@ function followPublishLink(){
   if(location.hash==='#publicar')start();
  }));
  const observer=new ResizeObserver(align);
- for(const section of ['#catalogo','#guia','.hero','#preguntas'])observer.observe($(section));
+ for(const section of ['#dot','#catalogo','#guia','.hero','#preguntas'])observer.observe($(section));
  window.addEventListener('resize',align);
  start();
 }
@@ -160,3 +160,23 @@ field.oninput=()=>$('#status').textContent='';
 $('#close').onclick=()=>dialog.close();
 dialog.onclick=e=>{if(e.target===dialog&&!e.target.closest('button')){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()}};
 
+// El ejemplo usa la misma tabla que se ve en pantalla, sin incluir la solución.
+const copyExample=$('#copyExample');
+copyExample.hidden=false;
+copyExample.onclick=async()=>{
+ const example=$('#dotExample'),status=$('#exampleStatus');
+ const rows=Array.from(example.querySelectorAll('tr'),row=>
+  Array.from(row.cells,cell=>cell.textContent).join(','));
+ const task=example.querySelector('p').textContent+'\n\n'+rows.join('\n');
+ try{
+  await navigator.clipboard.writeText(task);
+  status.textContent='Ejemplo copiado. Pégalo en un chat con Dot.';
+ }catch{
+  const range=document.createRange();
+  range.selectNodeContents(example);
+  const selection=window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+  status.textContent='Ejemplo seleccionado. Usa la opción Copiar de tu dispositivo.';
+ }
+};
