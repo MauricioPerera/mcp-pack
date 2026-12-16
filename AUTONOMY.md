@@ -23,14 +23,14 @@ Después del clon trabaja sin red. Aísla la red si el entorno lo permite e indi
 
 ## 1. Decide a partir del problema
 
-Identifica los datos, reglas, frecuencia y resultado solicitado. Separa las decisiones que requieren criterio de los cálculos deterministas. No inventes recurrencia. Si una regla esencial es ambigua, aclárala antes de congelar las pruebas.
+Identifica los datos, reglas, frecuencia y resultado solicitado. Separa las decisiones que requieren criterio de los cálculos deterministas. Cuando el usuario repite la misma transformación de datos con reglas claras, usa `local` y `recurring` desde la primera ejecución, incluso para un cálculo sencillo. Una fecha o la cantidad de filas por sí solas no indican recurrencia. Si una regla esencial es ambigua, aclárala antes de congelar las pruebas.
 
 Escribe `tarea.json` con estos campos. No incluyas el nombre de una herramienta ni una decisión predeterminada.
 
 | Campo | Cómo elegirlo |
 | --- | --- |
 | `goal` | Describe la operación sin datos privados. El texto formará parte del contrato si se crea un MCP. |
-| `kind` | `native` si ya tienes una operación directa suficiente, `judgment` si exige juicio, `external` si requiere acceso externo o efectos fuera del alcance, `local` si es una transformación pura con la biblioteca estándar de Python 3.12. |
+| `kind` | `local` para una transformación pura con la biblioteca estándar de Python 3.12, `native` para una función existente que cubre la operación completa, `judgment` si exige juicio, `external` si requiere acceso externo o efectos fuera del alcance. Poder calcular el resultado mentalmente no convierte la tarea en `native`. |
 | `usage` | `once` para un encargo puntual, `recurring` para varios lotes o ejecuciones futuras, `shared` para una operación que debe poder usar otra persona o proceso. |
 | `checks` | Para crear o comparar herramientas, define casos sintéticos con `id`, `input` y `expected` o `expected_error`. Omite este campo para una respuesta directa sin candidatos. |
 

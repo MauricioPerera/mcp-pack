@@ -33,7 +33,11 @@ Solo el clon y las transferencias de Biblioteca necesitan conectividad. Aísla l
 
 Interpreta el problema y usa las reglas y el formato de `tarea.json` de la [guía de autonomía](AUTONOMY.md#1-decide-a-partir-del-problema). En este flujo usa siempre `learn` en lugar de copiar los comandos `auto` de esa guía.
 
-Usa un objetivo abstracto sin datos del usuario. Marca la operación como `local` si es una transformación determinista con la biblioteca estándar de Python 3.12. Usa `once`, `recurring` o `shared` según la frecuencia o necesidad real de compartir. No inventes recurrencia. Para operaciones nativas, decisiones de criterio o necesidades externas usa `native`, `judgment` o `external`, respectivamente.
+Describe el objetivo sin incluir datos del usuario. Clasifica la frecuencia antes de considerar la dificultad del cálculo.
+
+- Si la persona repite una operación con reglas fijas («todos los lunes», «en cada entrega», «al cierre de cada mes»), usa `usage: recurring` desde el primer lote. Para una transformación determinista que puedes implementar con la biblioteca estándar de Python 3.12, usa `kind: local` aunque puedas resolverla mentalmente o solo haya una fila. Busca una herramienta compatible y, si falta, crea, verifica y conserva la operación en el almacenamiento privado autorizado.
+- Para un encargo aislado usa `once`. Una fecha en los datos o varias filas por sí solas no indican repetición. Usa `shared` cuando otra persona o proceso necesite usar la operación. Respeta las solicitudes de resolver solo esta vez o de no guardar nada.
+- Reserva `native` para una función existente que ya cubra la operación completa. Usa `judgment` si requiere criterio y `external` si depende de un servicio externo. Una frecuencia describe la tarea. Por sí sola no autoriza programar ejecuciones, enviar información ni efectuar compras.
 
 Para comparar candidatos o crear una herramienta, prepara al menos tres casos sintéticos distintos, dos de ellos con salida positiva. Calcula los resultados por separado. Prueba límites y casos que diferencien operaciones similares. Adapta el formato de los ejemplos a las interfaces plausibles del inventario, sin incluir nombres de herramientas, huellas ni rutas en la tarea. Considera las interfaces alternativas antes de crear un duplicado. Reserva la entrada del usuario para `entrada.json`.
 

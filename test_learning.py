@@ -49,6 +49,21 @@ class Learning(unittest.TestCase):
         shutil.copy(self.obj, self.inbox)
         self.assertEqual(self.learn(task, "--empty")["status"], "needs_library")
 
+    def test_same_simple_operation_routes_by_usage_in_an_empty_library(self):
+        task = self.root / "totals.json"
+        checks = [{"id": f"sample{i}", "input": {"start": a, "end": b},
+                   "expected": {"elapsed": diff}}
+                  for i, (a, b, diff) in enumerate([(0, 1, 1), (4, 4, 0), (8, 14, 6)])]
+        for usage, expected in [("once", ("direct", "decided")),
+                                ("recurring", ("create", "needs_tool"))]:
+            with self.subTest(usage=usage):
+                task.write_text(json.dumps({"goal": "Elapsed minutes between readings",
+                                            "kind": "local", "usage": usage, "checks": checks}))
+                result = self.learn(task, "--empty")
+                self.assertEqual((result["decision"], result["status"]), expected)
+                self.assertEqual(result["persistence"]["status"], "unchanged")
+        self.build.assert_not_called()
+
     def test_no_save_for_native_external_and_one_time_tasks(self):
         for kind, usage, route in [("native", "recurring", "direct"), ("judgment", "once", "direct"),
                                     ("external", "shared", "defer"), ("local", "once", "direct")]:
