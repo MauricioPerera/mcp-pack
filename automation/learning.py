@@ -31,6 +31,12 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def private_page(names):
+    # Same metadata as a Library page. Only the transport is simulated.
+    return json.dumps(dict(api_tool_source="files/search", external_connectors_accessed=False,
+                           warnings=[], next_cursor=None, results=[dict(surface="library", name=n) for n in names]))
+
+
 class Cloud:
     def __init__(self, root, name, *, bootstrap_learn=False, indexes=()):
         # Bootstrap the repository skill from a different cwd without network access.
@@ -41,19 +47,23 @@ class Cloud:
         env = dict(os.environ, TMPDIR=str(session), HOME=str(self.home))
         if bootstrap_learn:
             # Initialization must never assume an empty private library.
-            for flags in (["--empty"], ["--learn", "--empty"], ["--learn", "../invalid.json"],
+            for flags in (["--empty"], ["--lookup", "--empty"], ["--learn", "--empty"], ["--learn", "../invalid.json"],
                           ["--learn", "mcp-pack-memory-" + "x" * 64 + ".json"]):
                 rejected = subprocess.run(["sh", PREPARE, *flags], text=True, cwd=session,
                                           env=env, capture_output=True, timeout=10)
                 assert rejected.returncode == 2 and "Usage:" in rejected.stderr
                 assert list(session.iterdir()) == [self.home] and not any(self.home.iterdir())
-        args = ["sh", PREPARE] + (["--learn", *indexes] if bootstrap_learn else [])
-        output = subprocess.check_output(args, text=True, cwd=session, timeout=60, env=env)
+        args = ["sh", PREPARE]
+        if bootstrap_learn:
+            args.extend(["--lookup"] if indexes else ["--learn"])
+        output = subprocess.check_output(args, text=True, cwd=session, timeout=60, env=env,
+                                         input=private_page(indexes) if indexes else None)
         if bootstrap_learn:
             first = json.loads(output)
             assert first["status"] == "needs_library" and first["entries"] == 0
             if indexes:
                 assert first["missingIndexes"] == sorted(set(indexes))
+                assert first["lookup"]["source"] == "files/search" and first["lookup"]["status"] == "pending"
             self.cwd = Path(first["inbox"]).parent
             assert (self.cwd / "mcp-pack-inbox").is_dir()
         else:
@@ -77,11 +87,7 @@ class Cloud:
         return result
 
     def lookup(self, *paths):
-        # Same metadata as a Library page. Only the transport is simulated.
-        page = dict(api_tool_source="files/search", external_connectors_accessed=False,
-                    warnings=[], next_cursor=None,
-                    results=[dict(surface="library", name=p.name) for p in paths])
-        return self.run("--lookup", "-", stdin=json.dumps(page))
+        return self.run("--lookup", "-", stdin=private_page(p.name for p in paths))
 
     def create(self, name, expression, expected, repair=False):
         goal = json.loads((self.cwd / "task.json").read_bytes())["goal"]
@@ -174,7 +180,7 @@ def main():
         print("PASS learn second cloud: same interface, different behavior, cumulative index", flush=True)
 
         c = Cloud(root, "third cloud", bootstrap_learn=True, indexes=(previous.name, latest.name))
-        assert len(c.lookup(previous, latest)["missingIndexes"]) == 2
+        assert len(c.run()["missingIndexes"]) == 2
         before = {p.name: sha(p) for p in vault.iterdir()}
         shutil.copy(previous, c.inbox)
         partial = c.run("unread.json", "--empty", "--input", "not-yet-created.json")

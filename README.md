@@ -28,7 +28,7 @@ Para rutinas como «Cada semana calculo los minutos de retraso de estas entregas
 
 Para comprobar la reutilización, busca `decision: reuse` y `status: used` en la ejecución. La selección puede indicar `origin: memory` y la llamada posterior `origin: local` porque el paquete ya está en caché. Deben coincidir las huellas de contrato, implementación y paquete. [Flujo y estados de aprendizaje](LEARN.md).
 
-Si Dot proporciona al arranque los nombres de los índices encontrados con `sh scripts/prepare.sh --learn [NOMBRE ...]`, el kit comprueba sus huellas y pide los que falten antes de leer la tarea. El kit solo conoce los nombres recibidos. La consulta de la Biblioteca y el uso de la skill dependen del agente.
+En Dot, `sh scripts/prepare.sh --lookup` recibe por stdin la respuesta de la búsqueda. El [control de ejecución](LEARN.md#1-recupera-el-inventario) de `learn` exige una consulta por lote, contrasta las huellas de todos los índices y consume la consulta justo antes de abrir la entrada real. Con `--library` consulta directamente el directorio autorizado. Las instrucciones de la skill guían a Dot. El plugin carece de control sobre un cálculo hecho directamente en el chat.
 
 ## Resolver tareas con memoria privada
 
