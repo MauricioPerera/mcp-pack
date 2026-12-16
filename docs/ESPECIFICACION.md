@@ -146,7 +146,9 @@ El proceso puede salir con código 1 y conservar una respuesta válida si falla 
 
 ### Selector de archivo en Dot
 
-El manifiesto [mcp.json](../integrations/mcp.json) configura el servidor HTTP de [la vista de hilo](../marketplace/processor.mjs). El botón **Procesar archivo** inicia la consulta privada. El servidor sirve la interfaz y solo admite el argumento opcional `ticket`. No accede a las credenciales ni al almacén privado. El selector usa `ui/message` con un único recurso de texto dirigido al hilo activo, sin guardar el archivo en el servicio web.
+El [manifiesto del plugin](../integrations/plugin.json) indica `requires_local_executor: false` para habilitar el inicio en la nube. En Dot, la mención **MCP Pack · Procesar archivo** permite dirigir un adjunto al plugin en un solo envío. La ficha de ChatGPT incluye «Procesar archivo» en `defaultPrompt` y prepara el mensaje en una conversación nueva. El entorno debe permitir ejecutar el kit en Linux. Si carece de esa capacidad, una búsqueda de la Biblioteca por sí sola no constituye una verificación.
+
+El manifiesto [mcp.json](../integrations/mcp.json) configura el servidor HTTP de [la vista de hilo](../marketplace/processor.mjs) para clientes con soporte de MCP Apps. El botón **Procesar archivo** inicia la consulta privada. El servidor sirve la interfaz y solo admite el argumento opcional `ticket`. No accede a las credenciales ni al almacén privado. El selector usa `ui/message` con un único recurso de texto dirigido al hilo activo, sin guardar el archivo en el servicio web.
 
 El [kit](../authoring/attachment.py) genera `lookup.fileTicket` a partir del ID y el vencimiento de una consulta completa con índices. El servidor solo comprueba su estructura y fecha. La referencia permite correlacionar el adjunto con su consulta local. La verificación de la búsqueda y el consumo único ocurren dentro de `learn`. El servidor no puede certificar de forma independiente que Dot consultó la Biblioteca. Adjuntar por el chat directamente deja el contenido a disposición del cliente desde el envío.
 

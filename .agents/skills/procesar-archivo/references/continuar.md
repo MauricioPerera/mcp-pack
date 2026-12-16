@@ -10,7 +10,9 @@ Usa la búsqueda autorizada de `mcp-pack-memory-` en la Biblioteca privada del u
 
 ## Abrir el selector
 
-Solo cuando el usuario eligió «Procesar archivo» y aún no hay adjunto, llama a la herramienta del plugin `procesar_archivo` con el único argumento `ticket` igual a `lookup.fileTicket`. No la llames con una referencia inventada. Si el cliente carece de la herramienta o vista, pide solo el CSV en ese hilo. Espera el archivo manteniendo la consulta. No devuelvas el pase, los nombres de los índices ni pasos técnicos al usuario.
+Solo cuando el usuario eligió «Procesar archivo» y aún no hay adjunto, llama a la herramienta del plugin `procesar_archivo` con el único argumento `ticket` igual a `lookup.fileTicket`. No la llames con una referencia inventada. Si el cliente carece de la herramienta o vista pero el kit ya respondió `ready`, pide solo el CSV en ese hilo. Espera el archivo manteniendo la consulta. No devuelvas el pase, los nombres de los índices ni pasos técnicos al usuario.
+
+Una búsqueda por sí sola no confirma que el kit esté preparado. Sin un entorno de ejecución que permita completar la consulta, detente antes de pedir datos. Indica que en un hilo de Dot con nube Linux basta elegir **MCP Pack · Procesar archivo** en el menú de menciones y adjuntar el archivo. Si el archivo ya está adjunto, no lo vuelvas a pedir.
 
 ## Archivo recibido
 

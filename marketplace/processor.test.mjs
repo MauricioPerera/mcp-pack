@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import {test} from "node:test";
 import {runInNewContext} from "node:vm";
 import {setImmediate as settled} from "node:timers/promises";
@@ -7,6 +8,16 @@ import {picker} from "./picker.mjs";
 
 const url = "https://mcp-pack.automators.work/mcp";
 const ticket = "PA1-" + (Math.floor(Date.now()/1000)+600) + "-" + "b".repeat(32);
+test("the cloud entry point and the Dot mention expose Procesar archivo without requiring a desktop", ()=>{
+  const read = path => readFileSync(new URL("../" + path, import.meta.url),"utf8");
+  const config = JSON.parse(read("integrations/plugin.json")).extensions["com.openai"];
+  assert.equal(config.requires_local_executor,false);
+  assert.equal(config.interface.shortDescription,"Procesar archivo");
+  assert.ok(config.interface.defaultPrompt.includes("Procesar archivo"));
+  assert.match(read(".agents/skills/procesar-archivo/agents/openai.yaml"),/display_name: "Procesar archivo"/);
+  const servers = JSON.parse(read("integrations/mcp.json")).mcpServers;
+  assert.deepEqual(servers["mcp-pack-files"],{type:"streamable-http",url});
+});
 const post = (obj, headers={}) => worker.fetch(new Request(url, {method:"POST",
   headers:{"Content-Type":"application/json", ...headers}, body:JSON.stringify(obj)}), {});
 async function rpc(method,params={},headers={}) {

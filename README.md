@@ -20,9 +20,11 @@ mcp-pack convierte servidores MCP por stdio en paquetes para Linux y permite que
 
 **Con Dot en la nube**, [descarga MCP Pack para Dot](https://github.com/MauricioPerera/mcp-pack/raw/refs/heads/main/integrations/mcp-pack.zip). En ChatGPT web abre **Plugins → Añadir archivo ZIP**, elige el archivo y activa el plugin si se solicita. Hazlo una vez por cuenta donde la importación esté disponible. Si ya tienes MCP Pack, evita instalar otra copia. [Importación de plugins](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt) · [Plugins compatibles con Dot](https://learn.chatgpt.com/docs/dots).
 
-**Para reutilizar una operación guardada**, abre **Procesar archivo** en el panel de herramientas del hilo. Tras consultar la Biblioteca, Dot presenta **Elegir archivo**. Adjunta un CSV o TSV sin cifrar. Dot comprueba la cabecera y verifica la operación antes de procesar las filas. Si hay varias opciones te preguntará qué resultado necesitas. [Cómo funciona el selector](LEARN.md#procesar-archivo).
+**Procesar archivo en Dot**. En un hilo con nube Linux abre el menú `@`, elige **MCP Pack · Procesar archivo**, adjunta el CSV o TSV original y envía. Puedes dejar el texto vacío. Dot consulta la Biblioteca, compara la cabecera con las operaciones guardadas y prueba la compatible con datos ficticios. Si hay varias opciones te preguntará qué resultado necesitas.
 
-Si el cliente no ofrece el panel, puedes adjuntar el CSV directamente a Dot. El chat recibe esos bytes desde el inicio. El kit comprueba la consulta antes de abrir la tabla y exige una única operación verificada para procesarla. La disponibilidad y la selección automática del plugin dependen del cliente.
+**Para consultar antes de entregar los datos**, inicia «Procesar archivo» en el hilo de Dot y espera la confirmación de que las operaciones están listas. Después adjunta la tabla en el mismo hilo. Los clientes con vistas de hilo ofrecen **Elegir archivo**. En otros, usa el clip. La ficha del plugin también incluye un botón de inicio que prepara el mensaje en un nuevo chat de ChatGPT. Ese chat necesita una consola Linux y acceso a la Biblioteca para completar el proceso.
+
+El chat recibe un adjunto nativo desde el envío. El kit exige la consulta antes de abrir la tabla y una única operación verificada antes de procesar las filas. Enviar solo el CSV con el plugin sin seleccionar puede dejar a Dot esperando una consigna. [Funcionamiento y límites](LEARN.md#procesar-archivo).
 
 **En otros clientes** que acepten skills individuales, [descarga solo procesar-datos](https://github.com/MauricioPerera/mcp-pack/raw/refs/heads/main/integrations/procesar-datos.zip). Elige una de las opciones según tu cliente.
 

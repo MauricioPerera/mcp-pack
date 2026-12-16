@@ -1,16 +1,17 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "mcp-pack",
-  "version": "1.9.0",
+  "version": "1.9.3",
   "description": "Procesar archivo permite adjuntar un CSV o TSV y reutilizar una operación de tu Biblioteca privada tras verificarla. También admite lotes protegidos LP1 y LP2 y la creación de herramientas para tareas recurrentes.",
   "author": {
     "name": "Mauricio Perera"
   },
   "extensions": {
     "com.openai": {
+      "requires_local_executor": false,
       "interface": {
         "displayName": "MCP Pack",
-        "shortDescription": "Procesa datos con tus MCP",
+        "shortDescription": "Procesar archivo",
         "longDescription": "Compara archivos, detecta conflictos y procesa lotes. Elige herramientas privadas por sus resultados y conserva las nuevas que superan las pruebas. Requiere una sesión con consola Linux y acceso a tu Biblioteca para recordar herramientas entre sesiones.",
         "developerName": "Mauricio Perera",
         "category": "Productivity",
@@ -20,7 +21,7 @@
         "defaultPrompt": [
           "Compara estos dos CSV y dime qué cambió.",
           "¿Qué reservas de una misma sala se solapan y por cuántos minutos?",
-          "Revisa el lote de esta semana con las mismas reglas que el anterior."
+          "Procesar archivo"
         ],
         "logo": "./assets/mark.svg",
         "composerIcon": "./assets/mark.svg",
