@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "mcp-pack",
-  "version": "1.1.0",
-  "description": "Reutiliza herramientas privadas para procesar y comparar datos. Crea y verifica otras cuando la tarea se repite.",
+  "version": "1.2.0",
+  "description": "Procesa datos y cálculos recurrentes, incluso sencillos. Reutiliza herramientas privadas o crea, verifica y conserva una para los próximos lotes.",
   "author": {
     "name": "Mauricio Perera"
   },

@@ -24,6 +24,8 @@ mcp-pack convierte servidores MCP por stdio en paquetes para Linux y permite que
 
 Después pide la tarea con tus palabras. La selección depende del agente. La ejecución requiere Linux AMD64 o ARM64 con glibc. Fuera del proyecto la skill obtiene el kit verificado en cada entorno nuevo. Cada usuario empieza con su propia memoria privada. Los ZIP solo incluyen instrucciones, el arranque y los recursos de la integración.
 
+Desde la versión 1.2.0, una rutina como «Cada semana calculo los minutos de retraso de estas entregas» activa la ruta de reutilización incluso con pocas filas. Cuando el agente elige la skill, busca una herramienta compatible y, si falta, crea una con pruebas sintéticas. Confirma el guardado leyendo de vuelta el paquete compacto y el índice privados. La frecuencia no programa ejecuciones. Puedes pedir un cálculo puntual o indicar «no guardes nada».
+
 ## Resolver tareas con memoria privada
 
 [Guía del flujo y alternativa sin plugin](LEARN.md)

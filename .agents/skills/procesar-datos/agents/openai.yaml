@@ -1,6 +1,6 @@
 interface:
   display_name: "MCP Pack"
-  short_description: "Procesa lotes con herramientas privadas verificadas"
-  default_prompt: "Usa $procesar-datos para comparar estos dos lotes y resumir los cambios."
+  short_description: "Verifica y conserva cálculos recurrentes con datos"
+  default_prompt: "Usa $procesar-datos para revisar el lote semanal y conservar la operación para el siguiente."
 policy:
   allow_implicit_invocation: true

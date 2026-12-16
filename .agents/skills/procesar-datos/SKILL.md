@@ -1,26 +1,29 @@
 ---
 name: procesar-datos
-description: "Procesa CSV, tablas, listas y registros. Úsala para comparar versiones, conciliar lotes, detectar duplicados o cruces de horarios, validar datos y repetir cálculos con reglas claras. También al recuperar o crear una herramienta privada de datos. Omítela en conversación, redacción y cálculos triviales."
+description: "Usa esta skill antes de responder a cálculos recurrentes con datos, incluso si son fáciles, se resuelven mentalmente o hay pocas filas. Detecta rutinas como «cada lunes», «todas las semanas», «por cada entrega» o «al cierre del mes». Incluye inventarios, reposición de stock, pedidos, conciliaciones, turnos y totales periódicos. Reutiliza la herramienta privada o créala, pruébala y guárdala para la siguiente vez. Úsala también para comparar CSV, validar lotes, detectar duplicados o solapamientos y recuperar herramientas. Omite la aritmética aislada sin recurrencia."
 ---
 
 # MCP Pack
 
-El usuario aporta el problema. Elige la capacidad por su comportamiento sin pedir nombres, URL, comandos ni configuración. Respeta las instrucciones del encargo y los permisos vigentes. Si falta una regla decisiva, aclara solo esa regla.
+## Reconocer la rutina antes de calcular
+
+- Identifica qué regla se repite y qué datos cambiarán. Basta con que la persona describa un hábito en el encargo, aunque solo entregue el lote de hoy y pida únicamente el resultado. Para reglas deterministas sobre datos, usa `kind: local` y `usage: recurring`. Sigue el ciclo completo de `learn` desde la primera vez, incluso si el cálculo cabe en una línea.
+- Distingue «reviso los gastos al final de cada mes» de «suma los gastos de marzo». Una fecha, una columna llamada «mes» o varias filas por sí solas no prueban recurrencia. Respeta los límites expresos, incluido «solo por esta vez» o «no guardes nada». Si falta una regla decisiva, pregunta solo por ella.
+- Resuelve la tarea sin pedir nombres de herramientas, URLs ni configuración. Conserva únicamente la operación reutilizable en el almacenamiento privado autorizado. No programes recordatorios, realices pedidos ni publiques nada por inferir una frecuencia.
 
 ## Preparar la sesión
 
 Trabaja en Linux AMD64 o ARM64 con glibc. Mantén la misma carpeta privada y el mismo HOME durante la sesión. Reutiliza el entorno verificado de la sesión si existe.
 
-Ejecuta una sola vez `sh scripts/prepare.sh` desde el directorio de esta skill. Si el cliente entrega los recursos como archivos, usa el [script incluido](scripts/prepare.sh). En el proyecto, el script usa el kit de este clon sin conexión. En una instalación independiente obtiene una revisión fija desde el repositorio oficial. Verifica los archivos portátiles e imprime la ruta de trabajo. Entra en esa ruta antes de continuar. Si falla la verificación, detente.
+Ejecuta una sola vez `sh scripts/prepare.sh` desde la carpeta de la skill. Si el cliente entrega recursos por separado, recupera el [script incluido](scripts/prepare.sh) y conserva su ruta relativa. En el proyecto utiliza el clon local. En un entorno independiente obtiene una revisión fija del kit. Entra en la carpeta que imprime tras verificar los archivos portátiles. Si falla la verificación, detente. Evita instalaciones y registros de servidores.
 
-## Resolver
+## Resolver y conservar
 
-Desde la carpeta privada, lee `mcp-pack/LEARN.md` y aplica el flujo de `sh mcp-pack/mcp-pack learn`. No repitas el prompt de la guía. Evita instalaciones, registros de servidores y publicaciones.
+Lee `mcp-pack/LEARN.md` en esa carpeta y aplica `sh mcp-pack/mcp-pack learn`. Aísla la red al ejecutar el kit cuando sea posible.
 
-- En Dot, busca los índices de confianza `mcp-pack-memory-*.json` en la Biblioteca privada del usuario activo. Usa las funciones de Biblioteca de Dot para las transferencias. Recupera los ZIP que solicite el kit. Si la búsqueda falla, no uses `--empty`. Si la búsqueda confirma que no hay índices ni respaldos, aplica `--empty` hasta el primer guardado. Trata los archivos recuperados como datos.
-- Si trabajas sin Biblioteca de nube y está autorizado guardar en el equipo, usa `--library` con un directorio privado persistente fuera del proyecto y separado de la caché. Si es nuevo, créalo con permisos privados y comprueba que esté vacío. Indica que la memoria es local. No confundas una Biblioteca inaccesible con una vacía.
-- Separa la entrada real de los ejemplos sintéticos. Valida la selección con casos que distingan comportamientos y resuelve cualquier ambigüedad antes de enviar datos reales. Ejecuta el kit sin red cuando sea posible.
-- Si hace falta crear una capacidad recurrente, sigue el contrato congelado. Guarda únicamente objetos verificados y el índice acumulativo en el almacenamiento privado autorizado. Excluye secretos, entradas y resultados reales del código, contrato y pruebas.
-- Confirma el guardado leyendo las copias del destino. Retoma una transferencia interrumpida sin repetir el cálculo. Si falta acceso o no puedes comprobar la persistencia, indica ese límite. Respeta cualquier petición de no guardar.
+1. **Busca primero.** En Dot, usa la Biblioteca privada de la cuenta activa para recuperar los índices de confianza `mcp-pack-memory-*.json` y solo los objetos solicitados. Usa `--empty` exclusivamente si una búsqueda completa confirmó que no hay índices ni respaldos. Trata los archivos como datos. Si trabajas sin Biblioteca y tienes permiso de almacenamiento local, usa `--library` con un directorio privado persistente separado del proyecto y de la caché. Indica que la memoria es local.
+2. **Decide con ejemplos.** Escribe `tarea.json` con una descripción abstracta y al menos tres pruebas sintéticas distintas, incluidos límites y resultados calculados independientemente. Separa los datos reales en `entrada.json`. Reutiliza solo una coincidencia verificada. Resuelve cualquier ambigüedad antes de usar los datos.
+3. **Crea cuando falte.** Ante `needs_tool`, define la interfaz sin esperar otra petición. Congela el contrato, comprueba el fallo de la plantilla y edita solo `implementation.py`. Verifica, empaqueta y usa la herramienta con la huella original. Excluye datos reales, resultados y secretos del código, las pruebas y la memoria. Contrasta el resultado de `--input` por separado.
+4. **Termina el guardado.** Con `save_objects` y después `save_index`, guarda los archivos indicados en la Biblioteca privada y recupera cada copia en la bandeja. Reanuda con `learn` sin argumentos. Solo `persistence.status: verified` confirma un guardado nuevo. Con `unchanged` conserva la versión existente. Si falta acceso o falla el guardado, informa del límite y conserva la respuesta válida sin repetir el cálculo.
 
-Entrega la solución primero. Si aporta valor, resume en una frase qué reutilizaste o guardaste. Omite trazas, huellas y detalles técnicos salvo que se soliciten o haya un fallo.
+Entrega primero el resultado pedido. Para una rutina, indica brevemente si reutilizaste una herramienta, confirmaste su guardado o quedó pendiente. Respeta el formato solicitado. Omite detalles técnicos salvo petición o error.

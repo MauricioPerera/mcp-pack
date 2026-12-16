@@ -18,7 +18,7 @@ if [ -n "$repo" ]; then
     ln -s "$repo" "$work/mcp-pack"
 else
     # A standalone installation must not execute another project's copy from $PWD.
-    rev=ee882c0681dc4adf367e6b7cb0355342cfb4c933
+    rev=174aa2e1c1fb917d8b6de340e5343242bd77c2e8
     git init -q "$work/mcp-pack"
     GIT_TERMINAL_PROMPT=0 git -C "$work/mcp-pack" fetch -q --depth=1 --no-tags \
         https://github.com/MauricioPerera/mcp-pack.git "$rev"
