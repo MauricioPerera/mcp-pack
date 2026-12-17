@@ -1,5 +1,7 @@
 """Exercise private handoffs across empty offline homes. Synthetic data only."""
+import csv
 import hashlib
+from itertools import permutations
 import json
 import os
 from pathlib import Path
@@ -520,6 +522,15 @@ def batch_delivery(root):
     assert reused["routine"]["status"] == "applied" and reused["routine"]["id"] == sha(record)
     assert reused["result"] == reverse["result"]
     assert [i["field"] for i in reused["lookup"]["inputs"]] == ["end", "start"]
+    # Keep the approved version roles while one file permutes its columns.
+    paths[1].write_bytes(f'group,code,quantity\n"alpha,beta",X,{SECRET}\n'.encode())
+    records[1].update(size_bytes=paths[1].stat().st_size, workspace_sha256=sha(paths[1]))
+    put(metadata, records[::-1])
+    reader.lookup(index, second, record)
+    moved = reader.run(*swapped)
+    assert moved["routine"]["id"] == sha(record) and moved["routine"]["status"] == "applied"
+    assert moved["result"] == reverse["result"]
+    assert [i["inputSha256"] for i in moved["lookup"]["inputs"]] == list(map(sha, reversed(paths)))
     reader.lookup(index, second, record)
     put(metadata, [dict(r, file_name=f"sheet_{i}.csv") for i, r in enumerate(records[::-1])])
     stopped = reader.run(*swapped)
@@ -579,12 +590,57 @@ def metrics(root, vault):
                           "int(row['rechazadas'])", [3, 6, 2])]
 
 
+def column_orders(root, vault, indexes, accepted):
+    """Exercise a pre-1.13.1 decision, not one written by the new selector."""
+    def digest(value):
+        return hashlib.sha256((json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode()).hexdigest()
+
+    names = ["lote", "recibidas", "rechazadas"]
+    samples = [([["A", "12", "3"]], 9), ([["B", "7", "0"], ["C", "11", "6"]], 12), ([["D, E", "2", "2"]], 0)]
+    field = digest([",", names])
+    probes = digest([[{"csv": [names, rows]}, {"total": answer}] for rows, answer in samples])
+    entry, = json.loads(indexes[0].read_bytes())["packages"]
+    pins = {k: entry[k] for k in ("packageSha256", "implementationSha256", "contractSha256", "objectSha256")}
+    choice = dict(pins, tool="unidades_aceptadas", probesSha256=probes,
+                  binding=dict(method="single", fields={"csv": field}, versions=[]))
+    value = dict(format="mcp-pack/routine-v1", shapeSha256=digest([field]), parents=[], selection=choice)
+    record = root / f"mcp-pack-routine-{digest(value)}.json"
+    record.write_text(json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n")
+    for i, order in enumerate(permutations(names)):
+        reader = Cloud(root, f"column order {i}")
+        reader.lookup(*indexes, record)
+        for path in (*indexes, record):
+            shutil.copy(path, reader.inbox)
+        data = reader.cwd / "delivery.csv"
+        with data.open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=order)
+            writer.writeheader()
+            writer.writerows([dict(lote="X, Y", recibidas=30, rechazadas=6),
+                              dict(lote="Z", recibidas=21, rechazadas=5)])
+        flags = native_flags(reader, data)
+        request = reader.run(*flags)
+        assert request["objects"] == ["mcp-pack-object-" + entry["objectSha256"] + ".zip"]
+        shutil.copy(vault / request["objects"][0], reader.inbox)
+        preview = reader.run(*flags)
+        assert preview["routine"]["status"] == "matched" and preview["lookup"]["status"] == "ready"
+        used = reader.run(*flags, "--reuse-only")
+        assert used["status"] == "used" and used["decision"] == "reuse" and used["origin"] == "memory"
+        assert used["routine"]["status"] == "applied" and used["routine"]["id"] == sha(record)
+        assert used["routine"]["probesSha256"] == probes and used["packageSha256"] == accepted["packageSha256"]
+        assert used["acceptance"]["passed"] == used["candidates"][0]["passed"] == 3
+        assert used["lookup"]["inputSha256"] == sha(data) and used["lookup"]["attachment"] == "matched_transfer"
+        assert used["result"]["structuredContent"] == {"total": 40} and used["persistence"]["status"] == "unchanged"
+        assert not (reader.inbox / ".pending-routine").exists()
+    print("PASS six column orders: six fresh homes, one legacy routine, one object, 3 + 3 checks", flush=True)
+
+
 def routine_delivery(root):
     vault = root / "routine vault"
     vault.mkdir()
     first, second = metrics(root, vault)
     indexes = (first[0], second[0])
     before = {f.name: sha(f) for f in vault.iterdir()}
+    column_orders(root, vault, indexes, first[1])
     a = Cloud(root, "choice")
     a.lookup(*indexes)
     for index in indexes:
@@ -613,7 +669,7 @@ def routine_delivery(root):
     for index in indexes:
         shutil.copy(index, b.inbox)
     new = b.cwd / "different.csv"
-    new.write_text("lote,recibidas,rechazadas\nZ,30,6\nT,21,5\n")
+    new.write_text("rechazadas,lote,recibidas\n6,Z,30\n5,T,21\n")
     incoming = native_flags(b, new)
     run = (*incoming, "--reuse-only")
     pending = b.run(*run)

@@ -52,10 +52,20 @@ def render(names, body, delimiter, style):
     return out.getvalue()
 
 
+def reorder(fixture, target):
+    """Move header and cells together, only for an exact one-to-one permutation."""
+    source, body = fixture
+    positions = {name: i for i, name in enumerate(source)}
+    require(len(positions) == len(source) == len(target) and positions.keys() == set(target),
+            "different table columns")
+    order = [positions[name] for name in target]
+    return tuple(target), tuple(tuple(row[i] for i in order) for row in body)
+
+
 def probes(doc, tool, field, names, delimiter):
     """Re-serialize two or three distinct positive fixtures, preserving their expected answers."""
     header = keys(names)
-    if len(header) < 2 or len(set(header)) != len(header):
+    if len(header) < 2 or not all(header) or len(set(header)) != len(header):
         return []
     cases = [case for case in doc["acceptance_tests"] if case["tool"] == tool["name"]]
     known = {case["input"][field] for case in cases if isinstance(case["input"].get(field), str)}
@@ -64,15 +74,11 @@ def probes(doc, tool, field, names, delimiter):
         sample = case["input"].get(field)
         if "expected" not in case or not isinstance(sample, str):
             continue
-        try:
-            rows = csv.reader(io.StringIO(sample.removeprefix("\ufeff"), newline=""),
-                              delimiter=delimiter, strict=True)
-            if keys(next(rows, [])) != header:
-                continue
-            body = tuple(tuple(row) for row in rows)
-        except csv.Error:
+        fixture = text_fixture(sample, delimiter)
+        if not fixture or set(fixture[0]) != set(header):
             continue
-        if not body or body in seen or any(len(row) != len(names) for row in body):
+        _, body = reorder(fixture, header)
+        if not body or body in seen:
             continue
         for style in FORMATS:
             variant = render(names, body, delimiter, style)
@@ -111,12 +117,14 @@ def text_fixture(value, delimiter):
 
 
 def projection(source, target):
-    """Preserve shared labels. Try remaining columns in order, solely in probes."""
+    """Preserve shared labels. Project other synthetic columns in a stable order."""
     if len(source) > len(target) or not set(source).intersection(target):
         return None
     positions = {key: i for i, key in enumerate(source)}
-    remaining = iter(i for i, key in enumerate(source) if key not in target)
-    return tuple(positions[key] if key in positions else next(remaining, None) for key in target)
+    # Project only synthetic cells. Extra columns keep the same values across uploads.
+    remaining = (i for i, key in enumerate(source) if key not in target)
+    positions.update(zip(sorted(set(target) - set(source)), remaining))
+    return tuple(positions.get(key) for key in target)
 
 
 def adapt_fixture(spec, sample, names, delimiter, style):

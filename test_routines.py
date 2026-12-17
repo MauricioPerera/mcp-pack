@@ -1,5 +1,8 @@
 """Private decisions are portable, not a log of the user's data."""
 import copy
+import csv
+import io
+from itertools import permutations
 import json
 from pathlib import Path
 import shutil
@@ -7,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from authoring import attachment, autonomy, memory, routines, table_probes
+from authoring import attachment, autonomy, memory, routine_selection, routines, table_probes
 from authoring.multi_table import Table
 import test_learning
 
@@ -33,15 +36,40 @@ class Records(unittest.TestCase):
         path.rename(self.root / path.name)
         return identity
 
-    def test_shape_ignores_transport_and_rows_not_ordered_columns_format_or_arity(self):
+    def test_shape_ignores_file_and_column_order_but_keeps_format_names_and_arity(self):
         other = Table("file.tsv", ["1", "2"], "\t")
         self.assertEqual(self.key, routines.shape([Table("other.csv", ["category ", "COUNT"], ",")]))
         self.assertEqual(routines.shape([other, self.table]), routines.shape([self.table, other]))
+        moved = self.table._replace(names=["Count", "Category"])
+        self.assertEqual(routines.shape([other, self.table]), routines.shape([moved, other]))
+        self.assertEqual(self.key, routines.shape([moved]))
         for tables in ([self.table, self.table], [other], [self.table._replace(delimiter="\t")],
-                       [self.table._replace(names=["Count", "Category"])]):
+                       [self.table._replace(names=["Count", "Kind"])], [self.table._replace(names=["Count"])]):
             self.assertNotEqual(routines.shape(tables), self.key)
         with self.assertRaises(ValueError):
             routines.shape([self.table._replace(names=["same", " Same"])])
+
+    def test_witness_commits_to_cells_by_column_not_position(self):
+        tool = {"name": "count", "inputSchema": {"type": "object", "properties": {"csv": {"type": "string"}},
+                                                 "required": ["csv"], "additionalProperties": False}}
+        names = ["zone", "id", "amount"]
+        cases = [{"tool": "count", "input": {"csv": f'zone,id,amount\n"N, E",{i},8\n'},
+                  "expected": {"count": i}} for i in range(3)]
+        frozen = None
+        for order in permutations(names):
+            t = Table("unused", order, ",")
+            checks = table_probes.probes({"acceptance_tests": cases}, tool, "csv", order, ",")
+            self.assertEqual(len(checks), 3)
+            for i, check in enumerate(checks):
+                rows = csv.DictReader(io.StringIO(check["input"]["csv"]))
+                self.assertEqual(rows.fieldnames, list(order))
+                self.assertEqual(list(rows), [{"zone": "N, E", "id": str(i), "amount": "8"}])
+            selected = routine_selection.decision(self.selected, "count", {}, [t], checks, None)
+            frozen = frozen or selected
+            self.assertEqual(frozen, selected)
+        checks[0]["input"]["csv"] = checks[0]["input"]["csv"].replace('"8"', '"9"')
+        changed = routine_selection.decision(self.selected, "count", {}, [t], checks, None)
+        self.assertNotEqual(frozen["probesSha256"], changed["probesSha256"])
 
     def test_parallel_writes_require_confirmation_and_revocation_is_order_independent(self):
         first = self.write([], self.selected)
@@ -190,6 +218,49 @@ class PrivateChoice(unittest.TestCase):
                 blocked = self.learn(*self.flags, "--reuse-only")
                 self.assertEqual(blocked["status"], "needs_confirmation")
                 self.assertEqual(blocked["lookup"]["status"], "ready")
+
+    def test_legacy_order_conflict_and_stale_evidence_block_before_rows(self):
+        current = self.save()
+        value = json.loads(current.read_bytes())
+        old_key = routines.digest([",", ["value", "key"]])
+        value["shapeSha256"] = routines.digest([old_key])
+        value["selection"]["binding"]["fields"]["text"] = old_key
+        value["selection"]["probesSha256"] = "c" * 64
+        raw = routines.encode(value)
+        other = self.inbox / (routines.PREFIX + memory.sha(raw) + ".json")
+        other.write_bytes(raw)
+        self.lookup(self.index, current, other)
+        self.doc.return_value["acceptance_tests"] = [
+            dict(tool="echo", input={"text": f"value,key\n{n},x\n"}, expected={"text": str(n)})
+            for n in range(3)]
+        with patch.object(attachment, "consume", side_effect=AssertionError("live rows")):
+            blocked = self.learn(*self.flags, "--reuse-only")
+            self.assertEqual(blocked["status"], "ambiguous")
+            self.assertEqual(blocked["routine"]["status"], "conflict")
+            self.assertEqual(len(blocked["routine"]["heads"]), 2)
+            current.unlink()
+            self.lookup(self.index, other)
+            stale = self.learn(*self.flags, "--reuse-only")
+            self.assertEqual(stale["status"], "needs_confirmation")
+            self.assertEqual(stale["table"]["reason"], "routine_evidence_changed")
+            self.assertEqual(stale["lookup"]["status"], "ready")
+
+    def test_permutation_with_position_dependent_tool_stops_before_live_input(self):
+        record = self.save()
+        self.path.write_bytes(b"value,key\n55,private\n")
+        flags = self.native(self.path)
+        self.assertEqual(self.learn(*flags, "--choices")["choices"][0]["id"], self.selection)
+        with patch.object(autonomy, "match", return_value=([], [])) as run, \
+                patch.object(attachment, "consume", side_effect=AssertionError("live rows")):
+            result = self.learn(*flags, "--reuse-only")
+        self.assertEqual(result["status"], "no_match")
+        self.assertNotIn("result", result)
+        self.assertEqual(result["lookup"]["status"], "ready")
+        self.assertEqual(result["routine"]["id"], memory.file_sha(record))
+        checks = run.call_args.args[0]["checks"]
+        self.assertTrue(all(check["input"]["text"].startswith('"value","key"') for check in checks))
+        self.assertNotIn("private", json.dumps(checks))
+        self.assertIsNone(routines.pending(self.inbox))
 
     def test_changed_routine_during_verification_prevents_invocation(self):
         record = self.save()

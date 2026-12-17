@@ -30,14 +30,18 @@ def valid_name(name):
             and is_hash(name[len(PREFIX):-5]))
 
 
-def table_key(table):
-    columns = [name.strip().casefold() for name in table.names]
+def columns(table):
+    columns = tuple(name.strip().casefold() for name in table.names)
     require(columns and all(columns) and len(set(columns)) == len(columns), "duplicate or empty columns")
-    return digest([table.delimiter, columns])
+    return columns
+
+
+def table_key(table):
+    return digest([table.delimiter, sorted(columns(table))])
 
 
 def shape(tables):
-    # Preserve column order and multiplicity, but not arrival order.
+    # Keep the delimiter and multiplicity of each table, independent of either order.
     return digest(sorted(map(table_key, tables)))
 
 

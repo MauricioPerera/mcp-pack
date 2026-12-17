@@ -6,7 +6,7 @@ Una herramienta guardada indica qué cálculo puede hacer el agente. Una rutina 
 
 1. Adjunta un archivo. Si dos herramientas pueden procesarlo y ninguna es la habitual, Dot puede preguntar «¿Quieres el saldo total o solo el saldo pendiente?».
 2. Contesta «Solo el pendiente. Recuérdalo para estos archivos». El agente usa esa operación, comprueba el resultado MCP y guarda una decisión privada. Una elección sin permiso para recordar vale para esa entrega.
-3. En otro hilo adjunta una tabla nueva con las mismas columnas. Dot puede aplicar la decisión, recuperar el paquete fijado y volver a ejecutar las pruebas antes de entregar las filas.
+3. En otro hilo adjunta una tabla con las mismas columnas, en cualquier orden. Dot puede aplicar la decisión, recuperar el paquete fijado y volver a ejecutar las pruebas antes de entregar las filas.
 4. Puedes pedir «Esta vez calcula el total», «En adelante usa el total» u «Olvida la elección para estas tablas». Si hay dudas sobre el alcance, el agente debe preguntar.
 
 Los ejemplos suponen que el usuario ya tiene herramientas compatibles en su Biblioteca. Cada cuenta conserva sus propios paquetes. El plugin no trae datos ni decisiones de otras cuentas.
@@ -30,7 +30,11 @@ La consulta caduca a los 30 minutos. El ejecutable puede inspeccionar varias vec
 
 ### Forma de los datos y roles
 
-Cada tabla se identifica por el separador y las cabeceras en orden, recortadas en ambos extremos y normalizadas con `casefold`. La huella del conjunto incluye las repeticiones y prescinde del orden de adjuntar. Otro nombre, otros valores y otra cantidad de filas son válidos. Si cambia el esquema, se vuelve al descubrimiento ordinario y la elección anterior no se transfiere al nuevo formato.
+La huella de cada tabla nueva combina el separador y los nombres de columna ordenados tras recortar espacios y aplicar `casefold`. Se rechazan nombres vacíos y duplicados. La huella del conjunto incluye las repeticiones y prescinde del orden de adjuntar. Otro nombre de archivo, otros valores y otra cantidad de filas son válidos. Cambiar el separador, añadir, quitar o renombrar columnas requiere una nueva coincidencia.
+
+El kit genera las pruebas en el orden del adjunto y mueve cada valor sintético junto con su columna. Para comprobar la huella de las pruebas reconstruye el orden de la decisión. El MCP recibe el archivo en el orden original de entrega, tras verificar los bytes y las pruebas. Una herramienta que depende de una posición fija puede fallar en estas pruebas antes de recibir las filas.
+
+Las decisiones anteriores a 1.13.1 conservan su identificador. El kit contrasta las huellas antiguas con la cabecera y los ejemplos positivos del contrato verificado, sin generar permutaciones ni reescribir la Biblioteca. Si el orden antiguo no puede demostrarse, no se aplica esa decisión. Si dos decisiones activas de estructuras distintas coinciden tras cambiar el orden, se informa de un conflicto. Una elección puntual permite procesar el envío sin cambiar las preferencias.
 
 Con varias tablas hay un argumento `--file` por entrada. Para guardar una serie numérica como `lista_v10.csv`, `lista_v2.csv`, el agente debe confirmar los campos de menor a mayor versión mediante `--roles base,actual`. Los roles explícitos prevalecen sobre la convención de `required`. Los nombres pueden cambiar si conservan una serie inequívoca. Sin esa evidencia, el motor pide confirmación. Para columnas distinguibles conserva la relación entre cada campo y su huella de cabeceras. Cada contrato debe proporcionar al menos dos ejemplos positivos de tabla adaptables.
 

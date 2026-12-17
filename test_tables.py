@@ -97,8 +97,13 @@ class Matching(unittest.TestCase):
         for i, check in enumerate(checks):
             for j, key in enumerate(("source", "result")):
                 parsed = list(csv.reader(io.StringIO(check["input"][key])))
-                self.assertEqual(parsed, [["new", "code", "more"], [str(i + j), "A", "0"]])
+                self.assertEqual(parsed, [["new", "code", "more"], ["0", "A", str(i + j)]])
             self.assertEqual(check["expected"], cases[i]["expected"])
+        moved = [t._replace(names=t.names[::-1]) for t in tables]
+        for before, after in zip(checks, table_probes.joint_probes(PAIR, cases, assignment, moved), strict=True):
+            for field in assignment:
+                self.assertEqual(list(csv.DictReader(io.StringIO(before["input"][field]))),
+                                 list(csv.DictReader(io.StringIO(after["input"][field]))))
         self.assertFalse(table_probes.joint_probes(PAIR, [cases[0], cases[0]], assignment, tables))
         del cases[1]["expected"]
         cases[2]["input"]["result"] = "unrelated,table\n1,2\n"

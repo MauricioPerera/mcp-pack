@@ -558,7 +558,12 @@ class Learning(unittest.TestCase):
                     case('"Name",Amount\r\nA,4\r\n'), case(b.replace("Amount", "Other")),
                     case("Name,Amount\n\"unfinished,1\n"), case("anything")):
             self.assertFalse(probes(case(a), bad))
-        self.assertFalse(probes(case(a), case(b), names=("Amount", "Name")))
+        moved = probes(case(a), case(b), names=("Amount", "Name"))
+        self.assertEqual([table_probes.text_fixture(p["input"]["text"], ",") for p in moved], [
+            (("amount", "name"), (("4", "A"),)), (("amount", "name"), (("9", "B, C"),))])
+        self.assertFalse(probes(case(a), case("Amount,Name\n4,A\n")))  # same row twice
+        self.assertFalse(probes(case(a), case(b), names=("Amount", "Amount")))
+        self.assertFalse(probes(case(a), case(b), names=("Amount", "Name", "extra")))
         self.assertFalse(probes(case(a), case(b), delim="\t"))
         self.assertFalse(probes(case("X,X\n1,2\n"), case("X,X\n3,4\n"), names=("X", "X")))
         self.assertFalse(probes(case("X\n1\n"), case("X\n3\n"), names=("X",)))
