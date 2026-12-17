@@ -38,6 +38,13 @@ class DotPlugin(unittest.TestCase):
             self.assertIn(batch + "SKILL.md", links(route + "SKILL.md"))
             self.assertIn(workflow + "references/continuar.md", links(workflow + "SKILL.md"))
             instructions = z.read(workflow + "references/continuar.md").decode()
+            # A standalone clone never needs a lookup payload. Keep the
+            # network bootstrap separate from the local, private operation.
+            prepare = "sh scripts/prepare.sh </dev/null"
+            lookup = "sh mcp-pack/mcp-pack learn --lookup -"
+            self.assertLess(instructions.index(prepare), instructions.index(lookup))
+            self.assertNotIn("scripts/prepare.sh --lookup", instructions)
+            self.assertIn(prepare, z.read(workflow + "SKILL.md").decode())
             for flag in ("message_file_id", "workspace_sha256", "size_bytes", "text_table",
                          "--attachment adjunto.json", "matched_transfer", "--reuse-only",
                          "mcp-pack-routine-", "missingRoutines", "--choose", "--remember",
@@ -49,6 +56,9 @@ class DotPlugin(unittest.TestCase):
                              "message_file_id", "workspace_sha256", "lookup.inputs", "--reuse-only"):
                 self.assertIn(fragment, joint)
             bootstrap = z.read(workflow + "scripts/prepare.sh")
+            self.assertIn(b"credential.helper=", bootstrap)
+            self.assertIn(b"http.extraHeader=", bootstrap)
+            self.assertIn(b'test "$(git -C "$work/mcp-pack" rev-parse HEAD)" = "$rev"', bootstrap)
             self.assertIn(b"authoring/table_probes.py", bootstrap)
             self.assertIn(b"authoring/multi_table.py", bootstrap)
             self.assertIn(b"authoring/routines.py", bootstrap)

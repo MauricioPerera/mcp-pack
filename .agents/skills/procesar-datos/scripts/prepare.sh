@@ -44,7 +44,8 @@ else
     # A standalone installation must not execute another project's copy from $PWD.
     rev=b6b31a2b48609d9849472698fdc07855da4db7aa
     git init -q "$work/mcp-pack"
-    GIT_TERMINAL_PROMPT=0 git -C "$work/mcp-pack" fetch -q --depth=1 --no-tags \
+    # Public, read-only bootstrap. Never use a credential helper or inherited auth header.
+    GIT_TERMINAL_PROMPT=0 git -C "$work/mcp-pack" -c credential.helper= -c http.extraHeader= fetch -q --depth=1 --no-tags \
         https://github.com/MauricioPerera/mcp-pack.git "$rev" </dev/null
     git -C "$work/mcp-pack" checkout -q --detach FETCH_HEAD
     test "$(git -C "$work/mcp-pack" rev-parse HEAD)" = "$rev"

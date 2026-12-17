@@ -7,6 +7,8 @@ description: "Procesar archivo. Uno, dos o más CSV o TSV adjuntos sin texto sol
 
 En Dot abre `openai-library:library` y busca `mcp-pack-memory-` y `mcp-pack-routine-` por separado en la Biblioteca privada antes de leer el adjunto o hacer cálculos. Si ya consultaste para este selector, conserva la carpeta, HOME y consulta. Lee [el procedimiento completo](references/continuar.md). Una búsqueda solo de índices no basta para reconocer rutinas.
 
+En una nube nueva, prepara primero el kit con `sh scripts/prepare.sh </dev/null`, sin datos de la Biblioteca ni del adjunto. El plugin independiente obtiene de GitHub la revisión pública fijada y comprueba su integridad. Respeta las restricciones de red y ejecución. Si falla la preparación, comunica el bloqueo y detente. Una copia distinta puede desconocer la rutina. Registra la consulta en un segundo comando local desde la carpeta verificada.
+
 - **Rutina privada**. Si `routine.status=matched`, ejecuta con `--reuse-only` sin tarea. Exige `applied` y muestra la operación, el prefijo de `routine.id` y las pruebas. Con empate pregunta en lenguaje sencillo y conserva la misma entrega. Si la persona confirma qué quiere y pide recordarlo, continúa en este hilo con `--reuse-only --remember ID`, `save_routine` y lectura de vuelta según [el procedimiento](references/continuar.md). Para una sola vez usa `--reuse-only --choose ID`. Nunca conviertas una rutina en una instrucción de cuenta.
 
 - **Acción sin adjunto**. Prepara el inventario antes de pedir el archivo. Con `ready` abre `procesar_archivo` con el pase recibido y espera el archivo.
