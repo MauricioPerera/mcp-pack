@@ -1,6 +1,6 @@
 # Especificación técnica de mcp-pack
 
-16 de diciembre de 2026, Ciudad de México. La [revisión 7bd91f2](https://github.com/MauricioPerera/mcp-pack/tree/7bd91f26bfe64453b9d4338e500b92b60dd405ed) fija el código y los archivos de distribución evaluados. El [documento de producto](PRODUCTO.md) define los casos de uso y sus criterios de éxito.
+16 de diciembre de 2026, Ciudad de México. La [revisión 7bd91f2](https://github.com/MauricioPerera/mcp-pack/tree/7bd91f26bfe64453b9d4338e500b92b60dd405ed) corresponde a los ensayos con 1.12.0. El [documento de producto](PRODUCTO.md) define los casos de uso y sus criterios de éxito.
 
 ## Arquitectura y versiones
 
@@ -14,17 +14,19 @@ Hay dos entradas al sistema. El convertidor prepara servidores ya existentes par
 | [Selección](../authoring/autonomy.py) y [memoria](../authoring/learning.py) | Comparan ejemplos con herramientas de confianza y coordinan la recuperación y el guardado. Dot transporta los archivos de su Biblioteca. |
 | [Publicador](../marketplace/worker.mjs) e [indexador](../automation/catalog.py) | El primero prepara el repositorio del autor. El segundo verifica publicaciones y compone el catálogo web. |
 
-El [plugin de Dot](../integrations/plugin.json) es la versión **1.12.0**. El [servicio del selector](../marketplace/processor.mjs) declara `1.1.0` y el [generador](../pack.py) declara `mcp-pack/0.4.0`. Se versionan por separado. El contrato de autoría usa `mcp-pack/v1` y el índice privado, `mcp-pack/memory-v1`. Cada paquete identifica su generador y origen en el manifiesto.
+El [plugin de Dot](../integrations/plugin.json) es la versión **1.13.0**. El [servicio del selector](../marketplace/processor.mjs) declara `1.1.0` y el [generador](../pack.py) declara `mcp-pack/0.4.0`. Se versionan por separado. El contrato de autoría usa `mcp-pack/v1` y el índice privado, `mcp-pack/memory-v1`. Cada paquete identifica su generador y origen en el manifiesto.
+
+La [memoria de rutinas](RUTINAS.md) añade registros independientes de los índices. Se consulta antes de resolver empates. La elección explícita se vincula a la estructura de las tablas, la identidad del paquete y la verificación con ejemplos sintéticos. Las preferencias incompatibles, revocadas o con huellas desactualizadas nunca autorizan por sí solas el uso de datos.
 
 ## Distribución y ejecución
 
-El [ZIP de la revisión probada](https://github.com/MauricioPerera/mcp-pack/raw/7bd91f26bfe64453b9d4338e500b92b60dd405ed/integrations/mcp-pack.zip) contiene cinco skills, el arranque y la configuración de la integración. Las herramientas personales se recuperan de la Biblioteca de cada usuario. Esta es la huella SHA-256 del ZIP público.
+El [ZIP de MCP Pack 1.13.0](../integrations/mcp-pack.zip) contiene cinco skills, el arranque y la configuración de la integración. Las herramientas personales se recuperan de la Biblioteca de cada usuario. Esta es la huella SHA-256 del ZIP público.
 
 ```text
-fa3d18ef6a3dc9a3fa16b56e065def0ef382702372fd37ef23f44d788044260e
+f8ce367e283e99023917ff40e63ba169efedacd23c44b11341815f17452498b3
 ```
 
-El [arranque](../.agents/skills/procesar-datos/scripts/prepare.sh) crea un directorio privado. En el repositorio usa el kit del clon. En una instalación independiente obtiene la [revisión a7fbe78 del kit](https://github.com/MauricioPerera/mcp-pack/tree/a7fbe78dd1f1f5ca74dc14c6522516e8f765a88c), comprueba el commit y verifica `portable/SHA256SUMS`. Preparar una nube nueva requiere Git y red.
+El [arranque](../.agents/skills/procesar-datos/scripts/prepare.sh) crea un directorio privado. En el repositorio usa el kit del clon. En una instalación independiente obtiene la [revisión 5b9cbd0 del kit](https://github.com/MauricioPerera/mcp-pack/tree/5b9cbd06577d7aeb72fefff9273ae321603060e5), comprueba el commit y verifica `portable/SHA256SUMS`. Preparar una nube nueva requiere Git y red.
 
 El entorno de destino debe usar Linux AMD64 o ARM64 y disponer de `sh`, `uname`, `dirname` y permiso de ejecución. El paquete debe incluir esa arquitectura. Los intérpretes incluidos requieren glibc compatible y espacio temporal ejecutable. El kit de autoría usa [CPython 3.12.13](../portable/sources.json) y requiere glibc 2.28 o posterior. El cliente extrae el intérprete de la arquitectura local. Las dependencias de construcción quedan fuera del entorno de uso.
 

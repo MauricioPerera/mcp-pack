@@ -1,8 +1,8 @@
 # Documento de producto de mcp-pack
 
-16 de diciembre de 2026, Ciudad de México. [Código de referencia 7bd91f2](https://github.com/MauricioPerera/mcp-pack/tree/7bd91f26bfe64453b9d4338e500b92b60dd405ed) y [especificación técnica](ESPECIFICACION.md).
+16 de diciembre de 2026, Ciudad de México. [Referencia anterior 7bd91f2](https://github.com/MauricioPerera/mcp-pack/tree/7bd91f26bfe64453b9d4338e500b92b60dd405ed) y [especificación técnica](ESPECIFICACION.md).
 
-**mcp-pack permite ejecutar servidores MCP desde GitHub y conservar herramientas privadas para tareas recurrentes.** El agente puede crear una operación a partir de ejemplos, comprobarla y recuperarla en una sesión nueva. Con el plugin de Dot 1.12.0 y una operación compatible ya guardada, el usuario puede repetir la tarea adjuntando uno o varios CSV o TSV en un mensaje sin texto.
+**mcp-pack permite ejecutar servidores MCP desde GitHub y conservar herramientas privadas para tareas recurrentes.** El agente puede crear una operación a partir de ejemplos, comprobarla y recuperarla en una sesión nueva. Con el plugin de Dot 1.13.0 y una operación compatible ya guardada, el usuario puede repetir la tarea adjuntando uno o varios CSV o TSV en un mensaje sin texto.
 
 MCP significa [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). En mcp-pack, un cliente inicia el programa que ofrece las herramientas y se comunica con él de forma local. El paquete reúne ese cliente, el servidor y los componentes necesarios para ejecutarlos en Linux.
 
@@ -44,6 +44,10 @@ La primera vez conviene explicar la regla de negocio y dar un ejemplo del result
 **Si quieres consultar primero.** Inicia **Procesar archivo** y espera a que la memoria esté lista. Usa **Elegir archivos** si el cliente muestra el selector o el clip del mismo hilo. Un adjunto nativo está disponible para el chat desde el envío. Para retener los datos fuera del hilo hasta verificar la consulta, sigue la [guía de lotes protegidos](LOTE-PROTEGIDO.md).
 
 Dot decide qué skill abrir. Si necesita una indicación, elige **Procesar archivo** en el menú de MCP Pack con `@`. El kit hace la selección y ejecuta las comprobaciones sin pedir al usuario que elija índices, copie comandos o cifre los archivos.
+
+### Elegir una vez entre operaciones compatibles
+
+Si el mismo archivo permite calcular tanto las unidades aceptadas como las rechazadas, la cabecera por sí sola no indica cuál interesa. Dot puede preguntar, aplicar la respuesta una vez o, si se lo pides, [recordarla en la Biblioteca privada](RUTINAS.md). Al adjuntar otro lote con las mismas columnas, verifica la misma operación y muestra el resultado junto con el identificador de la rutina. Una regla nueva o una interpretación distinta del archivo requiere confirmación. Se puede olvidar la preferencia sin borrar las herramientas.
 
 ## Quién hace qué
 

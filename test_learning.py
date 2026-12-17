@@ -39,7 +39,9 @@ class DotPlugin(unittest.TestCase):
             self.assertIn(workflow + "references/continuar.md", links(workflow + "SKILL.md"))
             instructions = z.read(workflow + "references/continuar.md").decode()
             for flag in ("message_file_id", "workspace_sha256", "size_bytes", "text_table",
-                         "--attachment adjunto.json", "matched_transfer", "--reuse-only"):
+                         "--attachment adjunto.json", "matched_transfer", "--reuse-only",
+                         "mcp-pack-routine-", "missingRoutines", "--choose", "--remember",
+                         "save_routine", "routine.status=applied"):
                 self.assertIn(flag, instructions)
             self.assertIn(b"file_id", z.read(route + "SKILL.md"))
             joint = instructions.split("## Dos o más CSV o TSV en un mensaje")[1].split("## Archivo recibido")[0]
@@ -49,6 +51,8 @@ class DotPlugin(unittest.TestCase):
             bootstrap = z.read(workflow + "scripts/prepare.sh")
             self.assertIn(b"authoring/table_probes.py", bootstrap)
             self.assertIn(b"authoring/multi_table.py", bootstrap)
+            self.assertIn(b"authoring/routines.py", bootstrap)
+            self.assertIn(b"authoring/routine_selection.py", bootstrap)
             for entry in ("calculos-recurrentes", "procesar-datos"):
                 self.assertEqual(z.read(base + entry + "/scripts/prepare.sh"), bootstrap)
             self.assertTrue(z.getinfo(workflow + "scripts/prepare.sh").external_attr >> 16 & 0o100)
