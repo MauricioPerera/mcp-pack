@@ -1,6 +1,6 @@
 # Documento de producto de mcp-pack
 
-16 de diciembre de 2026, Ciudad de México. [Referencia anterior 7bd91f2](https://github.com/MauricioPerera/mcp-pack/tree/7bd91f26bfe64453b9d4338e500b92b60dd405ed) y [especificación técnica](ESPECIFICACION.md).
+16 de diciembre de 2026, Ciudad de México. [Código de referencia 9a32a4a](https://github.com/MauricioPerera/mcp-pack/tree/9a32a4ad14a53bee129fc472ec9246a6a3a42e99) y [especificación técnica](ESPECIFICACION.md).
 
 **mcp-pack permite ejecutar servidores MCP desde GitHub y conservar herramientas privadas para tareas recurrentes.** El agente puede crear una operación a partir de ejemplos, comprobarla y recuperarla en una sesión nueva. Con el plugin de Dot 1.13.0 y una operación compatible ya guardada, el usuario puede repetir la tarea adjuntando uno o varios CSV o TSV en un mensaje sin texto.
 
@@ -69,7 +69,7 @@ Si el mismo archivo permite calcular tanto las unidades aceptadas como las recha
 
 ## Qué se comprobó en Dot
 
-Las pruebas se hicieron con datos ficticios, en hilos independientes de una misma cuenta con el plugin y herramientas privadas ya disponibles. Cada mensaje de prueba contenía solo los adjuntos. No se nombró la herramienta ni se eligió el plugin manualmente.
+Las pruebas se hicieron con datos ficticios, en hilos independientes de una misma cuenta con el plugin y herramientas privadas ya disponibles. Cada envío inicial contenía solo los adjuntos. Para guardar una rutina se respondió a la pregunta de Dot en el primer hilo. No se nombró la herramienta ni se eligió el plugin manualmente.
 
 | Plugin | Envío | Resultado observado |
 | --- | --- | --- |
@@ -78,6 +78,10 @@ Las pruebas se hicieron con datos ficticios, en hilos independientes de una mism
 | 1.11.0 | Dos versiones de un catálogo | Pidió confirmación. El hilo terminó sin resultado ni evidencia de ejecución. |
 | 1.12.0 | Primero v1 y luego v2 | Comparó de v1 a v2 y obtuvo 3 altas, 1 baja y 2 modificaciones. |
 | 1.12.0 | Primero v2 y luego v1 | Identificó v1 como base y devolvió los mismos recuentos sin pedir aclaraciones. |
+| 1.13.0 | Un CSV con dos operaciones posibles | Preguntó cuál usar. Al pedirle recordar las unidades aceptadas, devolvió 146 y guardó la elección. |
+| 1.13.0 | Otro CSV con las mismas columnas en otro hilo | Recuperó la rutina sin otra indicación y devolvió 186 unidades aceptadas. |
+
+**Qué recuerda la [rutina](ESPECIFICACION.md#elección-y-recuperación-en-dos-hilos-de-dot).** Dos operaciones admitían las mismas columnas. El primer hilo pidió elegir. El segundo recibió únicamente otro CSV y usó la preferencia guardada para calcular el resultado nuevo.
 
 **Por qué importa invertir el envío.** De v1 a v2 el catálogo creció de 7 a 9 registros. Compararlo al revés habría dado 1 alta y 3 bajas. El total de seis cambios era igual en ambos sentidos. La [comprobación de las versiones](ESPECIFICACION.md#comparación-en-dot-con-el-orden-invertido) distingue los dos resultados.
 
@@ -89,6 +93,7 @@ Las pruebas se hicieron con datos ficticios, en hilos independientes de una mism
 | ¿Se resolvió la tarea correcta? | Las pruebas distinguen las reglas relevantes y una comprobación independiente coincide con la respuesta. |
 | ¿Se reutilizó una herramienta? | Una sesión limpia recupera el índice y los objetos necesarios. Coinciden las huellas originales y pasan los casos nuevos y los anteriores. |
 | ¿Quedó guardada? | Los objetos y después el índice se leen de vuelta desde el destino privado. Si el guardado falla, se comunica por separado del resultado. |
+| ¿Se recordó una elección? | Con los mismos datos existe un empate sin la rutina. Tras recuperar la decisión guardada en otro hilo, coinciden su identidad, la operación y el resultado independiente. |
 | ¿Se publicó una actualización? | El mismo artefacto supera las pruebas en ambas arquitecturas y hay un commit de publicación en la URL existente. Una comprobación sin cambios no cuenta como actualización. |
 
 El [catálogo de referencia](https://github.com/MauricioPerera/mcp-pack/blob/7bd91f26bfe64453b9d4338e500b92b60dd405ed/site/catalog.json) contiene **10 fichas y 135 nombres de herramientas**. Nueve fichas corresponden a paquetes generados y una a la demo inicial. Estas cifras miden el inventario. La [evidencia de pruebas](ESPECIFICACION.md#evidencia-de-ejecución) indica qué operaciones se ejecutaron.

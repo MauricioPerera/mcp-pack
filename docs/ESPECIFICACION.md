@@ -1,6 +1,6 @@
 # Especificación técnica de mcp-pack
 
-16 de diciembre de 2026, Ciudad de México. La [revisión 7bd91f2](https://github.com/MauricioPerera/mcp-pack/tree/7bd91f26bfe64453b9d4338e500b92b60dd405ed) corresponde a los ensayos con 1.12.0. El [documento de producto](PRODUCTO.md) define los casos de uso y sus criterios de éxito.
+16 de diciembre de 2026, Ciudad de México. La [revisión 9a32a4a](https://github.com/MauricioPerera/mcp-pack/tree/9a32a4ad14a53bee129fc472ec9246a6a3a42e99) corresponde al plugin 1.13.0. El [documento de producto](PRODUCTO.md) define los casos de uso y sus criterios de éxito.
 
 ## Arquitectura y versiones
 
@@ -20,7 +20,7 @@ La [memoria de rutinas](RUTINAS.md) añade registros independientes de los índi
 
 ## Distribución y ejecución
 
-El [ZIP de MCP Pack 1.13.0](../integrations/mcp-pack.zip) contiene cinco skills, el arranque y la configuración de la integración. Las herramientas personales se recuperan de la Biblioteca de cada usuario. Esta es la huella SHA-256 del ZIP público.
+El [ZIP de MCP Pack 1.13.0](https://github.com/MauricioPerera/mcp-pack/raw/9a32a4ad14a53bee129fc472ec9246a6a3a42e99/integrations/mcp-pack.zip) contiene cinco skills, el arranque y la configuración de la integración. Las herramientas personales se recuperan de la Biblioteca de cada usuario. Esta es la huella SHA-256 del ZIP público.
 
 ```text
 f8ce367e283e99023917ff40e63ba169efedacd23c44b11341815f17452498b3
@@ -145,7 +145,7 @@ La inspección y las pruebas sintéticas dejan disponible la consulta. `learn` v
 
 La [memoria de herramientas](../authoring/memory.py) admite paquetes Python de autoría con contrato. Las órdenes `inventory` y `memory import` inspeccionan o incorporan archivos sin ejecutar la implementación. `memory export` prepara la copia compacta. Un índice acumulativo `mcp-pack-memory-<sha256>.json` describe los paquetes. Cada `mcp-pack-object-<sha256>.zip` contiene los archivos propios de un paquete. Los nombres incluyen la huella de los bytes de cada archivo. El límite por índice es 16 MiB y por objeto, 32 MiB. Los clientes e intérpretes comunes se recuperan del kit compatible.
 
-1. **Descubrir.** Con `needs_library`, Dot recupera los índices privados de confianza en `mcp-pack-inbox/`. `--empty` solo corresponde a una búsqueda completa sin índices ni respaldos. `--migrate` permite incorporar respaldos compatibles. Un índice local conocido que falta en la vista recuperada impide seguir como si la biblioteca estuviera vacía.
+1. **Descubrir.** Con `needs_library`, Dot recupera los índices y las rutinas privadas de confianza en `mcp-pack-inbox/`. `--empty` solo corresponde a una búsqueda completa sin índices ni respaldos. `--migrate` permite incorporar respaldos compatibles. Un índice local conocido que falta en la vista recuperada impide seguir como si la biblioteca estuviera vacía.
 2. **Seleccionar.** `ready` permite consultar el inventario sin ejecutar herramientas. El kit verifica cada objeto solicitado y reconstruye el paquete temporalmente. Para reutilizarlo deben pasar los casos originales y los actuales. `origin: memory` indica recuperación y `origin: local` indica uso de la copia local.
 3. **Confirmar.** Con `persistence.status` igual a `save_objects`, Dot guarda los ZIP y devuelve copias leídas del destino. Con `save_index` hace lo mismo con el índice. `verified` confirma la comprobación de las copias. `unchanged` indica que no había archivos nuevos.
 4. **Reanudar.** Una transferencia pendiente tiene prioridad sobre la siguiente tarea. `needs_save` o `saved` pueden referirse a una operación anterior. Si una llamada válida termina con `persistence.status` igual a `failed`, conserva el resultado, corrige el almacenamiento y reintenta `learn` con `persistence.retry`, sin volver a enviar la tarea ni los datos.
@@ -168,7 +168,13 @@ El [kit](../authoring/attachment.py) genera `lookup.fileTicket` a partir del ID 
 
 La ruta de texto exige al menos dos ejemplos positivos con tablas distintas, dos o más columnas únicas, el mismo separador y las mismas cabeceras en orden, ignorando mayúsculas y espacios en los extremos. Descarta ejemplos negativos y filas inconsistentes. Genera hasta tres entradas distintas de las originales cambiando la representación CSV o TSV y conserva las salidas esperadas. Estas pruebas comprueban que la operación respeta la representación tabular. No demuestran por sí mismas la intención del usuario.
 
-Con una sola coincidencia de texto, `learn --file … --reuse-only` limita la selección a ese paquete y operación, ejecuta las pruebas originales y las variantes por MCP y consume la consulta antes de leer las filas. Con varias coincidencias o ninguna, se detiene. Para listas de objetos se mantiene la verificación con tarea y ejemplos nuevos. La respuesta registra la huella y el tamaño originales. CI comprueba ambas rutas en entornos nuevos y sin conexión. La activación del agente se verifica en el cliente. [Procedimiento y límites](../LEARN.md#procesar-archivo).
+Con una sola coincidencia de texto, `learn --file … --reuse-only` limita la selección a ese paquete y operación, ejecuta las pruebas originales y las variantes por MCP y consume la consulta antes de leer las filas. Si hay varias opciones sin preferencia confirmada, el kit pide elegir. Sin candidatos se detiene. Para listas de objetos admite una tarea con ejemplos nuevos o una elección confirmada con pruebas regeneradas desde el contrato. La respuesta registra la huella y el tamaño originales. CI comprueba ambas rutas en entornos nuevos y sin conexión. La activación del agente se verifica en el cliente. [Procedimiento y límites](../LEARN.md#procesar-archivo).
+
+### Memoria de rutinas
+
+Dot busca por separado los índices y los archivos `mcp-pack-routine-<sha256>.json`. Una [rutina](RUTINAS.md) relaciona la estructura del lote con una decisión verificada. Al consultar, `--choices` enumera las opciones. `--reuse-only --choose ID` elige para el envío actual. `--reuse-only --remember ID` solicita guardar la elección tras el éxito de la llamada. Para una rutina de versiones con columnas indistinguibles se confirma además el orden de los parámetros.
+
+Con `save_routine` se transfiere el registro y se vuelve a leer desde la Biblioteca. La comprobación debe terminar en `saved`, `verified` y `remembered`. En otro hilo, `matched` identifica al candidato. `applied` exige la verificación del paquete y de sus ejemplos, el consumo de la consulta y el uso correcto de la herramienta. Un conflicto o una rutina obsoleta exigen confirmación. `--forget-routine` registra una revocación para esa estructura.
 
 ### Varias entradas tabulares
 
@@ -282,7 +288,20 @@ Con el plugin 1.11.0, Dot pidió confirmar la comparación. Con 1.12.0, dos hilo
 
 La actividad mostró dos índices y un objeto pertinente. En el primer hilo se observó la transferencia del objeto. En el segundo, la búsqueda mostró el mismo nombre con huella y el mismo tamaño. La interfaz no mostró una segunda transferencia del ZIP ni la salida completa de la CLI. Los ensayos se hicieron en una cuenta ya preparada. La [tabla de resultados](PRODUCTO.md#qué-se-comprobó-en-dot) incluye las pruebas con un único archivo.
 
+### Elección y recuperación en dos hilos de Dot
+
+El 16 de diciembre de 2026 dos hilos nuevos de la misma cuenta comenzaron con un saludo. El inventario privado contenía cinco operaciones, dos compatibles con la cabecera sintética `lote,recibidas,rechazadas`. Una sumaba las rechazadas y la otra restaba las rechazadas de las recibidas. En cada hilo se adjuntó solo un CSV con un nombre neutro.
+
+1. El primer hilo encontró tres índices y ninguna rutina. Preguntó qué calcular y si debía recordarlo. Tras elegir las aceptadas y autorizar el guardado, devolvió **146** para cuatro filas, con 166 recibidas y 20 rechazadas. La actividad de Biblioteca mostró la creación y la solicitud de lectura del JSON de 718 bytes.
+2. En el segundo hilo cambiaron el nombre del CSV, los datos y el número de filas. La Biblioteca devolvió tres índices y una rutina. La transferencia solicitada incluía el mismo archivo de decisión, con el mismo identificador de archivo, nombre con huella y tamaño. Dot devolvió **186** para cinco filas, con 213 recibidas y 27 rechazadas. No hubo otra pregunta ni mensajes de seguimiento en este hilo.
+
+En ambos hilos Dot informó de tres pruebas originales y tres adicionales. En el segundo citó ocho caracteres de la huella, frente a los doce solicitados por la guía. La transferencia permitió cotejar el nombre completo. El historial visible permitió comparar las búsquedas y la transferencia de la rutina. La salida íntegra de `learn` y el ZIP de herramienta utilizado en el segundo hilo no quedaron visibles. La activación y el resultado se observaron en el cliente, y la ejecución detallada se verificó por separado.
+
+Como control independiente se ejecutó el kit en Linux sin red con los mismos dos paquetes sintéticos y los mismos CSV. En directorios personales vacíos, el segundo CSV sin la preferencia produjo `ambiguous` y ningún resultado. Con el registro reconstruido, cuya huella coincidió con el nombre del archivo de Biblioteca, solo pidió el objeto elegido y terminó en `used`, `origin: memory` y `routine.status: applied` con 186.
+
 ### Validación del kit en GitHub Actions
+
+La [ejecución de la versión 1.13.0](https://github.com/MauricioPerera/mcp-pack/actions/runs/49946533281) completó cuatro trabajos. Cada arquitectura pasó 89 pruebas unitarias de Python, además de los ensayos sin conexión de elección, recuperación en otra sesión, cambio, revocación y asignación explícita de versiones. Dos trabajos adicionales verificaron la recuperación cruzada de herramientas entre AMD64 y ARM64.
 
 La [ejecución de la versión 1.12.0](https://github.com/MauricioPerera/mcp-pack/actions/runs/49934037846) completó cuatro trabajos. En Linux AMD64 y ARM64 pasaron 78 pruebas unitarias de Python por arquitectura. Las pruebas sin red cubrieron la autoría, el guardado, la recuperación y el procesamiento de adjuntos. Los otros dos trabajos recuperaron en cada arquitectura herramientas guardadas en la otra.
 
