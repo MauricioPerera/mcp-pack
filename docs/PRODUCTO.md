@@ -2,7 +2,7 @@
 
 16 de diciembre de 2026, Ciudad de México. [Código de referencia 9a32a4a](https://github.com/MauricioPerera/mcp-pack/tree/9a32a4ad14a53bee129fc472ec9246a6a3a42e99) y [especificación técnica](ESPECIFICACION.md).
 
-**mcp-pack permite ejecutar servidores MCP desde GitHub y conservar herramientas privadas para tareas recurrentes.** El agente puede crear una operación a partir de ejemplos, comprobarla y recuperarla en una sesión nueva. Con el plugin de Dot 1.13.0 y una operación compatible ya guardada, el usuario puede repetir la tarea adjuntando uno o varios CSV o TSV en un mensaje sin texto.
+**mcp-pack permite ejecutar servidores MCP desde GitHub y conservar herramientas privadas para tareas recurrentes.** El agente puede crear una operación a partir de ejemplos, comprobarla y recuperarla en una sesión nueva. Con el plugin de Dot 1.13.2 y una operación compatible ya guardada, el usuario puede repetir la tarea adjuntando uno o varios CSV o TSV en un mensaje sin texto.
 
 MCP significa [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). En mcp-pack, un cliente inicia el programa que ofrece las herramientas y se comunica con él de forma local. El paquete reúne ese cliente, el servidor y los componentes necesarios para ejecutarlos en Linux.
 
@@ -47,7 +47,7 @@ Dot decide qué skill abrir. Si necesita una indicación, elige **Procesar archi
 
 ### Elegir una vez entre operaciones compatibles
 
-Si el mismo archivo permite calcular tanto las unidades aceptadas como las rechazadas, la cabecera por sí sola no indica cuál interesa. Dot puede preguntar, aplicar la respuesta una vez o, si se lo pides, [recordarla en la Biblioteca privada](RUTINAS.md). Al adjuntar otro lote con las mismas columnas, verifica la misma operación y muestra el resultado junto con el identificador de la rutina. Una regla nueva o una interpretación distinta del archivo requiere confirmación. Se puede olvidar la preferencia sin borrar las herramientas.
+Si el mismo archivo permite calcular tanto las unidades aceptadas como las rechazadas, la cabecera por sí sola no indica cuál interesa. Dot puede preguntar, aplicar la respuesta una vez o, si se lo pides, [recordarla en la Biblioteca privada](RUTINAS.md). Al adjuntar otro lote con las mismas columnas en cualquier orden y el mismo separador, verifica la misma operación y muestra el resultado junto con el identificador de la rutina. Una regla nueva o una interpretación distinta del archivo requiere confirmación. Se puede olvidar la preferencia sin borrar las herramientas.
 
 ## Quién hace qué
 
@@ -80,8 +80,13 @@ Las pruebas se hicieron con datos ficticios, en hilos independientes de una mism
 | 1.12.0 | Primero v2 y luego v1 | Identificó v1 como base y devolvió los mismos recuentos sin pedir aclaraciones. |
 | 1.13.0 | Un CSV con dos operaciones posibles | Preguntó cuál usar. Al pedirle recordar las unidades aceptadas, devolvió 146 y guardó la elección. |
 | 1.13.0 | Otro CSV con las mismas columnas en otro hilo | Recuperó la rutina sin otra indicación y devolvió 186 unidades aceptadas. |
+| 1.13.0 | Mismos datos con las columnas en otro orden | Con el orden original devolvió 306 aceptadas. Al mover la última columna al principio, pidió elegir la operación. |
+| 1.13.1 | CSV reordenado, con descarga del kit bloqueada | Un hilo usó una copia local de versión desconocida y volvió a preguntar. Otro se detuvo al no poder verificar el kit. |
+| 1.13.2 | El mismo CSV reordenado en un hilo nuevo | Dot aplicó la rutina anterior y devolvió 306 unidades aceptadas, sin pedir la operación. |
 
 **Qué recuerda la [rutina](ESPECIFICACION.md#elección-y-recuperación-en-dos-hilos-de-dot).** Dos operaciones admitían las mismas columnas. El primer hilo pidió elegir. El segundo recibió únicamente otro CSV y usó la preferencia guardada para calcular el resultado nuevo.
+
+**Qué cambia al mover una columna.** La prueba con Dot movió la última columna al principio. La [prueba independiente de los seis órdenes](ESPECIFICACION.md#cambio-de-orden-de-las-columnas) comprobó que la misma rutina devuelve el mismo resultado en todos ellos.
 
 **Por qué importa invertir el envío.** De v1 a v2 el catálogo creció de 7 a 9 registros. Compararlo al revés habría dado 1 alta y 3 bajas. El total de seis cambios era igual en ambos sentidos. La [comprobación de las versiones](ESPECIFICACION.md#comparación-en-dot-con-el-orden-invertido) distingue los dos resultados.
 

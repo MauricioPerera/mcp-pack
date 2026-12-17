@@ -1,6 +1,6 @@
 # Especificación técnica de mcp-pack
 
-16 de diciembre de 2026, Ciudad de México. La [revisión 9a32a4a](https://github.com/MauricioPerera/mcp-pack/tree/9a32a4ad14a53bee129fc472ec9246a6a3a42e99) corresponde al plugin 1.13.0. El [documento de producto](PRODUCTO.md) define los casos de uso y sus criterios de éxito.
+16 de diciembre de 2026, Ciudad de México. La [revisión 3e853ce](https://github.com/MauricioPerera/mcp-pack/tree/3e853cee0f0f4e316c403dd4b6d73fb33748df9a) corresponde al plugin 1.13.2. El [documento de producto](PRODUCTO.md) define los casos de uso y sus criterios de éxito.
 
 ## Arquitectura y versiones
 
@@ -14,19 +14,19 @@ Hay dos entradas al sistema. El convertidor prepara servidores ya existentes par
 | [Selección](../authoring/autonomy.py) y [memoria](../authoring/learning.py) | Comparan ejemplos con herramientas de confianza y coordinan la recuperación y el guardado. Dot transporta los archivos de su Biblioteca. |
 | [Publicador](../marketplace/worker.mjs) e [indexador](../automation/catalog.py) | El primero prepara el repositorio del autor. El segundo verifica publicaciones y compone el catálogo web. |
 
-El [plugin de Dot](../integrations/plugin.json) es la versión **1.13.0**. El [servicio del selector](../marketplace/processor.mjs) declara `1.1.0` y el [generador](../pack.py) declara `mcp-pack/0.4.0`. Se versionan por separado. El contrato de autoría usa `mcp-pack/v1` y el índice privado, `mcp-pack/memory-v1`. Cada paquete identifica su generador y origen en el manifiesto.
+El [plugin de Dot](../integrations/plugin.json) es la versión **1.13.2**. El [servicio del selector](../marketplace/processor.mjs) declara `1.1.0` y el [generador](../pack.py) declara `mcp-pack/0.4.0`. Se versionan por separado. El contrato de autoría usa `mcp-pack/v1` y el índice privado, `mcp-pack/memory-v1`. Cada paquete identifica su generador y origen en el manifiesto.
 
 La [memoria de rutinas](RUTINAS.md) añade registros independientes de los índices. Se consulta antes de resolver empates. La elección explícita se vincula a la estructura de las tablas, la identidad del paquete y la verificación con ejemplos sintéticos. Las preferencias incompatibles, revocadas o con huellas desactualizadas nunca autorizan por sí solas el uso de datos.
 
 ## Distribución y ejecución
 
-El [ZIP de MCP Pack 1.13.0](https://github.com/MauricioPerera/mcp-pack/raw/9a32a4ad14a53bee129fc472ec9246a6a3a42e99/integrations/mcp-pack.zip) contiene cinco skills, el arranque y la configuración de la integración. Las herramientas personales se recuperan de la Biblioteca de cada usuario. Esta es la huella SHA-256 del ZIP público.
+El [ZIP de MCP Pack 1.13.2](https://github.com/MauricioPerera/mcp-pack/raw/3e853cee0f0f4e316c403dd4b6d73fb33748df9a/integrations/mcp-pack.zip) contiene cinco skills, el arranque y la configuración de la integración. Las herramientas personales se recuperan de la Biblioteca de cada usuario. Esta es la huella SHA-256 del ZIP público.
 
 ```text
-f8ce367e283e99023917ff40e63ba169efedacd23c44b11341815f17452498b3
+22a6dd2226393aa812e0ede466a556d68627032302802ac496c0d1288681199c
 ```
 
-El [arranque](../.agents/skills/procesar-datos/scripts/prepare.sh) crea un directorio privado. En el repositorio usa el kit del clon. En una instalación independiente obtiene la [revisión 5b9cbd0 del kit](https://github.com/MauricioPerera/mcp-pack/tree/5b9cbd06577d7aeb72fefff9273ae321603060e5), comprueba el commit y verifica `portable/SHA256SUMS`. Preparar una nube nueva requiere Git y red.
+El [arranque](../.agents/skills/procesar-datos/scripts/prepare.sh) crea un directorio privado. En el repositorio usa el kit del clon. En una instalación independiente obtiene la [revisión b6b31a2 del kit](https://github.com/MauricioPerera/mcp-pack/tree/b6b31a2b48609d9849472698fdc07855da4db7aa), comprueba el commit y verifica `portable/SHA256SUMS`. Preparar una nube nueva requiere Git y red. Para CSV y TSV, el plugin 1.13.2 ejecuta primero `sh scripts/prepare.sh </dev/null` sin datos de Biblioteca y después registra los índices y las rutinas con `sh mcp-pack/mcp-pack learn --lookup -` en la carpeta devuelta. Una denegación del cliente detiene la preparación. El selector no debe usar una copia sin verificar.
 
 El entorno de destino debe usar Linux AMD64 o ARM64 y disponer de `sh`, `uname`, `dirname` y permiso de ejecución. El paquete debe incluir esa arquitectura. Los intérpretes incluidos requieren glibc compatible y espacio temporal ejecutable. El kit de autoría usa [CPython 3.12.13](../portable/sources.json) y requiere glibc 2.28 o posterior. El cliente extrae el intérprete de la arquitectura local. Las dependencias de construcción quedan fuera del entorno de uso.
 
@@ -166,13 +166,15 @@ El [kit](../authoring/attachment.py) genera `lookup.fileTicket` a partir del ID 
 
 `learn --file` sin tarea inspecciona la cabecera y compara dos clases de entradas. Las listas de objetos se cotejan con las columnas de su esquema. Para una herramienta de un solo campo de texto, el [generador de pruebas](../authoring/table_probes.py) lee únicamente el contrato del paquete local o del objeto compacto verificado. Los índices v1 siguen siendo válidos. Mientras falten contratos posibles devuelve `needs_objects`, aun si ya existe un candidato estructurado.
 
-La ruta de texto exige al menos dos ejemplos positivos con tablas distintas, dos o más columnas únicas, el mismo separador y las mismas cabeceras en orden, ignorando mayúsculas y espacios en los extremos. Descarta ejemplos negativos y filas inconsistentes. Genera hasta tres entradas distintas de las originales cambiando la representación CSV o TSV y conserva las salidas esperadas. Estas pruebas comprueban que la operación respeta la representación tabular. No demuestran por sí mismas la intención del usuario.
+La ruta de texto exige al menos dos ejemplos positivos con tablas distintas, dos o más columnas únicas, el mismo separador y los mismos nombres de columna en cualquier orden. Recorta los espacios de los extremos y aplica `casefold` a cada nombre. Descarta ejemplos negativos y filas inconsistentes. Genera hasta tres variantes de los ejemplos en CSV o TSV. Coloca cada valor sintético bajo su nombre de columna en el orden del adjunto y exige la salida original. Estas pruebas comprueban que la operación respeta la representación tabular. No demuestran por sí mismas la intención del usuario.
 
 Con una sola coincidencia de texto, `learn --file … --reuse-only` limita la selección a ese paquete y operación, ejecuta las pruebas originales y las variantes por MCP y consume la consulta antes de leer las filas. Si hay varias opciones sin preferencia confirmada, el kit pide elegir. Sin candidatos se detiene. Para listas de objetos admite una tarea con ejemplos nuevos o una elección confirmada con pruebas regeneradas desde el contrato. La respuesta registra la huella y el tamaño originales. CI comprueba ambas rutas en entornos nuevos y sin conexión. La activación del agente se verifica en el cliente. [Procedimiento y límites](../LEARN.md#procesar-archivo).
 
 ### Memoria de rutinas
 
 Dot busca por separado los índices y los archivos `mcp-pack-routine-<sha256>.json`. Una [rutina](RUTINAS.md) relaciona la estructura del lote con una decisión verificada. Al consultar, `--choices` enumera las opciones. `--reuse-only --choose ID` elige para el envío actual. `--reuse-only --remember ID` solicita guardar la elección tras el éxito de la llamada. Para una rutina de versiones con columnas indistinguibles se confirma además el orden de los parámetros.
+
+Desde 1.13.1, la huella de una tabla combina el separador y los nombres normalizados en orden lexicográfico. Cada tabla conserva su papel en la operación. El kit comprueba las decisiones anteriores con la cabecera y los ejemplos positivos del contrato verificado. Si no puede reconstruir la huella anterior, descarta esa coincidencia. Si hay decisiones incompatibles, pide aclaración. El archivo original y los registros guardados se conservan intactos.
 
 Con `save_routine` se transfiere el registro y se vuelve a leer desde la Biblioteca. La comprobación debe terminar en `saved`, `verified` y `remembered`. En otro hilo, `matched` identifica al candidato. `applied` exige la verificación del paquete y de sus ejemplos, el consumo de la consulta y el uso correcto de la herramienta. Un conflicto o una rutina obsoleta exigen confirmación. `--forget-routine` registra una revocación para esa estructura.
 
@@ -193,7 +195,7 @@ Con `needs_objects` se recuperan los objetos solicitados y se repite la orden co
 
 El [selector](../authoring/multi_table.py) busca una correspondencia uno a uno entre archivos y entradas de texto o listas de objetos. Omite ajustes opcionales cuando las entradas obligatorias bastan. Solicita solo los objetos de memoria cuyo número y tipo de entradas permiten usar el lote. Las cabeceras se contrastan con esquemas o ejemplos positivos. Usa emparejamiento bipartito y comprueba si existe una alternativa al retirar cada asignación. Un nombre base igual al campo puede identificar su entrada. En caso de empate una serie explícita con un prefijo común y versiones numéricas distintas se asigna según la lista `required`. Esta convención de mcp-pack se declara en `mapping=versions`. JSON Schema por sí solo no establece una cronología.
 
-El [generador de pruebas conjuntas](../authoring/table_probes.py) conserva juntas las entradas de cada caso positivo y exige al menos dos casos distintos. Usa hasta tres. Para texto, conserva las columnas compartidas de la muestra, redistribuye las demás por posición y rellena las adicionales con un valor constante. Para listas, codifica y decodifica la muestra con las columnas de destino y exige igualdad. Solo se adaptan ejemplos sintéticos. Deben producir las salidas originales.
+El [generador de pruebas conjuntas](../authoring/table_probes.py) conserva juntas las entradas de cada caso positivo y exige al menos dos casos distintos. Usa hasta tres. Para texto, conserva las columnas compartidas de la muestra, asigna las demás por orden estable de los nombres de destino y rellena las adicionales con un valor constante. Para listas, codifica y decodifica la muestra con las columnas de destino y exige igualdad. Solo se adaptan ejemplos sintéticos. Deben producir las salidas originales.
 
 El kit ejecuta la aceptación original y los casos conjuntos de cada candidato. Con una asignación ambigua, más de un ganador o ninguna coincidencia, devuelve `ambiguous` o `no_match` sin consumir la consulta ni leer las filas. Con un único ganador consume la consulta y valida cada entrada antes de hacer una sola llamada real. Si falla la huella de un adjunto nativo, no entrega ninguna de las tablas al servidor y hace falta una nueva consulta.
 
@@ -299,7 +301,19 @@ En ambos hilos Dot informó de tres pruebas originales y tres adicionales. En el
 
 Como control independiente se ejecutó el kit en Linux sin red con los mismos dos paquetes sintéticos y los mismos CSV. En directorios personales vacíos, el segundo CSV sin la preferencia produjo `ambiguous` y ningún resultado. Con el registro reconstruido, cuya huella coincidió con el nombre del archivo de Biblioteca, solo pidió el objeto elegido y terminó en `used`, `origin: memory` y `routine.status: applied` con 186.
 
+### Cambio de orden de las columnas
+
+El control usó seis filas sintéticas, una de ellas con una coma dentro de un campo entrecomillado. Se verificaron los seis archivos por SHA-256 y se comparó cada fila por nombre de columna. La suma independiente dio 336 recibidas y 30 rechazadas, es decir, 306 aceptadas.
+
+En Linux AMD64 sin red, la versión anterior aplicó la rutina en un solo orden de los seis. Al invocar el MCP directamente, los seis devolvieron 306. El fallo se localizó en la selección y las pruebas del kit. Con 1.13.1 se recuperó la misma rutina en los seis órdenes, cada uno desde un directorio personal vacío. En cada ejecución se recuperó solo el objeto de la operación elegida, pasaron tres pruebas originales y tres adaptadas, y el resultado fue 306. Se conservaron los cuatro registros de la memoria de prueba.
+
+La prueba en Dot se hizo por separado, con un solo CSV sin texto en cada hilo. El orden original era `lote,recibidas,rechazadas`. En 1.13.0, al cambiar a `rechazadas,lote,recibidas`, Dot pidió que se indicara la operación. Tras actualizar el plugin, un primer intento con el mismo archivo reordenado quedó sin resultado. Dot informó de que se había bloqueado la descarga del kit y usó una copia local cuya versión no se pudo verificar. Otro hilo con 1.13.1 también informó de un bloqueo de la descarga y se detuvo. No se contestó a ninguno de los dos. La versión del plugin que aparece en la cuenta no basta para identificar el kit ejecutado.
+
+Con el plugin 1.13.2, otro hilo empezó con un saludo y recibió únicamente el mismo CSV reordenado. La actividad de Biblioteca mostró tres índices y cuatro registros de rutina. La transferencia final coincidió con el adjunto por identificador, tamaño y SHA-256. La búsqueda del paquete devolvió un único objeto cuyo nombre y tamaño coincidieron con los del control de aceptadas. Dot indicó que aplicó la rutina guardada, citó ocho caracteres de su huella e informó de tres pruebas originales y tres adicionales superadas. Respondió **306 unidades aceptadas** sin pedir otra indicación. La interfaz no mostró la salida completa de la CLI. El identificador completo de la rutina aplicada y el estado `applied` se comprobaron en el control independiente.
+
 ### Validación del kit en GitHub Actions
+
+Las ejecuciones de [1.13.2](https://github.com/MauricioPerera/mcp-pack/actions/runs/49967714394) y [1.13.1](https://github.com/MauricioPerera/mcp-pack/actions/runs/49963709817) completaron cuatro trabajos cada una. En Linux AMD64 y ARM64 pasaron 92 pruebas de Python y 7 del selector por arquitectura. Cada entorno ejecutó sin red las seis permutaciones de tres columnas con una rutina del formato anterior, un directorio personal vacío por permutación y un solo objeto recuperado por caso. Se usaron muestras sintéticas del repositorio. También se verificó la asignación de versiones con los archivos en orden inverso y las columnas de uno de ellos reordenadas. Los otros dos trabajos recuperaron herramientas entre arquitecturas en ambos sentidos.
 
 La [ejecución de la versión 1.13.0](https://github.com/MauricioPerera/mcp-pack/actions/runs/49946533281) completó cuatro trabajos. Cada arquitectura pasó 89 pruebas unitarias de Python, además de los ensayos sin conexión de elección, recuperación en otra sesión, cambio, revocación y asignación explícita de versiones. Dos trabajos adicionales verificaron la recuperación cruzada de herramientas entre AMD64 y ARM64.
 
