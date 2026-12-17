@@ -1,6 +1,6 @@
 # Especificación técnica de mcp-pack
 
-16 de diciembre de 2026. Describe el comportamiento de la [revisión 330f264](https://github.com/MauricioPerera/mcp-pack/tree/330f264bc107832d0712c4f0b8b7de02a1307cba). El [documento de producto](PRODUCTO.md) define los casos de uso y sus criterios de éxito.
+16 de diciembre de 2026, Ciudad de México. La [revisión 7bd91f2](https://github.com/MauricioPerera/mcp-pack/tree/7bd91f26bfe64453b9d4338e500b92b60dd405ed) fija el código y los archivos de distribución evaluados. El [documento de producto](PRODUCTO.md) define los casos de uso y sus criterios de éxito.
 
 ## Arquitectura y versiones
 
@@ -14,11 +14,17 @@ Hay dos entradas al sistema. El convertidor prepara servidores ya existentes par
 | [Selección](../authoring/autonomy.py) y [memoria](../authoring/learning.py) | Comparan ejemplos con herramientas de confianza y coordinan la recuperación y el guardado. Dot transporta los archivos de su Biblioteca. |
 | [Publicador](../marketplace/worker.mjs) e [indexador](../automation/catalog.py) | El primero prepara el repositorio del autor. El segundo verifica publicaciones y compone el catálogo web. |
 
-La versión del generador es `mcp-pack/0.4.0`. La versión del [plugin de Dot](../integrations/plugin.json) se indica en su manifiesto. El contrato de autoría se identifica como `mcp-pack/v1` y el índice privado como `mcp-pack/memory-v1`. Cada paquete declara su propio generador y origen. Actualizar el convertidor no cambia los paquetes publicados ni las [copias de plugins ya importadas](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt).
+El [plugin de Dot](../integrations/plugin.json) es la versión **1.12.0**. El [servicio del selector](../marketplace/processor.mjs) declara `1.1.0` y el [generador](../pack.py) declara `mcp-pack/0.4.0`. Se versionan por separado. El contrato de autoría usa `mcp-pack/v1` y el índice privado, `mcp-pack/memory-v1`. Cada paquete identifica su generador y origen en el manifiesto.
 
 ## Distribución y ejecución
 
-El [arranque de la skill](../.agents/skills/procesar-datos/scripts/prepare.sh) crea un espacio temporal privado. Desde el repositorio usa el kit de ese clon. En una instalación independiente obtiene la [revisión fijada del kit](https://github.com/MauricioPerera/mcp-pack/tree/ee882c0681dc4adf367e6b7cb0355342cfb4c933), verifica el commit y comprueba `portable/SHA256SUMS`. El ZIP del plugin incluye la skill y el arranque. La primera preparación en una nube nueva requiere Git y red.
+El [ZIP de la revisión probada](https://github.com/MauricioPerera/mcp-pack/raw/7bd91f26bfe64453b9d4338e500b92b60dd405ed/integrations/mcp-pack.zip) contiene cinco skills, el arranque y la configuración de la integración. Las herramientas personales se recuperan de la Biblioteca de cada usuario. Esta es la huella SHA-256 del ZIP público.
+
+```text
+fa3d18ef6a3dc9a3fa16b56e065def0ef382702372fd37ef23f44d788044260e
+```
+
+El [arranque](../.agents/skills/procesar-datos/scripts/prepare.sh) crea un directorio privado. En el repositorio usa el kit del clon. En una instalación independiente obtiene la [revisión a7fbe78 del kit](https://github.com/MauricioPerera/mcp-pack/tree/a7fbe78dd1f1f5ca74dc14c6522516e8f765a88c), comprueba el commit y verifica `portable/SHA256SUMS`. Preparar una nube nueva requiere Git y red.
 
 El entorno de destino debe usar Linux AMD64 o ARM64 y disponer de `sh`, `uname`, `dirname` y permiso de ejecución. El paquete debe incluir esa arquitectura. Los intérpretes incluidos requieren glibc compatible y espacio temporal ejecutable. El kit de autoría usa [CPython 3.12.13](../portable/sources.json) y requiere glibc 2.28 o posterior. El cliente extrae el intérprete de la arquitectura local. Las dependencias de construcción quedan fuera del entorno de uso.
 
@@ -89,7 +95,7 @@ sh "$kit" verify paquete --contract-sha256 "$hash"
 
 ## Decisión y uso de herramientas privadas
 
-El agente traduce el encargo a `tarea.json`. `goal` expresa el objetivo, `kind` clasifica el trabajo, `usage` indica si es puntual, recurrente o compartido y `checks` contiene ejemplos sintéticos. El agente selecciona por comportamiento. El kit compara esquemas y resultados sin recurrir a embeddings ni a otro modelo.
+Cuando la persona describe una tarea, el agente la traduce a `tarea.json`. El campo `goal` expresa el objetivo, `kind` clasifica el trabajo, `usage` indica si es puntual, recurrente o compartido y `checks` contiene ejemplos sintéticos. El kit compara esquemas y resultados sin embeddings ni llamadas a un modelo. Para [varias tablas adjuntas](#varias-entradas-tabulares) el propio kit deriva los casos conjuntos de contratos guardados.
 
 Este ejemplo aísla el cálculo de minutos compartidos una vez filtradas las reservas confirmadas de la misma sala. Cada intervalo contiene los minutos transcurridos desde medianoche.
 
@@ -133,7 +139,7 @@ El [control de consulta](../authoring/lookup.py) valida la procedencia declarada
 
 La inspección y las pruebas sintéticas dejan disponible la consulta. `learn` vuelve a verificar los índices antes de leer la entrada real y reclama el archivo de estado por renombrado atómico para impedir dos usos simultáneos. El mismo control cubre la creación y la reutilización. `--library` enumera directamente un directorio privado en cada llamada. `--empty` por sí solo no habilita una tarea en Dot.
 
-**Alcance.** El control se aplica dentro de `learn`. Las respuestas de búsqueda provienen del cliente y carecen de firma. Para comprobar la consulta remota hay que inspeccionar la actividad de Biblioteca. El identificador enlaza la verificación y el uso dentro del kit. Un cliente que vea los datos en el mensaje puede calcular fuera de él. La [orquestación en la nube](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) de una cuenta personal no ejecuta los hooks del plugin.
+**Alcance del control.** La consulta es obligatoria dentro de `learn`. Las respuestas de búsqueda provienen del cliente y carecen de firma. Para comprobar la consulta remota hay que inspeccionar la actividad de Biblioteca. El identificador enlaza la verificación y el uso dentro del kit. Un cliente que vea los datos en el mensaje puede calcular fuera de él. El plugin orienta la elección de Dot y no controla todos los cálculos del chat.
 
 La [memoria de herramientas](../authoring/memory.py) admite paquetes Python de autoría con contrato. Las órdenes `inventory` y `memory import` inspeccionan o incorporan archivos sin ejecutar la implementación. `memory export` prepara la copia compacta. Un índice acumulativo `mcp-pack-memory-<sha256>.json` describe los paquetes. Cada `mcp-pack-object-<sha256>.zip` contiene los archivos propios de un paquete. Los nombres incluyen la huella de los bytes de cada archivo. El límite por índice es 16 MiB y por objeto, 32 MiB. Los clientes e intérpretes comunes se recuperan del kit compatible.
 
@@ -146,9 +152,9 @@ El proceso puede salir con código 1 y conservar una respuesta válida si falla 
 
 ### Activación y selector de archivo en Dot
 
-Las skills [csv-adjunto-sin-texto](../.agents/skills/csv-adjunto-sin-texto/SKILL.md) y [varios-csv-sin-texto](../.agents/skills/varios-csv-sin-texto/SKILL.md) dirigen las entregas de una o varias tablas a [procesar-archivo](../.agents/skills/procesar-archivo/SKILL.md). La selección implícita está habilitada. Un saludo previo no cambia la intención. Se conserva cualquier consigna explícita sobre los archivos.
+Las guías [procesar-datos](../.agents/skills/procesar-datos/SKILL.md) y [calculos-recurrentes](../.agents/skills/calculos-recurrentes/SKILL.md) cubren encargos explícitos y recurrentes. Las guías [csv-adjunto-sin-texto](../.agents/skills/csv-adjunto-sin-texto/SKILL.md) y [varios-csv-sin-texto](../.agents/skills/varios-csv-sin-texto/SKILL.md) dirigen los adjuntos a [procesar-archivo](../.agents/skills/procesar-archivo/SKILL.md). Un saludo previo permite este flujo. Una tarea pendiente o una consigna explícita tiene prioridad.
 
-El agente decide si activa la skill. Para un adjunto nativo pasa `--file` y `--attachment` sin abrir el selector. El kit exige que el ID del mensaje coincida con el de la transferencia y coteja tamaño y SHA-256 con los metadatos de Biblioteca. Conserva en la bandeja privada una huella temporal de la entrega, asociada a la consulta y a la identidad del archivo. Rechaza sustituciones y cambios de ruta. Estos controles dependen de que el cliente entregue los metadatos reales del turno. El kit carece de acceso directo al hilo y de una firma independiente de la plataforma.
+Dot decide si activa la skill. Para un adjunto nativo usa `--file` y `--attachment` sin abrir el selector. El kit exige que el identificador del archivo adjunto en el mensaje coincida con el de la transferencia. También coteja el tamaño y el SHA-256 proporcionados por el cliente. Una huella temporal vincula el archivo y su ruta a la consulta e impide sustituirlos al reintentar. Estos controles dependen de que el cliente entregue los metadatos reales del turno.
 
 El [manifiesto del plugin](../integrations/plugin.json) indica `requires_local_executor: false` para habilitar el inicio en la nube. En Dot, la mención **MCP Pack · Procesar archivo** permite dirigir un adjunto al plugin en un solo envío. La ficha de ChatGPT incluye «Procesar archivo» en `defaultPrompt` y prepara el mensaje en una conversación nueva. El entorno debe permitir ejecutar el kit en Linux. Si carece de esa capacidad, una búsqueda de la Biblioteca por sí sola no constituye una verificación.
 
@@ -164,11 +170,32 @@ Con una sola coincidencia de texto, `learn --file … --reuse-only` limita la se
 
 ### Varias entradas tabulares
 
-Se repite `--file` para cada CSV o TSV. Una sola referencia del selector o un array de transferencias nativas con `file_name` vincula todas las entradas a una consulta. Los límites son 2 MiB por tabla y 8 MiB por lote. Se rechazan IDs duplicados, archivos repetidos y cambios de orden entre intentos. Si falla un solo SHA-256, ninguna fila llega al MCP.
+Cada archivo representa una entrada. El kit admite CSV o TSV en UTF-8 de hasta 2 MiB por archivo y 8 MiB por lote. Cada cabecera debe estar en una sola línea de hasta 16 KiB, terminar en salto de línea y contener nombres de columna únicos. El kit inspecciona las cabeceras tras recuperar los índices. Reserva la lectura de filas para la operación verificada.
+
+En una [entrega nativa](../.agents/skills/procesar-archivo/references/continuar.md#dos-o-más-csv-o-tsv-en-un-mensaje), el agente crea un array privado con un registro por archivo en el orden de los argumentos `--file`. Cada registro incluye `message_file_id`, `file_id`, `file_name`, `size_bytes` y `workspace_sha256`. El agente toma la huella esperada de la transferencia original. Si los archivos proceden del selector, sustituye `--attachment adjuntos.json` por `--ticket "$PASE"` con el mismo pase para todo el lote.
+
+Ejemplo de invocación del agente después de obtener `ready`. Las variables apuntan a las copias privadas recibidas en orden inverso.
+
+```sh
+sh mcp-pack/mcp-pack learn --file "$V2" --file "$V1" \
+  --attachment adjuntos.json --reuse-only
+```
+
+Con `needs_objects` se recuperan los objetos solicitados y se repite la orden con la misma consulta y los mismos archivos en el mismo orden. Se rechazan identificadores duplicados, archivos repetidos y sustituciones entre intentos.
 
 El [selector](../authoring/multi_table.py) busca una correspondencia uno a uno entre archivos y entradas de texto o listas de objetos. Omite ajustes opcionales cuando las entradas obligatorias bastan. Solicita solo los objetos de memoria cuyo número y tipo de entradas permiten usar el lote. Las cabeceras se contrastan con esquemas o ejemplos positivos. Usa emparejamiento bipartito y comprueba si existe una alternativa al retirar cada asignación. Un nombre base igual al campo puede identificar su entrada. En caso de empate una serie explícita con un prefijo común y versiones numéricas distintas se asigna según la lista `required`. Esta convención de mcp-pack se declara en `mapping=versions`. JSON Schema por sí solo no establece una cronología.
 
-Se generan de dos a tres pruebas conjuntas sin mezclar filas entre casos. Para texto, el kit conserva las columnas compartidas de la muestra, redistribuye las demás por posición y rellena las columnas adicionales con un valor constante. La adaptación solo se aplica a ejemplos sintéticos y debe producir las salidas originales. Para listas se codifica y decodifica la muestra con las columnas de destino y se exige igualdad. El kit ejecuta la aceptación original y las comprobaciones conjuntas de cada candidato. Cuando solo uno pasa, consume la consulta, verifica los bytes de cada tabla y hace una única llamada real. Con una asignación ambigua, varios ganadores o ninguno, la consulta no se consume y no se leen las filas. Las posiciones en `table.candidates[].inputs` y `lookup.inputs` empiezan en 1.
+El [generador de pruebas conjuntas](../authoring/table_probes.py) conserva juntas las entradas de cada caso positivo y exige al menos dos casos distintos. Usa hasta tres. Para texto, conserva las columnas compartidas de la muestra, redistribuye las demás por posición y rellena las adicionales con un valor constante. Para listas, codifica y decodifica la muestra con las columnas de destino y exige igualdad. Solo se adaptan ejemplos sintéticos. Deben producir las salidas originales.
+
+El kit ejecuta la aceptación original y los casos conjuntos de cada candidato. Con una asignación ambigua, más de un ganador o ninguna coincidencia, devuelve `ambiguous` o `no_match` sin consumir la consulta ni leer las filas. Con un único ganador consume la consulta y valida cada entrada antes de hacer una sola llamada real. Si falla la huella de un adjunto nativo, no entrega ninguna de las tablas al servidor y hace falta una nueva consulta.
+
+#### Cómo interpretar la ejecución
+
+Para un contrato con `required=["base","actual"]` y archivos `datos_v2.csv`, `datos_v1.csv` en ese orden, la correspondencia esperada es `{"base":2,"actual":1}`. Las posiciones cuentan desde 1. Es un ejemplo de la convención de versiones. Un nombre sin versión y una cabecera indistinguible pueden requerir aclaración.
+
+Comprueba `decision=reuse`, `status=used`, el nombre de la operación y el resultado MCP. Busca el mismo `lookup.id` con `lookup.status=consumed`. En una entrega nativa debe aparecer `lookup.attachment=matched_transfer`. Contrasta `table.candidates[].inputs` del ganador con la posición, el campo, el tamaño y la huella de cada elemento de `lookup.inputs`. El estado `verified` por sí solo acredita las pruebas previas.
+
+Para acreditar la identidad de una herramienta, compara `contractSha256`, `implementationSha256` y `packageSha256` con una referencia anterior. La huella del ZIP compacto identifica el objeto de memoria. Encontrar su nombre en una búsqueda acredita que está disponible. Para demostrar una transferencia nueva se necesita el registro de transferencia.
 
 ### Entrega de lotes protegidos
 
@@ -245,6 +272,22 @@ Para la comunidad, el responsable aprueba un commit mediante la aplicación o un
 
 ## Evidencia de ejecución
 
+### Comparación en Dot con el orden invertido
+
+El 16 de diciembre de 2026 se usaron dos CSV sintéticos con una clave `id`, filas reordenadas, un valor con una coma entre comillas y un registro con dos campos modificados. El control independiente comparó por clave y contó cada registro modificado una sola vez. De siete registros en v1 y nueve en v2, cuatro se mantuvieron iguales, dos cambiaron, tres se añadieron y uno desapareció.
+
+Con el plugin 1.11.0, Dot pidió confirmar la comparación. Con 1.12.0, dos hilos nuevos recibieron los mismos archivos sin texto, primero en orden v1, v2 y después en orden v2, v1. Se comprobaron el orden de transferencia y las huellas de los dos archivos. En ambos hilos Dot informó que reutilizó la operación guardada, superó 12 pruebas originales y 3 adicionales, y devolvió 3 altas, 1 baja y 2 modificaciones. Seguir el orden de envío en el segundo hilo habría invertido las altas y bajas.
+
+La actividad mostró dos índices y un objeto pertinente. En el primer hilo se observó la transferencia del objeto. En el segundo, la búsqueda mostró el mismo nombre con huella y el mismo tamaño. La interfaz no mostró una segunda transferencia del ZIP ni la salida completa de la CLI. Los ensayos se hicieron en una cuenta ya preparada. La [tabla de resultados](PRODUCTO.md#qué-se-comprobó-en-dot) incluye las pruebas con un único archivo.
+
+### Validación del kit en GitHub Actions
+
+La [ejecución de la versión 1.12.0](https://github.com/MauricioPerera/mcp-pack/actions/runs/49934037846) completó cuatro trabajos. En Linux AMD64 y ARM64 pasaron 78 pruebas unitarias de Python por arquitectura. Las pruebas sin red cubrieron la autoría, el guardado, la recuperación y el procesamiento de adjuntos. Los otros dos trabajos recuperaron en cada arquitectura herramientas guardadas en la otra.
+
+La [prueba de varias entradas](../automation/learning.py) envió v10 antes de v2, usó cabeceras nuevas y comprobó las vías de adjunto nativo y selector. Bloqueó una huella incorrecta, una asignación ambigua y un intento de repetir la entrega. Entre dos servidores con los mismos esquemas, solo uno superó los casos conjuntos. Las [pruebas de asignación](../test_tables.py) también cubren tres entradas con CSV y TSV. Estas pruebas ejecutan el kit con datos sintéticos. La activación de las skills se observa en Dot.
+
+### Paquetes publicados y revalidados
+
 Las siguientes ejecuciones tienen trabajos nativos satisfactorios en las dos arquitecturas. La columna de cobertura cuenta herramientas con al menos una llamada positiva generada sobre el total anunciado. La evidencia corresponde a la revisión probada en cada ejecución.
 
 | Ejecución | Cobertura por CPU | Qué quedó probado |
@@ -260,11 +303,11 @@ Las siguientes ejecuciones tienen trabajos nativos satisfactorios en las dos arq
 
 Las cinco primeras ejecuciones revalidaron candidatos y omitieron `publish`. Las tres últimas sí publicaron. El [manifiesto histórico de Time](https://github.com/MauricioPerera/time-dot-ff747a86/blob/47c631e191e84a729db2472652e1b509f32c9c15/manifest.json) registra la recuperación de una dependencia en dos intentos. El generador `0.3.0` pasó de `mcp 2.3.0` a `1.30.0` al aplicar la restricción `>=1.0.0,<2` deducida de `uv.lock`.
 
-La [prueba de autoría y memoria](https://github.com/MauricioPerera/mcp-pack/actions/runs/49702818975) verificó la creación y reutilización sin red en ambas CPU, el guardado interrumpido, la selección ambigua y la recuperación cruzada entre AMD64 y ARM64. Utilizó datos sintéticos y transferencias controladas. La importación de un plugin en una cuenta nueva de Dot se comprueba aparte.
+La [prueba anterior de autoría y memoria](https://github.com/MauricioPerera/mcp-pack/actions/runs/49702818975) cubrió el guardado interrumpido, la selección ambigua y la recuperación cruzada con transferencias controladas.
 
 ### Comprobación del ejemplo de reservas
 
-El 16 de diciembre de 2026 se ejecutó el ejemplo de intervalos con el kit de referencia en Linux AMD64, aislado de la red. Se usaron dos directorios `HOME` vacíos y una biblioteca temporal compartida mediante `--library`.
+El 16 de diciembre de 2026 se ejecutó el ejemplo de intervalos con la [revisión 330f264 del proyecto](https://github.com/MauricioPerera/mcp-pack/tree/330f264bc107832d0712c4f0b8b7de02a1307cba) en Linux AMD64, sin red. Se usaron dos directorios `HOME` vacíos y una biblioteca temporal compartida mediante `--library`.
 
 1. Al crear la herramienta, los tres casos de `tarea.json` fallaron con la plantilla. Tras implementar la intersección, los tres pasaron con el mismo contrato. Para A y B, `{"a":[540,600],"b":[580,630]}` devolvió `{"minutos":20}`. El kit confirmó el guardado con `persistence.status` igual a `verified`.
 2. En el segundo entorno, `learn tarea.json --reuse-only` recuperó un objeto y devolvió `origin: memory`. Al mover el inicio de B al minuto 600, la llamada con `--input` devolvió `{"minutos":0}` y `origin: local`. Coincidieron las huellas del contrato, la implementación y el paquete.

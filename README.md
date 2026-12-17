@@ -2,7 +2,7 @@
 
 [Explorar herramientas y copiar prompts para Dot](https://mcp-pack.automators.work/) · [Código de la página](site/)
 
-[Documento de producto](docs/PRODUCTO.md) · [Especificación técnica](docs/ESPECIFICACION.md) · [Evidencia de ejecución](docs/ESPECIFICACION.md#evidencia-de-ejecución)
+[Documento de producto](docs/PRODUCTO.md) · [Pruebas con archivos en Dot](docs/PRODUCTO.md#qué-se-comprobó-en-dot) · [Especificación técnica](docs/ESPECIFICACION.md) · [Evidencia de ejecución](docs/ESPECIFICACION.md#evidencia-de-ejecución)
 
 mcp-pack convierte servidores MCP por stdio en paquetes para Linux y permite que un agente cree, pruebe y reutilice herramientas privadas. El cliente incluido se comunica con el servidor por JSON-RPC. Para ejecutar un paquete compatible no hace falta instalar dependencias, usar FUSE ni registrar el servidor.
 
@@ -20,9 +20,9 @@ mcp-pack convierte servidores MCP por stdio en paquetes para Linux y permite que
 
 **Con Dot en la nube**, [descarga MCP Pack para Dot](https://github.com/MauricioPerera/mcp-pack/raw/refs/heads/main/integrations/mcp-pack.zip). En ChatGPT web abre **Plugins → Añadir archivo ZIP**, elige el archivo y activa el plugin si se solicita. Hazlo una vez por cuenta donde la importación esté disponible. Si ya tienes MCP Pack, evita instalar otra copia. [Importación de plugins](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt) · [Plugins compatibles con Dot](https://learn.chatgpt.com/docs/dots).
 
-**Procesar archivo en Dot**. En un hilo con nube Linux, adjunta uno o varios CSV o TSV en un mismo mensaje sin texto. Para versiones usa nombres como `datos_v1.csv` y `datos_v2.csv`. Si no hay otra consigna pendiente, Dot puede consultar la Biblioteca y buscar la operación habitual del conjunto. El kit comprueba los adjuntos del mensaje y prueba las entradas juntas con ejemplos del contrato. Admite texto y listas de registros. Si queda más de una opción, pide aclarar el orden o el objetivo.
+**Procesar archivo en Dot**. Si ya tienes una operación guardada, adjunta uno o varios CSV o TSV en un mensaje sin texto. Para dos versiones usa nombres como `datos_v1.csv` y `datos_v2.csv`. El [ensayo con el orden invertido](docs/ESPECIFICACION.md#comparación-en-dot-con-el-orden-invertido) comprobó qué ocurre al subir primero v2. Dot puede iniciar el flujo si no hay otra tarea pendiente. El kit verifica el conjunto antes de entregar las filas al servidor. Si faltan reglas o hay varias opciones, aclara el objetivo o el orden.
 
-**Para consultar antes de entregar los datos**, inicia «Procesar archivo» en el hilo de Dot y espera la confirmación de que las operaciones están listas. Después adjunta la tabla en el mismo hilo. Los clientes con vistas de hilo ofrecen **Elegir archivo**. En otros, usa el clip. La ficha del plugin también incluye un botón de inicio que prepara el mensaje en un nuevo chat de ChatGPT. Ese chat necesita una consola Linux y acceso a la Biblioteca para completar el proceso.
+**Para consultar antes de entregar los datos**, inicia «Procesar archivo» en el hilo de Dot y espera la confirmación de que las operaciones están listas. Después adjunta las tablas en el mismo hilo. Los clientes con vistas de hilo ofrecen **Elegir archivos**. En otros, usa el clip. La ficha del plugin también incluye un botón de inicio que prepara el mensaje en un nuevo chat de ChatGPT. Ese chat necesita una consola Linux y acceso a la Biblioteca para completar el proceso.
 
 El chat recibe un adjunto nativo desde el envío. El kit exige la consulta antes de abrir la tabla y una única operación verificada antes de procesar las filas. La selección automática depende del cliente. También puedes elegir **MCP Pack · Procesar archivo** con `@` o pedir «Procesar archivo» en el mismo hilo si el CSV ya está adjunto. [Funcionamiento y límites](LEARN.md#procesar-archivo).
 

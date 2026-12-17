@@ -1,8 +1,8 @@
 # Documento de producto de mcp-pack
 
-16 de diciembre de 2026. [Código de referencia](https://github.com/MauricioPerera/mcp-pack/tree/330f264bc107832d0712c4f0b8b7de02a1307cba) y [especificación técnica](ESPECIFICACION.md).
+16 de diciembre de 2026, Ciudad de México. [Código de referencia 7bd91f2](https://github.com/MauricioPerera/mcp-pack/tree/7bd91f26bfe64453b9d4338e500b92b60dd405ed) y [especificación técnica](ESPECIFICACION.md).
 
-**mcp-pack permite usar herramientas desde GitHub y conservar las que un agente crea para tareas recurrentes.** El usuario explica qué necesita. El agente puede ejecutar un paquete existente o, si la tarea lo justifica, definir una herramienta, probarla y recuperarla en otra sesión.
+**mcp-pack permite ejecutar servidores MCP desde GitHub y conservar herramientas privadas para tareas recurrentes.** El agente puede crear una operación a partir de ejemplos, comprobarla y recuperarla en una sesión nueva. Con el plugin de Dot 1.12.0 y una operación compatible ya guardada, el usuario puede repetir la tarea adjuntando uno o varios CSV o TSV en un mensaje sin texto.
 
 MCP significa [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). En mcp-pack, un cliente inicia el programa que ofrece las herramientas y se comunica con él de forma local. El paquete reúne ese cliente, el servidor y los componentes necesarios para ejecutarlos en Linux.
 
@@ -31,19 +31,19 @@ mcp-pack ofrece dos formas de empezar. Para una operación conocida, el [catálo
 3. **Comprueba las parejas y los minutos.** Contrasta la respuesta de Dot con el resultado esperado. Para conservar la herramienta, Dot guarda el paquete compacto y el índice en la Biblioteca privada y vuelve a leerlos.
 4. **Repite la tarea con un cambio.** Si B empieza a las 10:00 y el resto queda igual, el resultado esperado es cero conflictos. En otra nube, la prueba de reutilización consiste en recuperar la herramienta, contrastar sus huellas y aplicar las reglas sin reconstruirla.
 
-Para distinguir una reutilización de un cálculo nuevo, comprueba qué paquete eligió Dot, qué pruebas pasó y si conserva las huellas originales.
+La primera vez conviene explicar la regla de negocio y dar un ejemplo del resultado esperado. Cuando la operación ya está guardada, Dot puede reconocer el siguiente lote sin que el usuario recuerde el nombre de la herramienta. La frecuencia indicada describe la tarea. No programa ejecuciones.
 
-### Trabajar con un archivo sin instrucciones adicionales
+### Adjuntar archivos sin repetir la consigna
 
-En un hilo de Dot con nube Linux, adjunta una o varias tablas CSV o TSV en un mismo mensaje sin texto. Si no hay otra tarea pendiente, Dot puede iniciar **Procesar archivo** automáticamente. El kit busca una operación guardada compatible con todo el lote y la verifica con ejemplos antes de entregarle las filas. El usuario no tiene que seleccionar índices, cifrar los archivos ni elegir una herramienta.
+**Un archivo.** En un hilo de Dot con nube Linux y acceso a la Biblioteca privada, adjunta el CSV o TSV sin texto. Si no hay otra consigna pendiente, Dot puede iniciar **Procesar archivo**. El kit identifica el adjunto del mensaje actual y comprueba la operación con ejemplos antes de entregarle las filas. Se admiten tablas como texto y listas de registros.
 
-Para una serie de versiones, conserva el mismo nombre base y añade un sufijo como `_v1` o `_v2`. Si las cabeceras no distinguen las entradas, el kit asigna las versiones de menor a mayor en el orden de entradas obligatorias del contrato. El resultado permite revisar la asignación. Si queda más de una posibilidad se pide aclarar el orden o el objetivo.
+**Varios archivos.** Adjúntalos juntos. El kit busca una sola operación que acepte el conjunto completo. Para distinguir versiones de la misma tabla, usa un nombre común y sufijos como `_v1` y `_v2`. Si las cabeceras no bastan, el kit asigna las versiones de menor a mayor a las entradas obligatorias en el orden declarado por el autor. El orden de subida puede ser cualquiera.
 
-El archivo se identifica por el adjunto de ese mensaje, aunque otra tabla tenga el mismo nombre. Se admiten herramientas que reciben listas de registros y herramientas que leen el CSV como texto cuando sus ejemplos guardados permiten comprobar la compatibilidad. Ante una discrepancia de identidad o de contenido el proceso se detiene.
+**Si falta información.** Cuando faltan ejemplos, no hay una operación compatible o quedan varias asignaciones posibles, el flujo pide aclarar el objetivo o el orden. El agente puede crear una herramienta a partir de una tarea explícita. Los adjuntos solos sirven para reutilizar una operación existente.
 
-Para separar la consulta de la entrega, inicia **Procesar archivo** y espera a que el kit valide la memoria. Los clientes con la vista integrada permiten pulsar **Elegir archivo**. En el resto se usa el clip del mismo hilo. El botón de la ficha general de ChatGPT prepara el mensaje en un chat nuevo que puede tener herramientas diferentes de las de Dot.
+**Si quieres consultar primero.** Inicia **Procesar archivo** y espera a que la memoria esté lista. Usa **Elegir archivos** si el cliente muestra el selector o el clip del mismo hilo. Un adjunto nativo está disponible para el chat desde el envío. Para retener los datos fuera del hilo hasta verificar la consulta, sigue la [guía de lotes protegidos](LOTE-PROTEGIDO.md).
 
-Dot decide qué skill abrir. Si el cliente necesita una indicación, se puede elegir **MCP Pack · Procesar archivo** con `@`. El adjunto nativo está disponible para el chat desde el envío. Para trabajo con requisitos de confidencialidad adicionales se conservan las modalidades de entrega protegida.
+Dot decide qué skill abrir. Si necesita una indicación, elige **Procesar archivo** en el menú de MCP Pack con `@`. El kit hace la selección y ejecuta las comprobaciones sin pedir al usuario que elija índices, copie comandos o cifre los archivos.
 
 ## Quién hace qué
 
@@ -63,6 +63,20 @@ Dot decide qué skill abrir. Si el cliente necesita una indicación, se puede el
 
 **Para publicar un servidor**, el autor abre [Publica tu MCP](https://mcp-pack.automators.work/#publicar), inicia sesión con GitHub, autoriza la aplicación y aporta la URL de un repositorio público de su cuenta personal. GitHub Actions prepara y valida el paquete en Linux AMD64 y ARM64. Los cambios pertinentes se publican en el mismo destino. Aparecer en la colección comunitaria requiere una aprobación aparte.
 
+## Qué se comprobó en Dot
+
+Las pruebas se hicieron con datos ficticios, en hilos independientes de una misma cuenta con el plugin y herramientas privadas ya disponibles. Cada mensaje de prueba contenía solo los adjuntos. No se nombró la herramienta ni se eligió el plugin manualmente.
+
+| Plugin | Envío | Resultado observado |
+| --- | --- | --- |
+| 1.10.1 | Un inventario | Dot recuperó la operación de reposición y calculó 10 cajas. |
+| 1.11.0 | Un archivo de reservas | Identificó los seis cruces y sus duraciones. Una prueba anterior de inventario había usado el mismo nombre de archivo. |
+| 1.11.0 | Dos versiones de un catálogo | Pidió confirmación. El hilo terminó sin resultado ni evidencia de ejecución. |
+| 1.12.0 | Primero v1 y luego v2 | Comparó de v1 a v2 y obtuvo 3 altas, 1 baja y 2 modificaciones. |
+| 1.12.0 | Primero v2 y luego v1 | Identificó v1 como base y devolvió los mismos recuentos sin pedir aclaraciones. |
+
+**Por qué importa invertir el envío.** De v1 a v2 el catálogo creció de 7 a 9 registros. Compararlo al revés habría dado 1 alta y 3 bajas. El total de seis cambios era igual en ambos sentidos. La [comprobación de las versiones](ESPECIFICACION.md#comparación-en-dot-con-el-orden-invertido) distingue los dos resultados.
+
 ## Cómo evaluar el producto
 
 | Pregunta | Evidencia suficiente |
@@ -73,7 +87,7 @@ Dot decide qué skill abrir. Si el cliente necesita una indicación, se puede el
 | ¿Quedó guardada? | Los objetos y después el índice se leen de vuelta desde el destino privado. Si el guardado falla, se comunica por separado del resultado. |
 | ¿Se publicó una actualización? | El mismo artefacto supera las pruebas en ambas arquitecturas y hay un commit de publicación en la URL existente. Una comprobación sin cambios no cuenta como actualización. |
 
-El [catálogo de referencia](https://github.com/MauricioPerera/mcp-pack/blob/330f264bc107832d0712c4f0b8b7de02a1307cba/site/catalog.json) contiene **10 fichas y 135 nombres de herramientas**. Nueve fichas corresponden a paquetes generados y una a la demo inicial. Estas cifras miden el inventario. La [evidencia de pruebas](ESPECIFICACION.md#evidencia-de-ejecución) indica qué operaciones se ejecutaron.
+El [catálogo de referencia](https://github.com/MauricioPerera/mcp-pack/blob/7bd91f26bfe64453b9d4338e500b92b60dd405ed/site/catalog.json) contiene **10 fichas y 135 nombres de herramientas**. Nueve fichas corresponden a paquetes generados y una a la demo inicial. Estas cifras miden el inventario. La [evidencia de pruebas](ESPECIFICACION.md#evidencia-de-ejecución) indica qué operaciones se ejecutaron.
 
 ## Alcance y límites
 
@@ -81,4 +95,4 @@ El [catálogo de referencia](https://github.com/MauricioPerera/mcp-pack/blob/330
 - El agente aporta la interpretación y el código nuevo. El kit realiza la selección por esquemas y ejemplos, sin embeddings ni llamadas a otro modelo. La selección automática de la skill depende del cliente.
 - Si faltan permisos, datos decisivos o una forma de distinguir dos candidatos, el agente debe explicar qué falta. La ausencia de acceso a una biblioteca no demuestra que esté vacía.
 - La memoria de herramientas, los datos que guarda un servidor y el catálogo público tienen ciclos independientes. Guardar una herramienta privada no autoriza su publicación.
-- Queda por verificar la importación del ZIP en una cuenta de Dot completamente nueva y la selección espontánea de la skill en esa cuenta. La descarga del archivo y la ejecución del kit se pueden comprobar por separado.
+- Queda por comprobar el recorrido completo en una cuenta nueva de Dot, desde importar el ZIP con la Biblioteca vacía hasta crear, guardar y reutilizar la primera herramienta en otro hilo. Los ensayos actuales tampoco miden con qué frecuencia se activará la skill en otras cuentas.
