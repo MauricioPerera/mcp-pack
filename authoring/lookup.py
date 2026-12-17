@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 
-from . import contract, memory
+from . import contract, memory, routines
 from .contract import require
 
 
@@ -26,10 +26,21 @@ def parse(raw):
     """Accept files/search output or its metadata projection. Never log IDs or cursors."""
     require(len(raw) <= LIMIT, "oversized search response")
     pages = contract.loads(raw)
+    if isinstance(pages, dict) and ("indexes" in pages or "routines" in pages) and "results" not in pages:
+        contract.fields(pages, {"indexes", "routines"}, set(), "private searches")
+        left, indexes, first = parse_pages(pages["indexes"])
+        right, more, second = parse_pages(pages["routines"])
+        require(left + right <= 1024, "too many private search pages")
+        return left + right, sorted(set(indexes + more)), sorted(set(first + second))
+    return parse_pages(pages)
+
+
+def parse_pages(pages):
+    """Each prefix search has an independent pagination chain."""
     if isinstance(pages, dict):
         pages = [pages]
     require(isinstance(pages, list) and 0 < len(pages) <= 1024, "expected private search pages")
-    expected, seen, names = None, set(), set()
+    expected, seen, names, decisions = None, set(), set(), set()
     for position, page in enumerate(pages):
         require(isinstance(page, dict) and page.get("isError", False) is False and "error" not in page,
                 "private search failed")
@@ -45,6 +56,10 @@ def parse(raw):
             require(isinstance(item, dict) and item.get("surface") == "library"
                     and isinstance(item.get("name"), str), "expected private file metadata")
             name = item["name"]
+            if routines.PREFIX in name.lower():
+                require(routines.valid_name(name), "invalid private routine name in search")
+                decisions.add(name)
+                continue
             if memory.INDEX not in name.lower():
                 continue  # Library can also return partial matches.
             require(valid_name(name), "invalid private index name in search")
@@ -54,7 +69,7 @@ def parse(raw):
             require(isinstance(expected, str) and expected and expected not in seen, "invalid search cursor")
             seen.add(expected)
     require(expected is None, "more search pages required")
-    return len(pages), sorted(names)
+    return len(pages), sorted(names), sorted(decisions)
 
 
 def scope(folder, store):
@@ -68,9 +83,11 @@ def refresh(folder, store, source, batch=None):
     path.unlink(missing_ok=True)
     (folder / ".attachment-v1").unlink(missing_ok=True)
     raw = sys.stdin.buffer.read(LIMIT + 1) if source == Path("-") else memory.read(source, LIMIT)
-    count, names = parse(raw)
+    count, names, decisions = parse(raw)
     state = dict(id=secrets.token_hex(16), issued=int(time.time()), scope=scope(folder, store),
                  pages=count, indexes=names)
+    if decisions and batch is None:
+        state["routines"] = decisions
     if batch is not None:
         require(BATCH.fullmatch(batch), "invalid protected batch")
         require(names, "a protected batch requires at least one private index")
@@ -87,7 +104,10 @@ def current(folder, store):
     if not path.is_symlink() and not path.exists():
         return None
     state = contract.loads(memory.read(path, LIMIT))
-    contract.fields(state, {"id", "issued", "scope", "pages", "indexes"}, {"batch"}, "lookup")
+    contract.fields(state, {"id", "issued", "scope", "pages", "indexes"}, {"batch", "routines"}, "lookup")
+    decisions = state.get("routines", [])
+    require(isinstance(decisions, list) and all(map(routines.valid_name, decisions))
+            and decisions == sorted(set(decisions)), "invalid routine lookup")
     if "batch" in state:
         require(isinstance(state["batch"], str) and BATCH.fullmatch(state["batch"]) and state["indexes"],
                 "invalid protected batch")

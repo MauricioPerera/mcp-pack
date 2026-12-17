@@ -29,6 +29,14 @@ def add_commands(subs):
     learn.add_argument("--sealed", type=Path, metavar="FILE", help="Read an LP2 message only after verified reuse")
     learn.add_argument("--file", type=Path, metavar="PATH", action="append",
                        help="Inspect or use one upload. Repeat for a batch of CSV/TSV tables.")
+    selection = learn.add_mutually_exclusive_group()
+    selection.add_argument("--choose", metavar="ID", help="Use a listed operation once, overriding any routine")
+    selection.add_argument("--remember", metavar="ID",
+                           help="Persist the user's confirmed choice only after a successful verified file call")
+    selection.add_argument("--forget-routine", metavar="SHAPE", help="Revoke a routine by its shapeSha256")
+    learn.add_argument("--roles", metavar="FIELD,...",
+                       help="Confirmed fields in ascending version order for a versioned batch")
+    learn.add_argument("--choices", action="store_true", help="Inspect all candidates without applying a routine")
     delivery = learn.add_mutually_exclusive_group()
     delivery.add_argument("--ticket", help="Require the same private lookup that opened the file picker")
     delivery.add_argument("--attachment", type=Path, metavar="FILE",

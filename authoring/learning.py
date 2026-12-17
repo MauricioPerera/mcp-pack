@@ -1,7 +1,7 @@
 """One offline learning cycle. Dot transports files, or a mounted library does."""
 from pathlib import Path
 
-from . import autonomy, contract, lookup, memory
+from . import autonomy, contract, lookup, memory, routines
 from .contract import require
 
 
@@ -111,8 +111,81 @@ def import_requested(folder, store, names):
     return [describe(path) for path in available]
 
 
+def flush_routine(info, folder):
+    """Complete a private write only after a separate byte-for-byte read-back."""
+    pending = routines.pending(folder)
+    if not pending:
+        return None
+    path, value = pending
+    record = describe(path)
+    selection = value["selection"]
+    item = info["routine"] = dict(id=record["sha256"], shapeSha256=value["shapeSha256"],
+                                 status="pending", tool=selection["tool"] if selection else None)
+    if not read_back(folder, path, routines.LIMIT):
+        return dict(info, status="needs_save", persistence=dict(
+            status="save_routine", files=[record],
+            next="Save this routine privately. Retrieve an independent copy into the inbox and run learn."))
+    path.unlink()
+    path.parent.rmdir()
+    item["status"] = "remembered" if selection else "forgotten"
+    return dict(info, status="saved", persistence=dict(status="verified", routine=describe(folder / path.name)))
+
+
+def persist_routine(result, folder, heads, choice):
+    """Do not replay a successful invocation when a private transfer fails."""
+    item = result["routine"]
+    if len(heads) == 1 and contract.same(next(iter(heads.values())), choice):
+        item.update(id=next(iter(heads)), status="unchanged")
+        return result
+    try:
+        item["id"] = routines.stage(folder, item["shapeSha256"], heads, choice)
+        item["status"] = "pending"
+        transfer = flush_routine({}, folder)
+        result["persistence"] = transfer["persistence"]
+        if transfer["status"] == "saved":
+            item["status"] = transfer["routine"]["status"]
+        if choice is None:
+            result["status"] = transfer["status"]
+    except (OSError, ValueError) as exc:
+        item["status"] = "failed"
+        result.update(ok=False, persistence=dict(status="failed", error=str(exc),
+                      next="Check the routine outbox with learn. Never repeat the live call to retry a save."))
+    return result
+
+
+def routine_inventory(info, folder, state):
+    expected = set(state.get("routines", ()))
+    paths = routines.files(folder)
+    require(paths.keys() <= expected, "unexpected routine file, refresh the private lookup in a clean inbox")
+    missing = expected - paths.keys()
+    info["lookup"]["routineFiles"] = len(expected)
+    if missing:
+        info["missingRoutines"] = sorted(missing)
+        return {}
+    active = routines.heads(paths)
+    info["routines"] = list(routines.inventory(active))
+    return active
+
+
+def check_routine_args(opt):
+    if opt.choices:
+        require(opt.file and not (opt.task or opt.reuse_only or opt.remember or opt.choose or opt.forget_routine),
+                "--choices inspects attachments without selecting or executing")
+    if opt.remember is not None or opt.choose is not None:
+        require((opt.remember or opt.choose) and opt.file and opt.reuse_only and not opt.task,
+                "--choose and --remember require a choice ID, --file and --reuse-only without a task")
+    if opt.roles is not None:
+        require(opt.roles and (opt.remember or opt.choose) and len(opt.file) > 1,
+                "--roles requires a choice for multiple files")
+    if opt.forget_routine is not None:
+        require(routines.is_hash(opt.forget_routine) and not (
+            opt.task or opt.file or opt.lookup or opt.library or opt.empty or opt.migrate or opt.sealed),
+            "use --forget-routine SHAPE alone with a fresh private lookup")
+
+
 def run(opt, verify_files, build_verified):
     """Use the same gate for access, discovery, recovery, fresh creation and read-back."""
+    check_routine_args(opt)
     opt.store = opt.store.absolute()
     mounted = opt.library is not None
     folder = opt.library.absolute() if mounted else Path.cwd() / "mcp-pack-inbox"
@@ -155,6 +228,10 @@ def run(opt, verify_files, build_verified):
         opt.trusted_packages = frozenset(remote)
     info = {"ok": True, "mode": "directory" if mounted else "dot", "inbox": str(folder),
             "indexes": len(paths), "entries": len(remote)}
+    if not mounted:
+        pending = flush_routine(info, folder)
+        if pending:
+            return pending
     # A fresh HOME cannot infer that an earlier snapshot is all it received.
     # Check the search results on every call, before imports, writes or task reads.
     expected = set() if mounted else expected_indexes(folder)
@@ -164,12 +241,14 @@ def run(opt, verify_files, build_verified):
         info["lookup"]["batch"] = state["batch"]
     if state:
         expected.update(state["indexes"])
+    active = {}
+    if state and "batch" not in state:
+        active = routine_inventory(info, folder, state)
     if expected:
-        missing = sorted(expected - names)
-        info.update(expectedIndexes=len(expected), missingIndexes=missing)
-        if missing:
-            return dict(info, status="needs_library", decision="defer",
-                        next="Retrieve missingIndexes by exact name into the inbox and repeat learn.")
+        info.update(expectedIndexes=len(expected), missingIndexes=sorted(expected - names))
+    if expected - names or info.get("missingRoutines"):
+        return dict(info, status="needs_library", decision="defer",
+                    next="Retrieve missingIndexes and missingRoutines by exact name into the inbox and repeat learn.")
     if paths:
         require(remote, "empty private index")
         memory.import_files(opt.store, paths)
@@ -190,7 +269,8 @@ def run(opt, verify_files, build_verified):
     if memory.index(opt.store).keys() - remote.keys():
         return dict(info, status="needs_library", decision="defer",
                     next="Recover the missing private indexes. For older local packages, use learn --migrate.")
-    if not mounted and (opt.task or opt.lookup or opt.file) and (not state or names != set(state["indexes"])):
+    needs_grant = opt.task or opt.lookup or opt.file or opt.forget_routine
+    if not mounted and needs_grant and (not state or names != set(state["indexes"])):
         return dict(info, status="needs_lookup", decision="defer",
                     next="Use a clean inbox. Search the private Library and run learn --lookup - with all pages.")
     if not remote:
@@ -205,7 +285,30 @@ def run(opt, verify_files, build_verified):
         if state and remote and "batch" not in state:
             from . import attachment
             info["lookup"]["fileTicket"] = attachment.ticket(state)
-    generated = None
+
+    def consume_lookup():
+        # Recheck the entire private snapshot after synthetic checks, before live rows.
+        checked, _ = snapshots(folder)
+        require(names == {p.name for p in checked} and (mounted or expected_indexes(folder) <= names),
+                "private indexes changed during verification")
+        if not mounted:
+            if "batch" not in state:
+                paths_now = routines.files(folder)
+                require(paths_now.keys() == set(state.get("routines", ()))
+                        and routines.heads(paths_now) == active, "private routines changed during verification")
+            lookup.claim(folder, opt.store, state)
+        info["lookup"]["status"] = "consumed"
+
+    opt.consume_lookup = consume_lookup
+    if opt.forget_routine:
+        require(state and "batch" not in state and opt.forget_routine in active, "no such routine")
+        heads = active[opt.forget_routine]
+        require(any(heads.values()), "routine already forgotten")
+        consume_lookup()
+        info.update(status="forgotten", decision="forget", routine={"shapeSha256": opt.forget_routine})
+        return persist_routine(info, folder, heads, None)
+
+    generated = frozen = None
     retrieved = []
     if opt.file:
         bindings = attachment.bind(opt.file, folder, opt.store, state, opt.ticket, opt.attachment)
@@ -216,15 +319,14 @@ def run(opt, verify_files, build_verified):
         if opt.file:
             def inspect_header():
                 require(lookup.current(folder, opt.store) == state, "renew the private lookup")
-                if multiple:
-                    return multi_table.suggest(opt.file, folder, opt.store, remote, bindings)
-                return attachment.suggest(opt.file[0], folder, opt.store, remote, binding=bindings[0])
+                from . import routine_selection
+                return routine_selection.inspect(opt, folder, bindings, remote, active, info)
 
-            table, probes = inspect_header()
+            table, probes, frozen = inspect_header()
             if table["status"] == "needs_objects":
                 retrieved = import_requested(folder, opt.store, table["objects"])
                 if retrieved:
-                    table, probes = inspect_header()
+                    table, probes, frozen = inspect_header()
             info["table"] = table
             if table["status"] == "needs_objects":
                 return dict(info, status="needs_objects", decision="defer", objects=table["objects"],
@@ -245,24 +347,14 @@ def run(opt, verify_files, build_verified):
         if generated is None:
             return dict(info, status="ready", packages=local, memory=list(memory.inventory(opt.store, local)))
 
-    def consume_lookup():
-        # Selection may have executed synthetic checks. Recheck the actual files
-        # before allowing the first read of live arguments, including for new tools.
-        checked, _ = snapshots(folder)
-        require(names == {p.name for p in checked} and (mounted or expected_indexes(folder) <= names),
-                "private indexes changed during verification")
-        if not mounted:
-            lookup.claim(folder, opt.store, state)
-        info["lookup"]["status"] = "consumed"
-
-    opt.consume_lookup = consume_lookup
     if opt.sealed:
         from . import sealed
         opt.open_input = lambda schema: sealed.consume(opt.sealed, folder, opt.store, info["lookup"], schema)
     if opt.file:
         if multiple:
             outcome = multi_table.reuse(opt, folder, info["lookup"], bindings, generated, remote, local, verify_files)
-            return dict(info, **outcome, retrieved=retrieved, persistence={"status": "unchanged"})
+            result = dict(info, **outcome, retrieved=retrieved, persistence={"status": "unchanged"})
+            return finish_file(opt, folder, active, frozen, result)
         opt.open_input = lambda schema: attachment.consume(opt.file[0], folder, opt.store, info["lookup"], schema,
                                                           binding=bindings[0])
     outcome = autonomy.run(opt, verify_files, build_verified, task=generated)
@@ -278,6 +370,9 @@ def run(opt, verify_files, build_verified):
     result["persistence"] = {"status": "unchanged"}
     if outcome["status"] not in ("verified", "used"):
         return result
+
+    if opt.file:
+        return finish_file(opt, folder, active, frozen, result)
 
     # A verified local package with no prior snapshot can join the library too.
     if outcome["packageSha256"] not in remote:
@@ -295,4 +390,18 @@ def run(opt, verify_files, build_verified):
             retry = [] if queued else ["--migrate", result["package"]]
             result["persistence"] = {"status": "failed", "error": str(exc), "retry": retry,
                                      "next": "Fix storage, then run learn with the retry arguments and no task."}
+    return result
+
+
+def finish_file(opt, folder, active, frozen, result):
+    if not frozen or result["status"] != "used":
+        return result
+    require(result["decision"] == "reuse" and result["tool"] == frozen["tool"]
+            and all(result[k] == frozen[k] for k in routines.PINS - {"objectSha256"})
+            and result["lookup"]["status"] == "consumed" and not result["result"].get("isError"),
+            "routine invocation did not match the verified selection")
+    item = result["routine"]
+    if opt.remember:
+        return persist_routine(result, folder, active.get(item["shapeSha256"], {}), frozen)
+    item["status"] = "once" if opt.choose else "applied"
     return result

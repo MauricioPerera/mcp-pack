@@ -311,6 +311,20 @@ def plain_delivery(root, vault):
         assert used["packageSha256"] == result["packageSha256"] and used["persistence"]["status"] == "unchanged"
         assert reader.run(*verify, *args)["status"] == "needs_lookup"
         assert not any(str(SECRET).encode() in f.read_bytes() for f in reader.store.rglob("*") if f.is_file())
+        if not picker:
+            reader.lookup(*indexes)
+            choice, = matched["choices"]
+            selected = reader.run(*args, "--remember", choice["id"], "--reuse-only")
+            assert selected["result"] == used["result"]
+            assert selected["table"]["candidates"][0]["evidence"] == "structured_table"
+            structured_vault = root / "structured routine"
+            structured_vault.mkdir()
+            record = transfer_decision(reader, selected, structured_vault)
+            ticket = reader.lookup(record, *indexes)["lookup"]["fileTicket"]
+            replay = reader.run("--file", source.name, "--ticket", ticket, "--reuse-only")
+            assert replay["routine"]["status"] == "applied" and replay["result"] == used["result"]
+            assert replay["candidates"][0]["passed"] == 3
+            print("PASS structured routine: native choice, 3 generated checks and picker reuse", flush=True)
         print(f"PASS {variant}: header match, 3 indexes, 1 object, 3 + 3 checks, original bytes, no replay",
               flush=True)
 
@@ -490,6 +504,158 @@ def batch_delivery(root):
     assert not (reader.store / "packages" / candidate["packageSha256"]).exists()
     print("PASS joint behavior: two real MCPs share the same schemas, only the verified winner used", flush=True)
 
+    # An intentional reverse comparison must survive a new upload order.
+    choice, = [c["id"] for c in competing["choices"] if c["tool"] == "growth"]
+    reader.lookup(index, second)
+    selection = (*flags, "--reuse-only", "--remember", choice)
+    assert reader.run(*selection)["status"] == "needs_roles"
+    assert reader.run(*selection, "--roles", "end,end")["status"] == "needs_confirmation"
+    reverse = reader.run(*selection, "--roles", "end,start")
+    assert reverse["result"]["structuredContent"] == {"delta": -2}
+    record = transfer_decision(reader, reverse, vault)
+    reader.lookup(index, second, record)
+    put(metadata, records[::-1])
+    swapped = ("--file", paths[1].name, "--file", paths[0].name, "--attachment", metadata.name, "--reuse-only")
+    reused = reader.run(*swapped)
+    assert reused["routine"]["status"] == "applied" and reused["routine"]["id"] == sha(record)
+    assert reused["result"] == reverse["result"]
+    assert [i["field"] for i in reused["lookup"]["inputs"]] == ["end", "start"]
+    reader.lookup(index, second, record)
+    put(metadata, [dict(r, file_name=f"sheet_{i}.csv") for i, r in enumerate(records[::-1])])
+    stopped = reader.run(*swapped)
+    assert stopped["status"] == "needs_confirmation" and stopped["lookup"]["status"] == "ready"
+    assert "result" not in stopped
+    print("PASS routine roles: explicit chronology, reversed transport, missing version labels blocked", flush=True)
+
+
+def transfer_decision(cloud, result, vault):
+    saved = result["persistence"]
+    assert saved["status"] == "save_routine"
+    record, = saved["files"]
+    source = Path(record["path"])
+    assert record["sha256"] == sha(source) == result["routine"]["id"]
+    assert str(SECRET).encode() not in source.read_bytes()
+    # Resume without the original input. An outbox file cannot verify its own save.
+    assert cloud.run()["persistence"] == saved
+    file = vault / record["name"]
+    shutil.copyfile(source, file)
+    received = cloud.inbox / file.name
+    received.write_bytes(b"truncated")
+    assert cloud.run(fail=True)["status"] == "failed"
+    shutil.copyfile(file, received)
+    verified = cloud.run()
+    assert verified["status"] == "saved" and verified["persistence"]["status"] == "verified"
+    assert verified["routine"]["id"] == record["sha256"] and "result" not in verified
+    return file
+
+
+def create_metric(root, vault, name, description, expression, answers):
+    writer = Cloud(root, "author " + name)
+    writer.lookup()
+    writer.flags = ["--empty"]
+    tool = dict(name=name, description=description, outputSchema=schema("total"),
+                inputSchema=dict(type="object", properties={"csv": {"type": "string"}},
+                                 required=["csv"], additionalProperties=False))
+    put(writer.cwd / "schema.json", tool)
+    put(writer.cwd / "task.json", dict(kind="local", usage="recurring", goal=description, checks=[
+        dict(id=f"example{i}", input={"csv": "lote,recibidas,rechazadas\n" + rows}, expected={"total": answer})
+        for i, (rows, answer) in enumerate(zip(("A,12,3\n", "B,7,0\nC,11,6\n", '"D, E",2,2\n'), answers))]))
+    draft = writer.run("task.json", "--tool", "schema.json")
+    assert draft["status"] == "implement" and draft["baseline"]["failed"]
+    (Path(draft["source"]) / "implementation.py").write_text(
+        "import csv, io\n"
+        "def call(tool, args):\n"
+        "    rows = csv.DictReader(io.StringIO(args['csv'], newline=''))\n"
+        "    return {'total': sum(" + expression + " for row in rows)}\n")
+    outcome = writer.run("task.json", "--contract-sha256", draft["contractSha256"])
+    assert outcome["status"] == "verified" and outcome["acceptance"]["passed"] == 3
+    return writer.transfer(outcome, vault, 1), outcome
+
+
+def metrics(root, vault):
+    return [create_metric(root, vault, "unidades_aceptadas", "Sumar las unidades recibidas menos las rechazadas.",
+                          "int(row['recibidas']) - int(row['rechazadas'])", [9, 12, 0]),
+            create_metric(root, vault, "unidades_rechazadas", "Sumar solo las unidades rechazadas.",
+                          "int(row['rechazadas'])", [3, 6, 2])]
+
+
+def routine_delivery(root):
+    vault = root / "routine vault"
+    vault.mkdir()
+    first, second = metrics(root, vault)
+    indexes = (first[0], second[0])
+    before = {f.name: sha(f) for f in vault.iterdir()}
+    a = Cloud(root, "choice")
+    a.lookup(*indexes)
+    for index in indexes:
+        shutil.copy(index, a.inbox)
+    source = a.cwd / "private-name.csv"
+    source.write_text(f"lote,recibidas,rechazadas\nnever-store-this,{SECRET},2\n")
+    flags = (*native_flags(a, source), "--reuse-only")
+    need = a.run(*flags)
+    assert need["status"] == "needs_objects" and len(need["objects"]) == 2
+    for name in need["objects"]:
+        shutil.copy(vault / name, a.inbox)
+    blocked = a.run(*flags)
+    assert blocked["status"] == "ambiguous" and "result" not in blocked
+    ids = {c["tool"]: c["id"] for c in blocked["choices"]}
+    assert "unknown" in a.run(*flags, "--remember", "wrong", fail=True)["error"]
+    selected = a.run(*flags, "--remember", ids["unidades_rechazadas"])
+    assert selected["status"] == "used" and selected["result"]["structuredContent"] == {"total": 2}
+    assert selected["packageSha256"] == second[1]["packageSha256"]
+    record = transfer_decision(a, selected, vault)
+    assert not any(x in record.read_text() for x in ("private-name", "never-store-this", "recibidas", "file_current"))
+    assert a.run(*flags)["status"] == "needs_lookup"
+
+    b = Cloud(root, "fresh routine")
+    metadata = (*indexes, record)
+    b.lookup(*metadata)
+    for index in indexes:
+        shutil.copy(index, b.inbox)
+    new = b.cwd / "different.csv"
+    new.write_text("lote,recibidas,rechazadas\nZ,30,6\nT,21,5\n")
+    incoming = native_flags(b, new)
+    run = (*incoming, "--reuse-only")
+    pending = b.run(*run)
+    assert pending["status"] == "needs_library" and pending["missingRoutines"] == [record.name]
+    shutil.copy(record, b.inbox)
+    request = b.run(*run)
+    assert request["status"] == "needs_objects" and len(request["objects"]) == 1
+    shutil.copy(vault / request["objects"][0], b.inbox)
+    used = b.run(*run)
+    assert used["routine"]["id"] == sha(record) and used["routine"]["status"] == "applied"
+    assert used["decision"] == "reuse" and used["origin"] == "memory" and used["status"] == "used"
+    assert used["result"]["structuredContent"] == {"total": 11}
+    assert used["lookup"]["status"] == "consumed" and used["lookup"]["attachment"] == "matched_transfer"
+    assert used["acceptance"]["passed"] == used["candidates"][0]["passed"] == 3
+    for field in ("contractSha256", "packageSha256", "implementationSha256"):
+        assert used[field] == selected[field]
+    assert b.run(*run)["status"] == "needs_lookup"
+    b.lookup(*metadata)
+    need = b.run(*incoming, "--choices")
+    assert len(need["objects"]) == 1
+    shutil.copy(vault / need["objects"][0], b.inbox)
+    options = b.run(*incoming, "--choices")
+    assert len(options["choices"]) == 2 and options["table"]["status"] == "ambiguous"
+    override = b.run(*run, "--choose", ids["unidades_aceptadas"])
+    assert override["routine"]["status"] == "once" and override["result"]["structuredContent"] == {"total": 40}
+    b.lookup(*metadata)
+    assert b.run(*run)["result"] == used["result"]
+    b.lookup(*metadata)
+    replacement = b.run(*run, "--remember", ids["unidades_aceptadas"])
+    revision = transfer_decision(b, replacement, vault)
+    assert json.loads(revision.read_bytes())["parents"] == [sha(record)]
+    b.lookup(revision, *metadata)
+    assert b.run(*run)["result"] == override["result"]
+    b.lookup(revision, *metadata)
+    forgotten = b.run("--forget-routine", used["routine"]["shapeSha256"])
+    tombstone = transfer_decision(b, forgotten, vault)
+    b.lookup(record, tombstone, revision, *indexes)
+    assert b.run(*run)["status"] == "ambiguous"
+    assert before == {f.name: sha(f) for f in vault.iterdir() if f.name in before}
+    print("PASS private routine: 2 verified MCPs, confirmed choice, cold reuse, 1 object, override, replace, forget",
+          flush=True)
+
 
 def main():
     interfaces = {line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]}
@@ -571,6 +737,7 @@ def main():
         plain_delivery(root, vault)
         text_delivery(root, vault)
         batch_delivery(root)
+        routine_delivery(root)
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -24,7 +24,7 @@ jobs:
       - name: Check file picker and MCP messages
         run: node --test marketplace/processor.test.mjs
       - name: Check contract validation and failure paths
-        run: python3 -B -m unittest test_authoring test_autonomy test_memory test_learning test_tables -v
+        run: python3 -B -m unittest test_authoring test_autonomy test_memory test_learning test_tables test_routines -v
       - name: Create, test, package and use an MCP without network access
         run: |
           sudo unshare --net -- sudo -u "$(id -un)" -- env -i PATH=/usr/bin:/bin \
@@ -35,7 +35,7 @@ jobs:
             bash "$PWD/automation/autonomy.sh"
           git diff --exit-code
           test -z "$(git status --porcelain)"
-      - name: Verify protected deliveries and reuse private tools across four empty homes
+      - name: Verify protected deliveries, private tools and confirmed routines across empty homes
         run: |
           sudo unshare --net -- sudo -u "$(id -un)" -- env -i PATH=/usr/bin:/bin \
             python3 -B "$PWD/automation/learning.py"

@@ -114,13 +114,15 @@ def header(path, folder, store, binding):
     return names, delimiter
 
 
-def suggest(path, folder, store, entries, *, binding=None):
+def suggest(path, folder, store, entries, *, binding=None, table=None, target=None):
     """Compare structured and text contracts without returning any uploaded fields."""
-    names, delimiter = header(path, folder, store, binding)
+    names, delimiter = (table.names, table.delimiter) if table else header(path, folder, store, binding)
     matches, missing, probes = [], set(), {}
     for package, item in entries.items():
         doc = None
         for tool in item["tools"]:
+            if target is not None and tool["name"] != target:
+                continue
             props = tool["inputSchema"].get("properties", {})
             if len(props) != 1:
                 continue

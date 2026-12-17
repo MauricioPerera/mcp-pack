@@ -106,7 +106,7 @@ def match_slots(edges, omit=None):
     return {field: position for position, field in owner.items()}
 
 
-def assign(tool, fields, tables, cases):
+def assign(tool, fields, tables, cases, roles=None):
     schema = tool["inputSchema"]
     edges, named = {}, False
     for field in fields:
@@ -120,6 +120,12 @@ def assign(tool, fields, tables, cases):
         if explicit:
             edges[field] &= explicit
             named = True
+    if roles is not None:
+        order = version_order(tables)
+        if (not order or sorted(roles) != sorted(fields)
+                or not all(i in edges[f] for f, i in zip(roles, order))):
+            return None, "ambiguous"
+        return dict(zip(roles, order)), "versions"
     assignment = match_slots(edges)
     if assignment is None:
         return None, "no_match"
@@ -135,15 +141,20 @@ def assign(tool, fields, tables, cases):
     return None, "ambiguous"
 
 
-def suggest(paths, folder, store, entries, bindings):
-    tables = [Table(b.name, *attachment.header(p, folder, store, b)) for p, b in zip(paths, bindings)]
+def read_tables(paths, folder, store, bindings):
+    return [Table(b.name, *attachment.header(p, folder, store, b)) for p, b in zip(paths, bindings)]
+
+
+def suggest(paths, folder, store, entries, bindings, *, tables=None, target=None, roles=None):
+    tables = tables or read_tables(paths, folder, store, bindings)
     info = dict(files=len(tables), columns=[len(t.names) for t in tables])
     for table in tables:
         require(len(set(table_probes.keys(table.names))) == len(table.names), "duplicate table headers")
     missing, candidates, plans = set(), [], []
     unresolved = False
     for package, entry in entries.items():
-        eligible = [(tool, slots(tool["inputSchema"], len(tables))) for tool in entry["tools"]]
+        eligible = [(tool, slots(tool["inputSchema"], len(tables))) for tool in entry["tools"]
+                    if target is None or tool["name"] == target]
         if not any(fields for _, fields in eligible):
             continue
         doc = table_probes.document(entry, store)
@@ -154,7 +165,7 @@ def suggest(paths, folder, store, entries, bindings):
             if not fields:
                 continue
             cases = [case for case in doc["acceptance_tests"] if case["tool"] == tool["name"]]
-            assignment, method = assign(tool, fields, tables, cases)
+            assignment, method = assign(tool, fields, tables, cases, roles)
             if method == "ambiguous":
                 unresolved = True
             if assignment is None:
