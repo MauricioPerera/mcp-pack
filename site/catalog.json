@@ -23,7 +23,7 @@
   {
     "slug": "memory-dot",
     "url": "https://github.com/MauricioPerera/memory-dot",
-    "commit": "c252e1cf4ed9e16c79815ddc13395b6ae4696423",
+    "commit": "42a9f328c005f81780511ef25adf77cd1ea2b7ed",
     "tools": [
       "create_entities",
       "create_relations",
@@ -35,7 +35,7 @@
       "search_nodes",
       "open_nodes"
     ],
-    "revision": "172e0d52ae4add9ce7bbade3bfa842fce34157ce",
+    "revision": "27190e142ff46b7795382ebdb54bff916d751726",
     "source": "https://github.com/modelcontextprotocol/servers",
     "subdir": "src/memory",
     "name": "Memory",
@@ -47,11 +47,11 @@
   {
     "slug": "sequentialthinking-dot-94b79d1a",
     "url": "https://github.com/MauricioPerera/sequentialthinking-dot-94b79d1a",
-    "commit": "92ddad200193350a2996fd08c7f40ef56b28c04d",
+    "commit": "797e9e27496cf3f2f726e8440d975abb46159819",
     "tools": [
       "sequentialthinking"
     ],
-    "revision": "172e0d52ae4add9ce7bbade3bfa842fce34157ce",
+    "revision": "27190e142ff46b7795382ebdb54bff916d751726",
     "source": "https://github.com/modelcontextprotocol/servers",
     "subdir": "src/sequentialthinking",
     "name": "Sequentialthinking",
@@ -63,13 +63,13 @@
   {
     "slug": "time-dot-b3573f3b",
     "url": "https://github.com/MauricioPerera/time-dot-b3573f3b",
-    "commit": "dac0c8e11ce4f884c13d508651fb5b6a83cfc8a2",
+    "commit": "085975dbd4af2034304eb7cef5addce35d0eb135",
     "tools": [
       "get_current_time",
       "convert_time",
       "get_time_ago"
     ],
-    "revision": "172e0d52ae4add9ce7bbade3bfa842fce34157ce",
+    "revision": "27190e142ff46b7795382ebdb54bff916d751726",
     "source": "https://github.com/modelcontextprotocol/servers",
     "subdir": "src/time",
     "name": "Time",
