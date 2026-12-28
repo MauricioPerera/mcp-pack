@@ -80,7 +80,12 @@ def session(proc, protocol, profile="generic", restart=False, expected=None, pro
                 if "nextCursor" in page and not isinstance(page["nextCursor"], str):
                     raise ValueError("Invalid tools/list cursor")
                 # Compare exact numbers, but keep JSON-native types for generated calls.
-                exact_tools.extend(schema_json(line)["result"]["tools"])
+                exact_page = schema_json(line)["result"]["tools"]
+                if exact_page:
+                    definitions = schemas(exact_page)
+                    if actual.keys() & definitions.keys():
+                        raise ValueError("Invalid or duplicate tool name")
+                    actual.update(definitions)
             return reply["result"]
         raise RuntimeError(f"Server exited during {method}")
 
@@ -89,13 +94,14 @@ def session(proc, protocol, profile="generic", restart=False, expected=None, pro
     if hello["protocolVersion"] != protocol or "tools" not in hello["capabilities"]:
         raise ValueError("Protocol or tools capability mismatch")
     send({"method": "notifications/initialized"})
-    found, exact_tools, cursors, params = [], [], set(), {}
+    found, actual, cursors, params = [], {}, set(), {}
     for i in range(1000):
         page = request(i + 2, "tools/list", params)
         found.extend(page["tools"])
         cursor = page.get("nextCursor")
         if not cursor:
-            actual = schemas(exact_tools)
+            if not actual:
+                raise ValueError("Expected a nonempty tool catalog")
             if expected is not None and actual != expected:
                 raise ValueError("Live stdio tool names or schemas differ from catalog.json")
             seq = i + 2

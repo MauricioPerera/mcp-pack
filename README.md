@@ -323,6 +323,8 @@ La prueba restringe el PATH de los servidores a sh, dirname y uname, consulta lo
 
 El cliente y el verificador nativo admiten hasta 1000 páginas de `tools/list`. Cada página debe contener una lista de objetos bajo la clave exacta `tools`. Una página intermedia puede estar vacía. Si aparece `nextCursor`, debe ser una cadena. Un cursor vacío o ausente indica el final. Se rechazan los cursores repetidos y los valores nulos.
 
+El verificador nativo valida los nombres y esquemas de cada página antes de pedir la siguiente. Si encuentra una herramienta inválida o un nombre repetido, incluso en páginas distintas, detiene la consulta. El catálogo completo debe incluir al menos una herramienta.
+
 La comparación distingue valores booleanos de números en `const` y `enum`, incluso dentro de objetos o listas. Por ejemplo, cambiar `true` por `1` cambia la firma. Las reglas para descripciones y campos obligatorios también se aplican a subesquemas como `then` y `contains`. Una propiedad llamada `description` y las claves dentro de un valor literal conservan su significado.
 
 El constructor guarda el JSON del catálogo descubierto sin redondear los valores numéricos. La comparación local y la nativa conservan la precisión decimal, también en notación exponencial. Por ejemplo, `9.007199254740993e15` equivale a `9007199254740993` y se distingue de `9007199254740992`.
@@ -358,7 +360,7 @@ En una sesión única el cliente limita la espera de `stdout` y `stderr` aunque 
 
 Cada comprobación que `build` o `verify` lanza mediante `probe` tiene un límite de 90 segundos, incluido el arranque del entorno. Al finalizar o agotar el tiempo, Python espera hasta 500 ms adicionales para reenviar los diagnósticos capturados. Si el lector está cerrado o bloqueado, pueden perderse mensajes. El fallo de escritura no sustituye el resultado de la comprobación.
 
-El cliente recoge el estado del servidor independientemente de las tuberías heredadas. Si el servidor termina por una señal mientras otro proceso conserva una tubería abierta, se informa de la señal original. Al vencer el plazo de cierre, el cliente espera a que termine el proceso principal antes de cerrar las tuberías. Así evita provocar una señal `SIGPIPE` si el servidor sigue enviando notificaciones.
+Si el servidor responde y termina antes de los 60 segundos, el cliente conserva el resultado, el código de salida o la señal original aunque un descendiente mantenga una tubería abierta hasta el límite. Si falta la respuesta o el servidor sigue activo al agotarse el tiempo, la orden informa del vencimiento. El cliente espera a que termine el proceso principal antes de cerrar las tuberías. Así evita provocar una señal `SIGPIPE` si el servidor sigue enviando notificaciones.
 
 En las órdenes de una sola sesión, el cliente cierra la entrada del servidor tras recibir la respuesta y sigue leyendo su salida durante el cierre. Las notificaciones finales se descartan sin mezclarlas con el resultado. Si el servidor termina con código 17 después de responder, la orden devuelve 17 y descarta la respuesta. Si sigue activo un segundo después de cerrar la entrada, el cliente lo detiene e informa del fallo. Los errores de protocolo conservan su diagnóstico y una respuesta con `isError` conserva su contenido. Los [paquetes restaurados](MEMORY.md) pueden usar el cliente anterior.
 

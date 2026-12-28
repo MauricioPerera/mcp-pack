@@ -416,16 +416,16 @@ func session(server string, serverArgs, args []string, output io.Writer, timeout
 	if err != nil {
 		return err
 	}
-	if ctx.Err() == context.DeadlineExceeded {
-		return ctx.Err()
-	}
-	// A successful exit can race cancellation of the drain.
-	if errors.Is(waitErr, context.Canceled) && cmd.ProcessState.Success() {
+	// Cancellation may have stopped only the drain of inherited pipes.
+	if waitErr != nil && errors.Is(waitErr, ctx.Err()) && cmd.ProcessState.Success() {
 		waitErr = nil
 	}
 	if waitErr != nil {
 		var exit *exec.ExitError
 		if killed && errors.As(waitErr, &exit) && exit.Sys().(syscall.WaitStatus).Signal() == syscall.SIGKILL {
+			if ctx.Err() == context.DeadlineExceeded {
+				return ctx.Err()
+			}
 			return errors.New("server did not stop after stdin closed")
 		}
 		return waitErr
