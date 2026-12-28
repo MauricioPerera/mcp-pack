@@ -2,9 +2,10 @@
 import json
 import math
 import re
+from decimal import Decimal
 from itertools import islice
 
-from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema import Draft202012Validator, FormatChecker, SchemaError
 from jsonschema.validators import validator_for
 from referencing import Registry
 
@@ -19,6 +20,29 @@ def validator(schema):
     cls = validator_for(schema, default=Draft202012Validator)
     cls.check_schema(schema)
     return cls(schema, registry=Registry(), format_checker=FormatChecker())
+
+
+def _schema_numbers(value):
+    # jsonschema treats Decimal as a number but not as an integer. Convert
+    # whole values only, without expanding arbitrarily large exponents.
+    if isinstance(value, Decimal) and value == value.to_integral_value() and math.isfinite(value):
+        return int(value)
+    if isinstance(value, list):
+        return [_schema_numbers(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _schema_numbers(item) for key, item in value.items()}
+    return value
+
+
+def check_schemas(tools):
+    """Check the whole page even when a tool cannot be called safely."""
+    for tool in tools:
+        for key in ("inputSchema", "outputSchema"):
+            if key in tool:
+                try:
+                    validator(_schema_numbers(tool[key]))
+                except SchemaError as exc:
+                    raise ValueError(f"Invalid {key} for {tool['name']}: {exc.message}") from exc
 
 
 def sample(schema, root, name="", full=False, depth=0, budget=None):
