@@ -160,9 +160,9 @@ En cada arquitectura, [el generador](automation/generated.py) usa el catálogo v
 
 Un esquema puede aceptar argumentos sin sentido para el dominio. Una llamada que los rechace requiere revisar el registro. Pasar la prueba confirma el contrato probado y no garantiza la exactitud de un cálculo, el comportamiento con credenciales reales ni las integraciones externas.
 
-El verificador conserva la precisión de los números del catálogo y de las respuestas. Acepta recuentos enteros escritos como `2.0` y omite los ejemplos que perderían precisión al enviarlos. Un valor de `1` incumple un mínimo de `1.0000000000000001`.
+El [validador numérico](automation/generated_numbers.py) conserva la precisión del catálogo y de las respuestas. Acepta recuentos enteros escritos como `2.0` y omite los ejemplos que perderían precisión al enviarlos. Un valor de `1` incumple un mínimo de `1.0000000000000001`.
 
-El verificador prepara `jsonschema==4.23.0` en su imagen de CI antes de aislar la red. Esta dependencia queda fuera de los paquetes de Dot. Para probar el generador localmente con esa dependencia disponible, ejecuta `python -m unittest test_generated test_generated_schema test_publication_numbers`.
+El verificador prepara `jsonschema==4.23.0` en su imagen de CI antes de aislar la red. Esta dependencia queda fuera de los paquetes de Dot. Para probar el generador localmente con esa dependencia disponible, ejecuta `python -m unittest test_generated test_generated_schema test_generated_numbers test_publication_numbers`.
 
 #### Persistencia entre reinicios
 

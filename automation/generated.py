@@ -1,107 +1,22 @@
 """Bounded deterministic MCP examples. Only the offline verifier imports jsonschema."""
 import json
-import math
 import re
-from decimal import Decimal
-from fractions import Fraction
-from functools import cache
 from itertools import islice
 from urllib.parse import unquote
 
-from jsonschema import Draft202012Validator, FormatChecker, SchemaError, ValidationError
-from jsonschema.validators import extend, validator_for
-from referencing import Registry
+from jsonschema import Draft202012Validator, SchemaError
+from jsonschema.validators import validator_for
+
+if __package__:
+    from .generated_numbers import sample_number, schema_numbers, validator, wire_arguments
+else:
+    from generated_numbers import sample_number, schema_numbers, validator, wire_arguments
 
 FORMATS = {"date": "2024-01-15", "time": "12:00:00Z", "date-time": "2024-01-15T12:00:00Z",
            "email": "test@example.invalid", "uri": "https://example.invalid/",
            "uuid": "00000000-0000-4000-8000-000000000001", "ipv4": "192.0.2.1",
            "hostname": "example.invalid"}
 LIMIT = 32
-MAX_ARGUMENT_SIZE = 4096
-
-
-@cache
-def _with_exact_multiples(cls):
-    # A probe may supply a native float for a decimal schema. Mixed modulo
-    # can underflow, and Decimal modulo alone is limited by context precision.
-    if "multipleOf" not in cls.VALIDATORS:
-        return cls
-
-    def multiple_of(check, divisor, value, schema):
-        if check.is_type(value, "number") and _schema_numbers(value) % _schema_numbers(divisor):
-            yield ValidationError(f"{value!r} is not a multiple of {divisor}")
-
-    return extend(cls, {"multipleOf": multiple_of})
-
-
-def validator(schema, *, exact=False):
-    # Probes validate ordinary JSON floats. In generated sessions, use the
-    # exact representation on both sides of each comparison.
-    schema = _schema_numbers(schema, exact)
-    cls = validator_for(schema, default=Draft202012Validator)
-    cls.check_schema(schema)
-    return _with_exact_multiples(cls)(schema, registry=Registry(), format_checker=FormatChecker())
-
-
-def _schema_numbers(value, exact=True):
-    # Use exact quotients for multipleOf, even when the quotient would
-    # exceed the Decimal context precision. Bound exponent expansion.
-    if isinstance(value, float) and (exact or value.is_integer()):
-        value = Decimal(str(value))
-    if isinstance(value, Decimal):
-        if not value.is_finite():
-            raise ValueError("non-finite number")
-        if not value:
-            return 0
-        if value.adjusted() < 4096 and value == value.to_integral_value():
-            return int(value)
-        if not exact:
-            return value
-        if value.adjusted() >= 4096 or value.as_tuple().exponent < -4096:
-            raise ValueError("number outside validation budget")
-        return Fraction(value)
-    if isinstance(value, list):
-        return [_schema_numbers(item, exact) for item in value]
-    if isinstance(value, dict):
-        return {key: _schema_numbers(item, exact) for key, item in value.items()}
-    return value
-
-
-def _wire_number(value):
-    """Permit only decimals that survive the JSON encoder's round trip."""
-    if value.denominator == 1:
-        return value.numerator
-    number = float(value)
-    if not math.isfinite(number) or Fraction(str(number)) != value:
-        raise ValueError("inexact argument")
-    return number
-
-
-def _sample_number(schema, kind, full):
-    step = Fraction(_schema_numbers(schema.get("multipleOf", 1)))
-    if kind == "integer":
-        step = Fraction(step.numerator)
-    low = _schema_numbers(schema["minimum"]) if "minimum" in schema else -math.inf
-    high = _schema_numbers(schema["maximum"]) if "maximum" in schema else math.inf
-    lower = _schema_numbers(schema.get("exclusiveMinimum"))
-    upper = _schema_numbers(schema.get("exclusiveMaximum"))
-    if type(lower) in (int, Fraction):
-        low = max(low, (math.floor(lower / step) + 1) * step)
-    if type(upper) in (int, Fraction):
-        high = min(high, (math.ceil(upper / step) - 1) * step)
-    x = min(high, max(low, step * (2 if full else 1)))
-    candidate = (math.ceil(x / step) if x == low else math.floor(x / step)) * step
-    if candidate.denominator == 1:
-        return candidate.numerator
-    # For any step p/q, p is itself a multiple. Try it when a generated
-    # fraction cannot travel as JSON. Never substitute constants or examples.
-    try:
-        _wire_number(candidate)
-    except (ValueError, OverflowError):
-        if low <= step.numerator <= high:
-            return step.numerator
-        raise
-    return candidate
 
 
 def check_schemas(tools):
@@ -174,7 +89,7 @@ def sample(schema, root, name="", full=False, depth=0, budget=None):
             raise ValueError("too many fields")
         return {k: sample(props.get(k, {}), root, k, full, depth + 1, budget) for k in keys}
     if kind == "array":
-        n = _schema_numbers(max(schema.get("minItems", 0), min(1, schema.get("maxItems", 1))))
+        n = schema_numbers(max(schema.get("minItems", 0), min(1, schema.get("maxItems", 1))))
         if type(n) is not int or not 0 <= n <= 8:
             raise ValueError("array too large")
         items = schema.get("items", {})
@@ -187,7 +102,7 @@ def sample(schema, root, name="", full=False, depth=0, budget=None):
         return [sample(prefix[i] if i < len(prefix) else tail, root, name, full, depth + 1, budget)
                 for i in range(n)]
     if kind in ("integer", "number"):
-        return _sample_number(schema, kind, full)
+        return sample_number(schema, kind, full)
     if kind == "boolean":
         return full
     if kind == "null":
@@ -196,8 +111,8 @@ def sample(schema, root, name="", full=False, depth=0, budget=None):
     text = FORMATS.get(schema.get("format")) or {
         **FORMATS, "time": "12:00", "timezone": "UTC", "zone": "UTC", "url": FORMATS["uri"]
     }.get(key, "sample")
-    length = _schema_numbers(schema.get("minLength", 0))
-    limit = _schema_numbers(schema.get("maxLength", 256))
+    length = schema_numbers(schema.get("minLength", 0))
+    limit = schema_numbers(schema.get("maxLength", 256))
     if type(length) is not int or type(limit) is not int or not 0 <= length <= 256:
         raise ValueError("string too long")
     return text.ljust(length, "x")[:limit]
@@ -220,13 +135,11 @@ def cases(tool):
     for full in ((False, True) if hints.get('readOnlyHint') is True else (False,)):
         try:
             args = sample(check.schema, check.schema, full=full)
-            wire = json.dumps(args, default=_wire_number, allow_nan=False)
+            native = wire_arguments(args)
         except (KeyError, ValueError, OverflowError):
             continue
-        if isinstance(args, dict) and len(wire) <= MAX_ARGUMENT_SIZE and check.is_valid(args):
-            native = json.loads(wire)
-            if native not in found:
-                found.append(native)
+        if isinstance(native, dict) and native not in found and check.is_valid(args):
+            found.append(native)
     return found, "no valid bounded example"
 
 
@@ -245,7 +158,7 @@ def check_result(tool, reply):
         if not isinstance(reply.get("structuredContent"), dict):
             raise ValueError("missing structuredContent")
         check = validator(tool["outputSchema"], exact=True)
-        if not check.is_valid(_schema_numbers(reply["structuredContent"])):
+        if not check.is_valid(schema_numbers(reply["structuredContent"])):
             raise ValueError("outputSchema mismatch")
     elif not blocks and "structuredContent" not in reply:
         raise ValueError("empty response")
@@ -273,8 +186,8 @@ def exercise(tools, invoke):
                 bindings.setdefault(keys[0], identifiers["id"])
             if bindings:
                 bound = {**examples[0], **bindings}
-                if (len(json.dumps(bound)) <= MAX_ARGUMENT_SIZE and
-                        validator(tool["inputSchema"], exact=True).is_valid(_schema_numbers(bound))):
+                if (wire_arguments(bound) is not None and
+                        validator(tool["inputSchema"], exact=True).is_valid(schema_numbers(bound))):
                     examples = [bound]
         if not examples:
             print("SKIP", repr(name), reason)
