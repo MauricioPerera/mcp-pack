@@ -4,6 +4,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,14 +22,19 @@ import (
 type object = map[string]any
 type raw = json.RawMessage
 type client struct {
+	ctx   context.Context
 	in    io.Writer
 	lines *bufio.Scanner
 	seq   int
 }
 
 func (c *client) send(msg object) error {
+	if err := c.ctx.Err(); err != nil {
+		return err
+	}
 	msg["jsonrpc"] = "2.0"
-	return json.NewEncoder(c.in).Encode(msg)
+	err := json.NewEncoder(c.in).Encode(msg)
+	return cmp.Or(c.ctx.Err(), err)
 }
 func (c *client) rpc(method string, params object, dest any) error {
 	c.seq++
@@ -36,6 +42,10 @@ func (c *client) rpc(method string, params object, dest any) error {
 		return err
 	}
 	for c.lines.Scan() {
+		// Check delivery before local decoding and formatting can cross the deadline.
+		if err := c.ctx.Err(); err != nil {
+			return err
+		}
 		var m struct {
 			JSONRPC, Method   string
 			ID, Result, Error raw
@@ -72,10 +82,7 @@ func (c *client) rpc(method string, params object, dest any) error {
 		decoder.UseNumber()
 		return decoder.Decode(dest)
 	}
-	if err := c.lines.Err(); err != nil {
-		return err
-	}
-	return fmt.Errorf("server closed stdout during %s", method)
+	return cmp.Or(c.ctx.Err(), c.lines.Err(), fmt.Errorf("server closed stdout during %s", method))
 }
 func (c *client) list() ([]object, error) {
 	all := []object{}
@@ -340,8 +347,7 @@ func session(server string, serverArgs, args []string, output io.Writer, timeout
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, server, serverArgs...)
-	// Own the read ends so Wait can reap the direct child independently of
-	// late notifications and descriptors inherited by other processes.
+	// Own the pipes so Wait can reap the server while descendants still write.
 	reader, stdout, err := os.Pipe()
 	if err != nil {
 		return err
@@ -394,32 +400,24 @@ func session(server string, serverArgs, args []string, output io.Writer, timeout
 			_, _ = io.Copy(io.Discard, diagnostics)
 		}
 	}()
-	c := client{in: in, lines: bufio.NewScanner(reader)}
+	c := client{ctx: ctx, in: in, lines: bufio.NewScanner(reader)}
 	c.lines.Buffer(nil, 32<<20)
 	// A valid RPC response alone does not establish a successful CLI invocation.
 	var pending bytes.Buffer
 	err = c.run(args, &pending)
-	if ctx.Err() == context.DeadlineExceeded {
-		err = ctx.Err()
-	}
 	in.Close()
 	timer := time.AfterFunc(grace, cancel)
 	_, drainErr := io.Copy(io.Discard, reader)
 	<-relayed
 	<-exited
 	timer.Stop()
-	if errors.Is(err, toolError) {
-		// The tool's error payload is part of the public call interface.
-		_, _ = pending.WriteTo(output)
-		return err
-	}
 	if err != nil {
+		if errors.Is(err, toolError) {
+			_, _ = pending.WriteTo(output)
+		}
 		return err
 	}
 	// Cancellation may have stopped only the drain of inherited pipes.
-	if waitErr != nil && errors.Is(waitErr, ctx.Err()) && cmd.ProcessState.Success() {
-		waitErr = nil
-	}
 	if waitErr != nil {
 		var exit *exec.ExitError
 		if killed && errors.As(waitErr, &exit) && exit.Sys().(syscall.WaitStatus).Signal() == syscall.SIGKILL {
@@ -428,7 +426,9 @@ func session(server string, serverArgs, args []string, output io.Writer, timeout
 			}
 			return errors.New("server did not stop after stdin closed")
 		}
-		return waitErr
+		if !errors.Is(waitErr, ctx.Err()) || !cmd.ProcessState.Success() {
+			return waitErr
+		}
 	}
 	if drainErr != nil && !errors.Is(drainErr, os.ErrClosed) {
 		return drainErr

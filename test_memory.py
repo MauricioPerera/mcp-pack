@@ -76,6 +76,31 @@ class Memory(unittest.TestCase):
         self.assertEqual(result["packageSha256"], self.info["packageSha256"])
         self.assertEqual(pack.checksums(restored), pack.checksums(self.bundle))
 
+    def test_one_index_preserves_three_client_generations(self):
+        # Upgrade the kit twice, saving the same tool after each upgrade.
+        for version in ("legacy", "5e80bb2"):
+            for arch in ("amd64", "arm64"):
+                client = self.kit / f"mcp-pack-{arch}"
+                client.rename(self.kit / f"mcp-pack-{version}-{arch}")
+                client.write_bytes(f"next client after {version} for {arch}".encode())
+                (self.bundle / "bin" / f"client-{arch}").write_bytes(client.read_bytes())
+            self.rehash(self.kit)
+            self.rehash(self.bundle)
+            saved = memory.save(self.store, [memory.identify(self.bundle, pack.verify_files)])
+
+        entries = memory.index(self.store)
+        self.assertEqual(len(entries), 3)
+        restored = []
+        for key, entry in entries.items():
+            obj = self.store / "memory" / memory.object_name(entry)
+            item = memory.restore(entry, obj, self.root / key, pack.verify_files)
+            self.assertEqual(item["packageSha256"], key)
+            restored.append(item)
+        copied = memory.save(self.other, restored)
+        self.assertEqual(Path(copied["index"]).read_bytes(), Path(saved["index"]).read_bytes())
+        for obj in map(Path, copied["objects"]):
+            self.assertEqual(obj.read_bytes(), (self.store / "memory" / obj.name).read_bytes())
+
     def test_idempotent_merge_of_disjoint_clouds(self):
         second = memory.identify(self.fixture("demo-two"), pack.verify_files)
         saved = memory.save(self.other, [second])

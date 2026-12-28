@@ -51,6 +51,12 @@ def check_target(root, arch, manifest):
 
 
 def session(proc, protocol, profile="generic", restart=False, expected=None, probe=None):
+    if profile == "generated":
+        if __package__:
+            from . import generated
+        else:
+            import generated
+
     def send(message):
         print(json.dumps({"jsonrpc": "2.0", **message}), file=proc.stdin, flush=True)
 
@@ -85,6 +91,8 @@ def session(proc, protocol, profile="generic", restart=False, expected=None, pro
                     definitions = schemas(exact_page)
                     if actual.keys() & definitions.keys():
                         raise ValueError("Invalid or duplicate tool name")
+                    if profile == "generated":
+                        generated.check_schemas(exact_page)
                     actual.update(definitions)
             return reply["result"]
         raise RuntimeError(f"Server exited during {method}")
@@ -145,11 +153,6 @@ def session(proc, protocol, profile="generic", restart=False, expected=None, pro
 
                 probe(invoke, found, resources if "resources" in hello["capabilities"] else None)
             elif profile == "generated":
-                if __package__:
-                    from . import generated
-                else:
-                    import generated
-
                 generated.exercise(found, invoke)
                 missing = "mcp_pack_missing_tool"
                 while missing in actual:
