@@ -12,6 +12,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 
 ROOT = Path(__file__).resolve().parent
 if __name__ == "__main__" and sys.flags.isolated:
@@ -19,6 +20,7 @@ if __name__ == "__main__" and sys.flags.isolated:
 
 import adapters
 import compat
+from automation.tool_schemas import schema_json, schemas
 from authoring import accept, contract, project
 
 MACHINES = {"amd64": 62, "arm64": 183}
@@ -84,24 +86,73 @@ def discover_package(src):
     raise ValueError("Ambiguous Go entry point. Set --package ./cmd/name")
 
 
+_diagnostic_lock = threading.Lock()
+
+
+def diagnostic(text):
+    """A stalled stderr must not hide a probe result or block interpreter shutdown."""
+    stream = sys.stderr
+    if not text or stream is None or not _diagnostic_lock.acquire(blocking=False):
+        return
+
+    def deliver():
+        try:
+            try:
+                fd = stream.fileno()
+            except (AttributeError, OSError):
+                # In-memory streams used by embedders and tests have no descriptor.
+                stream.write(text)
+                return
+            # Bypass buffered I/O so a blocked writer holds no Python stream lock
+            # during shutdown. Limit outstanding writes to one per process.
+            data = memoryview(text.encode(stream.encoding or "utf-8", errors="replace"))
+            with os.fdopen(os.dup(fd), "wb", buffering=0) as output:
+                while data:
+                    written = output.write(data)
+                    if not written:
+                        break
+                    data = data[written:]
+        except (OSError, ValueError):
+            pass
+        finally:
+            _diagnostic_lock.release()
+
+    writer = threading.Thread(target=deliver, daemon=True)
+    try:
+        writer.start()
+    except RuntimeError:
+        _diagnostic_lock.release()
+        return
+    writer.join(timeout=0.5)
+
+
 def probe(bundle, *args):
     cmd = ["sh", "mcp", *args]
     if os.name == "nt":
         cmd = ["wsl.exe", "-d", os.getenv("MCP_PACK_WSL", "Ubuntu"), "--exec", *cmd]
-    process = subprocess.run(cmd, cwd=bundle, text=True, encoding="utf-8", errors="replace",
-                             capture_output=True)
-    if process.stderr:
-        print(process.stderr, file=sys.stderr, end="")
+    # Allow startup and runtime extraction in addition to the client's 60s session.
+    try:
+        process = subprocess.run(cmd, cwd=bundle, text=True, encoding="utf-8", errors="replace",
+                                 capture_output=True, timeout=90)
+    except subprocess.TimeoutExpired as exc:
+        # TimeoutExpired can carry bytes even in text mode, including partial UTF-8.
+        partial = exc.stderr
+        if isinstance(partial, bytes):
+            partial = partial.decode("utf-8", errors="replace")
+        if partial:
+            diagnostic(partial if partial.endswith("\n") else partial + "\n")
+        raise ValueError(f"MCP probe timed out after {exc.timeout}s") from exc
+    diagnostic(process.stderr)
     process.check_returncode()
     return process.stdout.strip()
 
 
 def wrappers(bundle, tools):
+    # Reject invalid catalogs before writing even the first shortcut.
+    schemas(tools)
     used = set()
     for t in tools:
         name = t["name"]
-        if not isinstance(name, str) or not name or "\0" in name:
-            raise ValueError("Invalid tool name")
         slug = re.sub(r"[^A-Za-z0-9_.-]", "_", name)[:100]
         if (not slug[0].isalnum() or slug.casefold() in used
                 or re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?", slug)
@@ -211,18 +262,18 @@ def build(opt, tmp, out):
     def discover():
         save(out / "manifest.json", meta)
         print("Discovering tools over stdio", flush=True)
-        return json.loads(probe(out, "catalog"))
+        return probe(out, "catalog")
 
     if kind:
         def build_packages(work, constraints):
             for arch in opt.arch:
                 adapters.package(opt, src, work, out, meta, arch, kind, constraints)
 
-        catalog = compat.resolve(opt, src, tmp, meta, kind, build_packages, discover)
+        catalog_text = compat.resolve(opt, src, tmp, meta, kind, build_packages, discover)
         save(out / "manifest.json", meta)
     else:
-        catalog = discover()
-    finish(opt, out, src, meta, catalog)
+        catalog_text = discover()
+    finish(opt, out, src, meta, schema_json(catalog_text), catalog_text=catalog_text)
 
 
 def launcher(out):
@@ -239,11 +290,15 @@ def acceptance(root, meta, catalog, pin):
         accept.run(root, digest, bundle=True)
 
 
-def finish(opt, out, src, meta, catalog):
+def finish(opt, out, src, meta, catalog, *, catalog_text=None):
     if "contractSha256" in meta:
         launcher(out)
         acceptance(out, meta, catalog, opt.contract_sha256)
-    save(out / "catalog.json", catalog)
+    if catalog_text is None:
+        save(out / "catalog.json", catalog)
+    else:
+        # Preserve the client's JSON number tokens without converting them to floats.
+        write(out / "catalog.json", catalog_text)
     wrappers(out, catalog)
     instructions = ("Run sh mcp accept to replay the contract tests over stdio. "
                     "See bin/capabilities.json for the frozen cases."
@@ -286,14 +341,15 @@ def verify_files(root):
 
 def verify_bundle(root, pin):
     verify_files(root)
-    original = json.loads((root / "catalog.json").read_text(encoding="utf-8"))
+    original = (root / "catalog.json").read_text(encoding="utf-8")
+    expected = schemas(schema_json(original))
     meta = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     if (pin is not None or "contractSha256" in meta or
             (root / "bin" / "capabilities.json").exists()):
-        acceptance(root, meta, original, pin)
-    current = json.loads(probe(root, "catalog"))
-    if sorted(t["name"] for t in original) != sorted(t["name"] for t in current):
-        raise ValueError("Tool names differ from catalog")
+        acceptance(root, meta, contract.loads(original), pin)
+    current = schema_json(probe(root, "catalog"))
+    if expected != schemas(current):
+        raise ValueError("Tool names or schemas differ from catalog")
     print(probe(root, "test"))
 
 
@@ -404,4 +460,5 @@ if __name__ == "__main__":
     try:
         main()
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
-        sys.exit(f"mcp-pack: {exc}")
+        diagnostic(f"mcp-pack: {exc}\n")
+        sys.exit(1)

@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -66,7 +67,10 @@ func (c *client) rpc(method string, params object, dest any) error {
 		if len(m.Error) > 0 {
 			return fmt.Errorf("%s: %s", method, m.Error)
 		}
-		return json.Unmarshal(m.Result, dest)
+		// Tool schemas can contain integer constraints beyond float64 precision.
+		decoder := json.NewDecoder(bytes.NewReader(m.Result))
+		decoder.UseNumber()
+		return decoder.Decode(dest)
 	}
 	if err := c.lines.Err(); err != nil {
 		return err
@@ -77,32 +81,44 @@ func (c *client) list() ([]object, error) {
 	all := []object{}
 	args := object{}
 	seen := map[string]bool{}
-	for {
-		var page struct {
-			Tools      []object
-			NextCursor string
-		}
+	for pages := 0; pages < 1000; pages++ {
+		// Struct decoding folds key case and accepts null for string fields.
+		// Inspect each page before flattening it into the CLI catalog.
+		var page object
 		if err := c.rpc("tools/list", args, &page); err != nil {
 			return nil, err
 		}
-		if page.Tools == nil {
+		tools, ok := page["tools"].([]any)
+		if !ok {
 			return nil, errors.New("missing tools array")
 		}
-		all = append(all, page.Tools...)
-		if page.NextCursor == "" {
-			return all, nil
+		value, present := page["nextCursor"]
+		cursor, isString := value.(string)
+		if present && !isString {
+			return nil, errors.New("invalid tools/list cursor")
 		}
-		if seen[page.NextCursor] || len(seen) >= 1000 {
+		if seen[cursor] {
 			return nil, errors.New("invalid pagination")
 		}
-		seen[page.NextCursor] = true
-		args["cursor"] = page.NextCursor
+		for _, item := range tools {
+			tool, ok := item.(object)
+			if !ok {
+				return nil, errors.New("invalid tool definition")
+			}
+			all = append(all, tool)
+		}
+		if cursor == "" {
+			return all, nil
+		}
+		seen[cursor] = true
+		args["cursor"] = cursor
 	}
+	return nil, errors.New("too many catalog pages")
 }
 
 var toolError = errors.New("tool returned isError")
 
-func (c *client) run(args []string) error {
+func (c *client) run(args []string, output io.Writer) error {
 	var init struct {
 		ProtocolVersion string
 		ServerInfo      object
@@ -122,7 +138,7 @@ func (c *client) run(args []string) error {
 	if err := c.send(object{"method": "notifications/initialized"}); err != nil {
 		return err
 	}
-	out := json.NewEncoder(os.Stdout)
+	out := json.NewEncoder(output)
 	out.SetEscapeHTML(false)
 	if args[0] == "call" {
 		data := []byte("{}")
@@ -185,7 +201,9 @@ func (c *client) run(args []string) error {
 			if args[0] == "search" && !strings.Contains(strings.ToLower(fmt.Sprint(t["name"], " ", t["description"])), strings.ToLower(args[1])) {
 				continue
 			}
-			fmt.Println(t["name"])
+			if _, err := fmt.Fprintln(output, t["name"]); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -279,41 +297,154 @@ func run(args []string) error {
 	if args[0] == "serve" {
 		return syscall.Exec(server, append([]string{server}, config.Args...), os.Environ())
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	return session(server, config.Args, args, os.Stdout, 60*time.Second, time.Second)
+}
+
+// Diagnostic delivery is best effort. A pipe with no reader must not replace
+// the server's exit status, and a full one must not stall the session.
+type diagnosticWriter struct{}
+
+func (diagnosticWriter) Write(p []byte) (int, error) {
+	// A blocked write may outlive this call. Own the bytes until it returns.
+	data := bytes.Clone(p)
+	done := make(chan error, 1)
+	go func() {
+		for len(data) > 0 {
+			// Unlike os.Stderr.Write, return EPIPE without raising SIGPIPE.
+			n, err := syscall.Write(2, data)
+			if err == syscall.EINTR {
+				continue
+			}
+			if err != nil {
+				done <- err
+				return
+			}
+			data = data[n:]
+		}
+		done <- nil
+	}()
+	timer := time.NewTimer(200 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		if err != nil {
+			return 0, err
+		}
+		return len(p), nil
+	case <-timer.C:
+		return 0, os.ErrDeadlineExceeded
+	}
+}
+
+func session(server string, serverArgs, args []string, output io.Writer, timeout, grace time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, server, config.Args...)
-	cmd.Stderr = os.Stderr
-	in, err := cmd.StdinPipe()
+	cmd := exec.CommandContext(ctx, server, serverArgs...)
+	// Own the read ends so Wait can reap the direct child independently of
+	// late notifications and descriptors inherited by other processes.
+	reader, stdout, err := os.Pipe()
 	if err != nil {
 		return err
 	}
-	reader, err := cmd.StdoutPipe()
+	defer reader.Close()
+	defer stdout.Close()
+	diagnostics, stderr, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer diagnostics.Close()
+	defer stderr.Close()
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	killed := false
+	cmd.Cancel = func() error {
+		err := cmd.Process.Kill()
+		killed = err == nil
+		return err
+	}
+	in, err := cmd.StdinPipe()
 	if err != nil {
 		return err
 	}
 	if err = cmd.Start(); err != nil {
 		return err
 	}
+	stdout.Close()
+	stderr.Close()
+	// Wait independently of RPC reads: descendants can keep both pipes open
+	// even if the server exits before replying. Wait also joins cmd.Cancel.
+	exited := make(chan struct{})
+	var waitErr error
+	go func() {
+		waitErr = cmd.Wait()
+		close(exited)
+	}()
+	// Never close a live server's read ends on cancellation. Otherwise our
+	// SIGPIPE can race the intended kill and obscure the shutdown reason.
+	stopRead := context.AfterFunc(ctx, func() {
+		<-exited
+		reader.Close()
+		diagnostics.Close()
+	})
+	defer stopRead()
+	relayed := make(chan struct{})
+	go func() {
+		defer close(relayed)
+		if _, err := io.Copy(diagnosticWriter{}, diagnostics); err != nil {
+			// Stop forwarding after the first failure but keep the server writable.
+			_, _ = io.Copy(io.Discard, diagnostics)
+		}
+	}()
 	c := client{in: in, lines: bufio.NewScanner(reader)}
 	c.lines.Buffer(nil, 32<<20)
-	err = c.run(args)
+	// A valid RPC response alone does not establish a successful CLI invocation.
+	var pending bytes.Buffer
+	err = c.run(args, &pending)
+	if ctx.Err() == context.DeadlineExceeded {
+		err = ctx.Err()
+	}
 	in.Close()
-	reader.Close()
-	timer := time.AfterFunc(time.Second, cancel)
-	cmd.Wait()
+	timer := time.AfterFunc(grace, cancel)
+	_, drainErr := io.Copy(io.Discard, reader)
+	<-relayed
+	<-exited
 	timer.Stop()
+	if errors.Is(err, toolError) {
+		// The tool's error payload is part of the public call interface.
+		_, _ = pending.WriteTo(output)
+		return err
+	}
+	if err != nil {
+		return err
+	}
 	if ctx.Err() == context.DeadlineExceeded {
 		return ctx.Err()
 	}
+	// A successful exit can race cancellation of the drain.
+	if errors.Is(waitErr, context.Canceled) && cmd.ProcessState.Success() {
+		waitErr = nil
+	}
+	if waitErr != nil {
+		var exit *exec.ExitError
+		if killed && errors.As(waitErr, &exit) && exit.Sys().(syscall.WaitStatus).Signal() == syscall.SIGKILL {
+			return errors.New("server did not stop after stdin closed")
+		}
+		return waitErr
+	}
+	if drainErr != nil && !errors.Is(drainErr, os.ErrClosed) {
+		return drainErr
+	}
+	_, err = pending.WriteTo(output)
 	return err
 }
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		var status *exec.ExitError
+		fmt.Fprintln(diagnosticWriter{}, err)
 		if errors.As(err, &status) {
-			os.Exit(status.ExitCode())
+			if code := status.ExitCode(); code > 0 {
+				os.Exit(code)
+			}
 		}
-		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }

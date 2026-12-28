@@ -46,6 +46,16 @@ def allowed(name):
                 all(part not in ("", ".", "..") for part in name.split("/"))))
 
 
+def runtime_files(meta):
+    """The same set must be omitted on save and reconstructed on restore."""
+    arches = meta.get("architectures") if isinstance(meta, dict) else None
+    require(isinstance(arches, list) and arches
+            and all(arch in ("amd64", "arm64") for arch in arches)
+            and len(set(arches)) == len(arches), "invalid runtime targets")
+    return {name for arch in arches
+            for name in (f"bin/client-{arch}", f"bin/runtime-{arch}.tar.gz")}
+
+
 def identify(root, verify_files, expected=None):
     """Read a complete package, never a draft. Validate the original bytes first."""
     require(root.is_dir() and not root.is_symlink(), f"invalid bundle directory: {root}")
@@ -58,6 +68,8 @@ def identify(root, verify_files, expected=None):
     require(isinstance(meta, dict) and meta.get("contractFormat") == contract.FORMAT and
             meta.get("adapter") == "python" and meta.get("script") == "server.py",
             f"expected an mcp-pack contract package: {root}")
+    require(runtime_files(meta) == {name for name in SHARED if (root / name).is_file()},
+            "shared files differ from runtime targets")
     pin = project.check_bundle(root, meta, tools, None)
     doc, _ = contract.load(root / "bin", pin)
     return {"package": str(root.resolve()), "packageSha256": digest, "contractSha256": pin,
@@ -153,30 +165,74 @@ def commit_directory(directory, entries, objects):
     return {"index": str(path), "indexSha256": file_sha(path), "objects": saved, "entries": len(entries)}
 
 
+def checksums(root, expected=None):
+    """Read a single unambiguous digest per path, without following links."""
+    data = read(root / "SHA256SUMS", contract.LIMIT)
+    require(expected is None or sha(data) == expected, "package fingerprint mismatch")
+    sums = {}
+    for line in data.decode("utf-8").splitlines():
+        digest, _, name = line.partition("  ")
+        require(DIGEST.fullmatch(digest) and name and name not in sums, "invalid checksum manifest")
+        sums[name] = digest
+    return sums
+
+
+def shared_file(name, digest, kit_sums):
+    """Only resolve fixed kit paths, never filenames supplied by the archive."""
+    source = SHARED[name]
+    candidates = [source]
+    if name.startswith("bin/client-"):
+        candidates.append(source.replace("mcp-pack-", "mcp-pack-legacy-"))
+    for filename in candidates:
+        path = project.KIT / filename
+        if (digest and kit_sums.get(filename) == digest and not path.is_symlink()
+                and path.is_file() and file_sha(path) == digest):
+            return path
+    raise ValueError(f"kit mismatch for {name}: use the original kit revision")
+
+
 def save(store, packages):
     """Keep application bytes, including all original checksums. Reuse pinned kit binaries."""
     entries = index(store)
     objects = {}
+    kit_sums = checksums(project.KIT)
     with tempfile.TemporaryDirectory() as scratch:
         for item in packages:
             root = Path(item["package"])
-            entry = {k: v for k, v in item.items() if k != "package"}
+            sums = checksums(root, item["packageSha256"])
+            manifest = contract.read_file(root / "manifest.json")
+            require(sha(manifest) == sums.get("manifest.json"), "package manifest changed")
+            required = runtime_files(contract.loads(manifest))
+            require(required == SHARED.keys() & sums.keys(), "invalid runtime checksums")
+            require("SHA256SUMS" not in sums, "unexpected checksum for SHA256SUMS")
+            sums["SHA256SUMS"] = item["packageSha256"]
+            found = set()
+            # A restored package also carries a transient origin, outside the index format.
+            entry = {k: v for k, v in item.items() if k not in ("package", "origin")}
             archive = Path(scratch) / (item["packageSha256"] + ".zip")
             with zipfile.ZipFile(archive, "w") as output:
                 for p in sorted(root.rglob("*")):
                     name = p.relative_to(root).as_posix()
                     if not p.is_file() or ".git" in p.relative_to(root).parts or name == ".github/workflows/bundle.yml":
                         continue
+                    found.add(name)
                     if name in SHARED:
-                        require(file_sha(p) == file_sha(project.KIT / SHARED[name]),
-                                f"kit mismatch for {name}: use the original kit revision")
+                        require(not p.is_symlink() and file_sha(p) == sums.get(name),
+                                f"package checksum mismatch for {name}")
+                        shared_file(name, sums[name], kit_sums)
                         continue
                     require(allowed(name) and not p.is_symlink(), f"unexpected package file: {name}")
                     require(output.fp.tell() + p.stat().st_size <= MAX_OBJECT, "memory object too large")
+                    # Verify the bytes actually archived, even after a prior identify or restore.
+                    data = p.read_bytes()
+                    require(sha(data) == sums.get(name), f"package checksum mismatch for {name}")
                     # Fixed dates, permissions and uncompressed bytes give stable IDs on both CPUs.
-                    output.writestr(zipfile.ZipInfo(name), p.read_bytes())
+                    output.writestr(zipfile.ZipInfo(name), data)
+            require(found == sums.keys(), "package files differ from checksum manifest")
             require(archive.stat().st_size <= MAX_OBJECT, "memory object too large")
             entry["objectSha256"] = file_sha(archive)
+            if "objectSha256" in item:
+                require(entry["objectSha256"] == item["objectSha256"], "restored object fingerprint changed")
             merge(entries, entry)
             objects[object_name(entry)] = archive
         require(entries, "no verified packages found")
@@ -207,17 +263,16 @@ def restore(entry, archive, target, verify_files):
             and file_sha(archive) == entry["objectSha256"], "object fingerprint mismatch")
     target.mkdir(mode=0o700)
     unpack(archive, target)
-    require(file_sha(target / "SHA256SUMS") == entry["packageSha256"], "package fingerprint mismatch")
+    sums = checksums(target, entry["packageSha256"])
     meta = contract.loads(contract.read_file(target / "manifest.json"))
-    require(isinstance(meta, dict) and isinstance(meta.get("architectures"), list)
-            and all(arch in ("amd64", "arm64") for arch in meta["architectures"]),
-            "invalid runtime targets")
-    for name, source in SHARED.items():
-        if any("-" + arch in name for arch in meta["architectures"]):
-            shutil.copyfile(project.KIT / source, target / name)
+    required = runtime_files(meta)
+    try:
+        kit_sums = checksums(project.KIT)
+        require(required == SHARED.keys() & sums.keys(), "invalid runtime checksums")
+        for name in sorted(required):
+            shutil.copyfile(shared_file(name, sums[name], kit_sums), target / name)
             if name.startswith("bin/client-"):
                 (target / name).chmod(0o755)
-    try:
         item = identify(target, verify_files, entry["packageSha256"])
     except ValueError as exc:
         raise ValueError(f"corrupt package or incompatible kit: {exc}") from exc

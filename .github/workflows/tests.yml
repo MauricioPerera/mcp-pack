@@ -1,0 +1,42 @@
+name: Regression tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.26.4'
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24.24.0'
+      - name: Check portable files and plugin archives
+        run: |
+          (cd portable && sha256sum --strict -c SHA256SUMS)
+          python3 -B automation/skill.py --check
+      - name: Run Go tests
+        run: go test ./...
+      - name: Run selector and MCP tests
+        run: node --test marketplace/processor.test.mjs
+      - name: Discover Python tests including the shipped client
+        run: |
+          python3 -m venv "$RUNNER_TEMP/test-env"
+          source "$RUNNER_TEMP/test-env/bin/activate"
+          python -m pip install --only-binary=:all: jsonschema==4.23.0
+          python -B -m unittest discover -v
