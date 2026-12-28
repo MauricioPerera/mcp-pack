@@ -319,7 +319,17 @@ La prueba restringe el PATH de los servidores a sh, dirname y uname, consulta lo
 1. Descarga una revisión de GitHub o lee una ruta local. Compila Go sin CGO, copia el ELF o prepara el intérprete y las dependencias para Linux.
 2. Añade el cliente y registra procedencia, argumentos, versiones de módulos y avisos de licencia disponibles.
 3. Arranca el servidor y ejecuta initialize, notifications/initialized y tools/list con paginación. No llama automáticamente a las herramientas del servidor.
-4. Genera catalog.json, accesos en tools/, AGENTS.md, README.md y SHA256SUMS. Verify comprueba archivos y compara nombres con el catálogo en vivo.
+4. Genera catalog.json, accesos en tools/, AGENTS.md, README.md y SHA256SUMS. El constructor rechaza catálogos vacíos y nombres duplicados o con separadores de línea. `verify` comprueba los archivos y compara nombres y esquemas de entrada y salida con el catálogo en vivo. Para servidores sin contrato acepta diferencias de texto descriptivo y de orden de campos obligatorios. Los paquetes con contrato conservan la comparación estricta y sus pruebas de aceptación.
+
+El cliente y el verificador nativo admiten hasta 1000 páginas de `tools/list`. Cada página debe contener una lista de objetos bajo la clave exacta `tools`. Una página intermedia puede estar vacía. Si aparece `nextCursor`, debe ser una cadena. Un cursor vacío o ausente indica el final. Se rechazan los cursores repetidos y los valores nulos.
+
+La comparación distingue valores booleanos de números en `const` y `enum`, incluso dentro de objetos o listas. Por ejemplo, cambiar `true` por `1` cambia la firma. Las reglas para descripciones y campos obligatorios también se aplican a subesquemas como `then` y `contains`. Una propiedad llamada `description` y las claves dentro de un valor literal conservan su significado.
+
+El constructor guarda el JSON del catálogo descubierto sin redondear los valores numéricos. La comparación local y la nativa conservan la precisión decimal, también en notación exponencial. Por ejemplo, `9.007199254740993e15` equivale a `9007199254740993` y se distingue de `9007199254740992`.
+
+Antes de escribir los accesos, el kit comprueba la estructura de los subesquemas, los tipos y las listas de campos obligatorios. Si la raíz de `inputSchema` declara `type`, debe admitir `object`, porque la CLI envía los argumentos como objeto JSON. Se permiten propiedades de tipo array y esquemas sin tipo explícito.
+
+Para los dialectos declarados Draft 4, 6, 7 y 2019-09, `items` admite una lista ordenada de esquemas. Con Draft 2020-12 o sin dialecto declarado, usa `prefixItems` para las tuplas. El control local es estructural. La validación de publicación con `jsonschema` comprueba además el esquema según su dialecto.
 
 Para publicar el resultado conserva los permisos ejecutables. Desde la raíz del paquete ya preparado con Git:
 
@@ -343,6 +353,29 @@ if test -f bin/server-amd64 || test -f bin/server-arm64; then git update-index -
 | `sh mcp serve` | Ejecuta directamente el servidor para clientes MCP persistentes |
 
 Cada orden CLI abre una sesión nueva de hasta 60 segundos. Los servidores con estado en memoria requieren un cliente persistente. Los accesos directos reflejan el catálogo inicial. Las llamadas de la CLI utilizan el servidor en vivo.
+
+En una sesión única el cliente limita la espera de `stdout` y `stderr` aunque un proceso descendiente conserve las tuberías abiertas. Si se cierra el lector de diagnósticos o una escritura tarda más de 200 ms, el cliente deja de reenviar los mensajes del servidor y sigue leyendo para que este pueda terminar. En ese caso pueden perderse diagnósticos. El código de salida se conserva aunque falle la entrega del mensaje final.
+
+Cada comprobación que `build` o `verify` lanza mediante `probe` tiene un límite de 90 segundos, incluido el arranque del entorno. Al finalizar o agotar el tiempo, Python espera hasta 500 ms adicionales para reenviar los diagnósticos capturados. Si el lector está cerrado o bloqueado, pueden perderse mensajes. El fallo de escritura no sustituye el resultado de la comprobación.
+
+El cliente recoge el estado del servidor independientemente de las tuberías heredadas. Si el servidor termina por una señal mientras otro proceso conserva una tubería abierta, se informa de la señal original. Al vencer el plazo de cierre, el cliente espera a que termine el proceso principal antes de cerrar las tuberías. Así evita provocar una señal `SIGPIPE` si el servidor sigue enviando notificaciones.
+
+En las órdenes de una sola sesión, el cliente cierra la entrada del servidor tras recibir la respuesta y sigue leyendo su salida durante el cierre. Las notificaciones finales se descartan sin mezclarlas con el resultado. Si el servidor termina con código 17 después de responder, la orden devuelve 17 y descarta la respuesta. Si sigue activo un segundo después de cerrar la entrada, el cliente lo detiene e informa del fallo. Los errores de protocolo conservan su diagnóstico y una respuesta con `isError` conserva su contenido. Los [paquetes restaurados](MEMORY.md) pueden usar el cliente anterior.
+
+## Pruebas de desarrollo
+
+El [flujo de regresión](.github/workflows/tests.yml) ejecuta las pruebas en Linux AMD64 y ARM64 al abrir o actualizar una solicitud de cambio y al actualizar `main`. Para reproducirlas desde la raíz del clon, usa Linux con Git, Python 3.12 en un entorno virtual, Go 1.26.4 y Node 24.24.0.
+
+~~~sh
+python3 -m pip install --only-binary=:all: jsonschema==4.23.0
+(cd portable && sha256sum --strict -c SHA256SUMS)
+python3 -B automation/skill.py --check
+go test ./...
+node --test marketplace/processor.test.mjs
+python3 -B -m unittest discover -v
+~~~
+
+El descubrimiento incluye las regresiones del cliente distribuido. Para probar los servidores de ejemplo ya construidos, ejecuta aparte `python3 test_time.py dist/time` y `python3 test_portable.py dist/python dist/node`. Los recorridos más largos sin red se mantienen en el [flujo de autoría](.github/workflows/authoring.yml).
 
 ## Alcance y requisitos de ejecución
 

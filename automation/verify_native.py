@@ -12,9 +12,11 @@ import tempfile
 
 if __package__:
     from . import dot_cases
+    from .tool_schemas import schema_json, schemas
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import dot_cases
+    from tool_schemas import schema_json, schemas
 
 TARGETS = {"amd64": ("x86_64", 62), "arm64": ("aarch64", 183)}
 RUNTIMES = {"python": "python/bin/python3.12", "node": "node"}
@@ -48,40 +50,6 @@ def check_target(root, arch, manifest):
             check_elf(stream, arch)
 
 
-def signature(schema):
-    """Ignore prose and required-key order, preserving properties named description."""
-    if not isinstance(schema, dict):
-        return schema
-    result = dict(schema)
-    result.pop("description", None)
-    if isinstance(result.get("required"), list):
-        result["required"] = sorted(result["required"])
-    for key in ("properties", "patternProperties", "definitions", "$defs"):
-        if isinstance(result.get(key), dict):
-            result[key] = {k: signature(v) for k, v in result[key].items()}
-    for key in ("items", "additionalProperties", "not"):
-        if key in result:
-            result[key] = signature(result[key])
-    for key in ("allOf", "anyOf", "oneOf", "prefixItems"):
-        if isinstance(result.get(key), list):
-            result[key] = [signature(item) for item in result[key]]
-    return result
-
-
-def schemas(tools):
-    result = {}
-    for tool in tools:
-        name = tool["name"]
-        if not isinstance(name, str) or not name or name in result:
-            raise ValueError("Invalid or duplicate tool name")
-        if not isinstance(tool["inputSchema"], dict):
-            raise ValueError("Invalid input schema")
-        result[name] = (signature(tool["inputSchema"]), signature(tool.get("outputSchema")))
-    if not result:
-        raise ValueError("Empty catalog")
-    return result
-
-
 def session(proc, protocol, profile="generic", restart=False, expected=None, probe=None):
     def send(message):
         print(json.dumps({"jsonrpc": "2.0", **message}), file=proc.stdin, flush=True)
@@ -105,6 +73,14 @@ def session(proc, protocol, profile="generic", restart=False, expected=None, pro
                 return {"isError": True}
             if reply.get("id") != seq or "error" in reply:
                 raise ValueError(f"Unexpected response to {method}")
+            if method == "tools/list":
+                page = reply.get("result")
+                if not isinstance(page, dict) or not isinstance(page.get("tools"), list):
+                    raise ValueError("Expected a tools array in every tools/list page")
+                if "nextCursor" in page and not isinstance(page["nextCursor"], str):
+                    raise ValueError("Invalid tools/list cursor")
+                # Compare exact numbers, but keep JSON-native types for generated calls.
+                exact_tools.extend(schema_json(line)["result"]["tools"])
             return reply["result"]
         raise RuntimeError(f"Server exited during {method}")
 
@@ -113,13 +89,13 @@ def session(proc, protocol, profile="generic", restart=False, expected=None, pro
     if hello["protocolVersion"] != protocol or "tools" not in hello["capabilities"]:
         raise ValueError("Protocol or tools capability mismatch")
     send({"method": "notifications/initialized"})
-    found, cursors, params = [], set(), {}
+    found, exact_tools, cursors, params = [], [], set(), {}
     for i in range(1000):
         page = request(i + 2, "tools/list", params)
         found.extend(page["tools"])
         cursor = page.get("nextCursor")
         if not cursor:
-            actual = schemas(found)
+            actual = schemas(exact_tools)
             if expected is not None and actual != expected:
                 raise ValueError("Live stdio tool names or schemas differ from catalog.json")
             seq = i + 2
@@ -200,8 +176,8 @@ def verify(root, arch, work, profile):
     start = monotonic()
     manifest = json.loads((root / "manifest.json").read_text())
     check_target(root, arch, manifest)
-    catalog = json.loads((root / "catalog.json").read_text())
-    expected = schemas(catalog)
+    catalog = (root / "catalog.json").read_text()
+    expected = schemas(schema_json(catalog))
     for name in ("sh", "uname", "dirname"):
         (work / name).symlink_to("/usr/bin/" + name)
     env = {"PATH": str(work), "HOME": str(work), "TMPDIR": str(work),
@@ -227,7 +203,7 @@ def verify(root, arch, work, profile):
     if len(names) != len(expected) or set(names) != set(expected):
         raise ValueError("CLI list mismatch")
     for name in names:
-        if schemas([json.loads(cli("describe", name))]) != {name: expected[name]}:
+        if schemas([schema_json(cli("describe", name))]) != {name: expected[name]}:
             raise ValueError(f"CLI schema mismatch for {name}")
     print("CLI list and describe", names, flush=True)
     sessions = [("generated", False)]
@@ -257,7 +233,7 @@ def verify(root, arch, work, profile):
         from . import persistence, records
     else:
         import persistence, records
-    probe = records.Records(catalog)
+    probe = records.Records(json.loads(catalog))
     if probe.plan:
         variable = persistence.storage_variable(root, manifest, arch)
         print("Persistence storage:", variable or "isolated HOME and working directory", flush=True)

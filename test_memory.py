@@ -23,6 +23,12 @@ class Memory(unittest.TestCase):
         self.kit.mkdir()
         for file in memory.SHARED.values():
             (self.kit / file).write_bytes(("synthetic runtime " + file).encode())
+        self.rehash(self.kit)
+        # The migration test moves these exact bytes to the historical slots.
+        with (self.kit / "SHA256SUMS").open("a", encoding="utf8", newline="\n") as sums:
+            for arch in ("amd64", "arm64"):
+                digest = memory.file_sha(self.kit / f"mcp-pack-{arch}")
+                sums.write(f"{digest}  mcp-pack-legacy-{arch}\n")
         fake = patch.object(project, "KIT", self.kit)
         fake.start()
         self.addCleanup(fake.stop)
