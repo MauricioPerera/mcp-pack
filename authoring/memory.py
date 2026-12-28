@@ -183,7 +183,7 @@ def shared_file(name, digest, kit_sums):
     candidates = [source]
     if name.startswith("bin/client-"):
         arch = name.removeprefix("bin/client-")
-        candidates.extend((f"mcp-pack-5e80bb2-{arch}", f"mcp-pack-legacy-{arch}"))
+        candidates.extend(f"mcp-pack-{revision}-{arch}" for revision in ("f26a4e1", "5e80bb2", "legacy"))
     for filename in candidates:
         path = project.KIT / filename
         if (digest and kit_sums.get(filename) == digest and not path.is_symlink()
