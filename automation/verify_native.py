@@ -62,15 +62,17 @@ def session(proc, protocol, profile="generic", restart=False, expected=None, pro
 
     def request(seq, method, params, negative=False):
         send({"id": seq, "method": method, "params": params})
+        exact_call = method == "tools/call" and profile == "generated" and probe is None
+        decode = schema_json if method == "tools/list" or exact_call else json.loads
         for line in proc.stdout:
-            reply = json.loads(line)
+            reply = decode(line)
             if reply.get("jsonrpc") != "2.0":
                 raise ValueError("Invalid JSON-RPC version")
             if "method" in reply:
                 if "id" not in reply:
                     continue
                 if reply["method"] == "ping":
-                    send({"id": reply["id"], "result": {}})
+                    send({"id": json.loads(line)["id"], "result": {}})
                     continue
                 raise ValueError("Unsupported server request")
             if negative and reply.get("id") == seq and "error" in reply:
@@ -85,15 +87,15 @@ def session(proc, protocol, profile="generic", restart=False, expected=None, pro
                     raise ValueError("Expected a tools array in every tools/list page")
                 if "nextCursor" in page and not isinstance(page["nextCursor"], str):
                     raise ValueError("Invalid tools/list cursor")
-                # Compare exact numbers, but keep JSON-native types for generated calls.
-                exact_page = schema_json(line)["result"]["tools"]
-                if exact_page:
-                    definitions = schemas(exact_page)
+                if page["tools"]:
+                    definitions = schemas(page["tools"])
                     if actual.keys() & definitions.keys():
                         raise ValueError("Invalid or duplicate tool name")
                     if profile == "generated":
-                        generated.check_schemas(exact_page)
+                        generated.check_schemas(page["tools"])
                     actual.update(definitions)
+                if probe is not None:  # Probes consume JSON-native tool definitions.
+                    return json.loads(line)["result"]
             return reply["result"]
         raise RuntimeError(f"Server exited during {method}")
 

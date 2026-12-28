@@ -42,8 +42,8 @@ func (c *client) rpc(method string, params object, dest any) error {
 		return err
 	}
 	for c.lines.Scan() {
-		// Check delivery before local decoding and formatting can cross the deadline.
-		if err := c.ctx.Err(); err != nil {
+		// ScanLines can return an unterminated fragment after a failed read.
+		if err := c.lines.Err(); err != nil {
 			return err
 		}
 		var m struct {
@@ -400,8 +400,7 @@ func session(server string, serverArgs, args []string, output io.Writer, timeout
 			_, _ = io.Copy(io.Discard, diagnostics)
 		}
 	}()
-	c := client{ctx: ctx, in: in, lines: bufio.NewScanner(reader)}
-	c.lines.Buffer(nil, 32<<20)
+	c := client{ctx: ctx, in: in, lines: responseScanner(ctx, reader)}
 	// A valid RPC response alone does not establish a successful CLI invocation.
 	var pending bytes.Buffer
 	err = c.run(args, &pending)
@@ -438,12 +437,13 @@ func session(server string, serverArgs, args []string, output io.Writer, timeout
 }
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		var status *exec.ExitError
+		status, exited := err.(*exec.ExitError)
+		if exited && len(os.Args) > 1 && (os.Args[1] == "serve" || os.Args[1] == "accept") {
+			os.Exit(status.ExitCode())
+		}
 		fmt.Fprintln(diagnosticWriter{}, err)
-		if errors.As(err, &status) {
-			if code := status.ExitCode(); code > 0 {
-				os.Exit(code)
-			}
+		if exited && status.ExitCode() > 0 {
+			os.Exit(status.ExitCode())
 		}
 		os.Exit(1)
 	}
