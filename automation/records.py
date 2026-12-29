@@ -1,15 +1,20 @@
 """Generate a three-record fixture from schema shapes, with no server profiles."""
+from decimal import Decimal
 import hashlib
 import json
 import re
 import secrets
 
+from referencing.exceptions import Unresolvable
+
 if __package__:
     from . import generated
-    from .persistence import Probe, mark
+    from .persistence import Probe, arguments_for, checked_call, mark
+    from .tool_schemas import literal
 else:
     import generated
-    from persistence import Probe, mark
+    from persistence import Probe, arguments_for, checked_call, mark
+    from tool_schemas import literal
 
 
 def rows(value):
@@ -23,8 +28,19 @@ def rows(value):
 
 
 def fingerprint(value):
-    raw = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
-    return hashlib.sha256(raw).hexdigest()
+    # Equivalent JSON numbers share one compact tuple, distinct from other JSON types.
+    def canonical(item):
+        if isinstance(item, dict):
+            return {k: canonical(v) for k, v in sorted(item.items())}
+        if isinstance(item, list):
+            return [canonical(v) for v in item]
+        if type(item) is int or isinstance(item, Decimal):
+            number = Decimal(item) if item else Decimal(0)
+            digits = "".join(map(str, number.as_tuple().digits)).rstrip("0")
+            return number.is_signed(), digits, number.adjusted()
+        return item
+
+    return hashlib.sha256(repr(canonical(value)).encode()).hexdigest()
 
 
 def inputs(tool):
@@ -59,12 +75,27 @@ def parent_field(writer):
                     return key, out
 
 
-def tag_field(writer):
+def tag_field(writer, examples):
     for key, schema in inputs(writer).items():
-        if key in ("tags", "labels", "categories"):
-            variants = [schema, *schema.get("anyOf", []), *schema.get("oneOf", [])]
-            if any(v.get("items", {}).get("type") == "string" for v in variants):
-                return key
+        if (key not in ("tags", "labels", "categories") or not isinstance(schema, dict)
+                or "prefixItems" in schema):
+            continue
+        variants = [("", schema)]
+        for op in ("anyOf", "oneOf"):
+            variants.extend((f"/{op}/{i}", rule) for i, rule in enumerate(schema.get(op, [])))
+        check = generated.validator(writer["inputSchema"], exact=True)
+        for suffix, rule in variants:
+            items = rule.get("items") if isinstance(rule, dict) else None
+            if not isinstance(items, dict) or items.get("type") != "string" or "prefixItems" in rule:
+                continue
+            # Resolve the branch in place. A permissive sibling cannot establish membership.
+            branch = check.evolve(schema={"$ref": f"#/properties/{key}{suffix}"})
+            try:
+                if all(branch.is_valid(group) and arguments_for(writer, {**args, key: group}) is not None
+                       for args, group in examples):
+                    return key
+            except Unresolvable:
+                continue  # Optional grouping cannot be proved from this branch.
 
 
 class Records(Probe):
@@ -76,10 +107,11 @@ class Records(Probe):
         writer = self.plan[0][0]
         self.edge = edge_writer(tools, writer)
         self.parent = None if self.edge else parent_field(writer)
-        self.tag = None if self.edge or self.parent else tag_field(writer)
+        self.labels = ["group" + secrets.token_hex(6) for _ in range(2)]
+        self.tag = None if self.edge or self.parent else tag_field(
+            writer, [(item.plan[0][1], self.labels_for(i)) for i, item in enumerate(self.items)])
         self.mode = ("directed" if self.edge else "parent" if self.parent else
                      "shared-labels" if self.tag else "unavailable")
-        self.labels = ["group" + secrets.token_hex(6) for _ in range(2)]
         self.links = []
         self.snapshots = []
         self.lookup = None
@@ -89,6 +121,9 @@ class Records(Probe):
                     and safe_examples(tool, True)):
                 self.lookup = tool, required[0]
                 break
+
+    def labels_for(self, index):
+        return self.labels[max(index - 1, 0):index + 1]
 
     def check_live(self, tools):
         for item in self.items:
@@ -103,14 +138,13 @@ class Records(Probe):
 
     def write(self, invoke, resources=None):
         for i, item in enumerate(self.items):
-            writer, args = item.plan[0]
+            _, args = item.plan[0]
             if self.tag:
-                args[self.tag] = self.labels[max(i-1, 0):i+1]
+                args[self.tag] = self.labels_for(i)
             if self.parent and i:
                 key, out = self.parent
                 args[key] = self.items[i-1].created[out]
                 self.links.append(args[key])
-            generated.validator(writer["inputSchema"]).validate(args)
             item.write(invoke, resources)
         if self.edge:
             tool, template, src, dst = self.edge
@@ -119,9 +153,9 @@ class Records(Probe):
                 row = next(r for r in rows(args) if src in r and dst in r)
                 row[src] = left.created.get("id", left.token) if src.endswith("Id") else left.token
                 row[dst] = right.created.get("id", right.token) if dst.endswith("Id") else right.token
-                generated.validator(tool["inputSchema"]).validate(args)
-                generated.check_result(tool, invoke(tool["name"], args))
-                self.links.append(row)
+                checked_call(tool, args, invoke)
+                # The peer sees the JSON decimal spelling, not the binary float.
+                self.links.append(literal(generated.schema_numbers(row)))
         self.verify_records(invoke, resources, "write")
 
     def verify_records(self, invoke, resources, phase):
@@ -133,17 +167,17 @@ class Records(Probe):
             if self.lookup and "id" in item.created:
                 tool, key = self.lookup
                 args = {key: item.created["id"]}
-                generated.validator(tool["inputSchema"]).validate(args)
-                reply = invoke(tool["name"], args)
-                generated.check_result(tool, reply)
+                reply = checked_call(tool, args, invoke)
                 data = reply.get("structuredContent", reply["content"])
-                if item.token not in json.dumps(data) or not any(
+                if item.token not in json.dumps(data, default=str) or not any(
                         row.get("id") == args[key] for row in rows(data)):
                     raise ValueError("Record identity mismatch")
             if self.tag:
-                expected = sorted(self.labels[max(i-1, 0):i+1])
-                if not any(sorted(row.get(self.tag, [])) == expected and
-                           item.token in json.dumps(row) for row in rows(data)):
+                expected = sorted(self.labels_for(i))
+                if not any(isinstance(row.get(self.tag), list)
+                           and all(isinstance(label, str) for label in row[self.tag])
+                           and sorted(row[self.tag]) == expected
+                           and item.token in json.dumps(row, default=str) for row in rows(data)):
                     raise ValueError("Incorrect label membership")
             if self.parent:
                 identity = item.created[self.parent[1]]
@@ -158,7 +192,8 @@ class Records(Probe):
                     raise ValueError("Expected one distinct record outside the edges")
                 if i == 0:
                     for link in self.links:
-                        if not any(link.items() <= row.items() for row in rows(data)):
+                        if not any(all(k in row and literal(row[k]) == v for k, v in link.items())
+                                   for row in rows(data)):
                             raise ValueError("Directed link missing or reversed")
                 data = nodes[0]
             current.append(fingerprint([item.uri, data]))
@@ -175,7 +210,7 @@ class Records(Probe):
     def control(self, invoke, resources=None):
         for item in self.items:
             item.control(invoke, resources)
-            if not item.uri and any(key in json.dumps(item.observed)
+            if not item.uri and any(key in json.dumps(item.observed, default=str)
                                      for key in self.labels + [x.token for x in self.items]):
                 raise ValueError("Data leaked into empty storage")
         print("Records control 0/3", self.mode, flush=True)
