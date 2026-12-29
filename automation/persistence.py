@@ -1,4 +1,5 @@
 """Offline write/read/restart probes inferred from the MCP catalog."""
+from copy import deepcopy
 import json
 from pathlib import PurePosixPath
 import re
@@ -81,28 +82,38 @@ def checked_call(tool, args, invoke):
     return generated.schema_numbers(reply)
 
 
-def marked_rows(value, token, key="id", edge=()):
-    """Bind a marker to its enclosing row, never to a sibling or an edge."""
-    found = {}
+def live_tool(live, tool):
+    current = live.get(tool["name"])
+    if current is None or literal(current.get("annotations")) != literal(tool.get("annotations")):
+        raise ValueError("Persistence tool contract changed")
+    return current
 
-    def visit(item, row):
-        if isinstance(item, dict):
-            if edge and all(k in item for k in edge):
-                return
-            if row is None or key in item or key not in row:
-                row = item
-            for child in item.values():
-                visit(child, row)
-        elif isinstance(item, list):
-            for child in item:
-                # Dictionaries in a collection are distinct rows. A list of
-                # scalar values (e.g. tags) still belongs to the record.
-                visit(child, None if isinstance(child, dict) else row)
-        elif row is not None and item == token:
-            found[id(row)] = row
 
-    visit(value, None)
-    return list(found.values())
+def decoded(text):
+    try:
+        return generated.schema_numbers(schema_json(text))
+    except (ValueError, RecursionError):
+        return text
+
+
+def payload(reply):
+    if "structuredContent" in reply:
+        return reply["structuredContent"]
+    return [decoded(b["text"]) if b["type"] == "text" else b for b in reply["content"]]
+
+
+def has_marker(value, token):
+    """An observation needs a complete JSON value, never a key or substring."""
+    if isinstance(value, dict):
+        return any(has_marker(child, token) for child in value.values())
+    if isinstance(value, list):
+        return any(has_marker(child, token) for child in value)
+    return value == token
+
+
+def mentions_marker(value, token):
+    """Even a partial echo makes an absence check or acknowledgement suspect."""
+    return token in json.dumps(value, default=str)
 
 
 def plan(tools, token):
@@ -119,7 +130,7 @@ def plan(tools, token):
             continue
         if hints.get("readOnlyHint") is True:
             # An invented record identifier cannot establish absence before creation.
-            if not any(k == "id" or k.endswith("_id") for k in tool["inputSchema"].get("required", [])):
+            if not any(k == "id" or k.endswith(("_id", "Id")) for k in tool["inputSchema"].get("required", [])):
                 readers.append((tool, marked))
         elif (writer is None and hints.get("readOnlyHint") is False and marked != args
               and hints.get("destructiveHint") is False and hints.get("openWorldHint") is False):
@@ -132,7 +143,7 @@ def plan(tools, token):
 class Probe:
     def __init__(self, tools):
         self.token = "probe" + secrets.token_hex(10)
-        self.plan = plan(tools, self.token)
+        self.plan = deepcopy(plan(tools, self.token))
         self.reader = None
         self.uri = None
 
@@ -150,17 +161,21 @@ class Probe:
         live = {tool["name"]: tool for tool in tools}
         writer, readers = self.plan
         for tool, args in [writer, *readers]:
-            current = live[tool["name"]]
-            if (literal(current.get("annotations")) != literal(tool.get("annotations"))
-                    or arguments_for(current, args) is None):
+            current = live_tool(live, tool)
+            if arguments_for(current, args) is None:
                 raise ValueError("Persistence tool contract changed")
 
-    def contains(self, pair, invoke):
+    def contains(self, pair, invoke, *, absence_check=False):
         tool, args = pair
         result = checked_call(tool, args, invoke)
-        payload = result.get("structuredContent", result["content"])
-        self.observed = payload
-        return self.token in json.dumps(payload, default=str)
+        self.observed = payload(result)
+        if absence_check:
+            return mentions_marker(self.observed, self.token)
+        return has_marker(self.observed, self.token)
+
+    def read_resource(self, resources, uri):
+        self.observed = [decoded(text) for text in resources(uri)]
+        return has_marker(self.observed, self.token)
 
     def read_method(self):
         return "resources/read" if self.uri else self.reader[0]["name"]
@@ -172,32 +187,25 @@ class Probe:
             raise ValueError("Missing resource capability after restart")
         if self.uri not in resources():
             return False
-        texts = resources(self.uri)
-        self.observed = []
-        for text in texts:
-            try:
-                self.observed.append(generated.schema_numbers(schema_json(text)))
-            except ValueError:
-                self.observed.append(text)
-        return any(self.token in text for text in texts)
+        return self.read_resource(resources, self.uri)
 
     def write(self, invoke, resources=None):
         writer, readers = self.plan
         # Establish absence first. An echo of a search argument is not storage.
-        available = [pair for pair in readers if not self.contains(pair, invoke)]
+        available = [pair for pair in readers if not self.contains(pair, invoke, absence_check=True)]
         if not available:
             raise ValueError("No unambiguous baseline for persistence")
         before = resources() if resources else set()
         tool, args = writer
         reply = checked_call(tool, args, invoke)
-        self.created = reply.get("structuredContent") or {}
+        self.created = payload(reply)
         self.reader = next((pair for pair in available if self.contains(pair, invoke)), None)
         if not self.reader and resources:
             # Only follow links returned by this write and newly listed by the server.
             added = resources() - before
             links = [b.get("uri") for b in reply["content"] if b["type"] == "resource_link"]
             for uri in links[:8]:
-                if uri in added and any(self.token in text for text in resources(uri)):
+                if uri in added and self.read_resource(resources, uri):
                     self.uri = uri
                     break
         if not self.reader and not self.uri:
@@ -213,6 +221,6 @@ class Probe:
     def control(self, invoke, resources=None):
         if self.uri and (resources is None or self.uri in resources()):
             raise ValueError("Expected resource absent in fresh storage")
-        if not self.uri and self.present(invoke, resources):
+        if not self.uri and self.contains(self.reader, invoke, absence_check=True):
             raise ValueError("Marker also visible in empty storage")
         print("Persistence negative control: absent in fresh storage", flush=True)

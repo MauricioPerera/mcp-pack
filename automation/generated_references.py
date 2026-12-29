@@ -60,6 +60,7 @@ class Scope:
         if isinstance(target, SchemaObject) and target.dialect is None:
             # Only a pointer can turn an opaque extension into a schema.
             self.document.add(target, dialect_of(target, owner.dialect), owner.base)
+            self.document.check_unique()
         callers = self.callers
         if self.document.dynamic and self.base not in callers:
             callers += (self.base,)
@@ -111,41 +112,45 @@ def _check_aliases(declarations, aliases):
 
 
 def _resolve_all(resolver, schema, dialect):
-    """Register explicit pointer targets before using their identifiers or anchors."""
-    def depth(entry):
-        # URI paths have no bearing on the depth of a JSON Pointer.
-        return unquote(entry[1].partition("#")[2]).count("/")
-
-    pending, seen, unresolved = [schema], set(), []
-    declarations, aliases = set(), {}
-    while pending:
+    """Index explicit extension targets in document order, even across multiple hops."""
+    explicit = set()
+    while True:
+        pending, seen, new, missing = [schema], set(), set(), []
+        declarations, aliases = set(), {}
         while pending:
             node = pending.pop()
-            if not isinstance(node, dict) or id(node) in seen:
+            if not isinstance(node, SchemaObject) or id(node) in seen:
                 continue
             seen.add(id(node))
-            unresolved.extend((node, ref, key) for key, ref in references(node))
-            cls = dialect_of(node, dialect)
+            for key, ref in references(node):
+                if key == "$recursiveRef" and ref != "#":
+                    raise SchemaError("Draft 2019-09 recursive references must point to #")
+                try:
+                    target, _, _ = resolver.at(node)._target(ref)
+                except (LookupError, TypeError, ValueError):
+                    missing.append(ref)
+                    continue
+                if key == "$ref":
+                    aliases[id(node)] = id(target)
+                if isinstance(target, SchemaObject):
+                    if target.dialect is None:
+                        new.add(id(target))
+                    else:
+                        pending.append(target)
+            cls = node.dialect
             if cls not in LEGACY or "$ref" not in node:
                 pending.extend(children(node, cls))
                 for name in ("definitions", "$defs"):
                     group = node.get(name)
                     if isinstance(group, dict):
                         declarations.update(id(child) for child in group.values())
-
-        # A shorter pointer may declare the resource containing a deeper
-        # target. Process it first regardless of object or applicator order.
-        deferred = []
-        for node, ref, key in sorted(unresolved, key=depth):
-            try:
-                target = resolver.at(node).lookup(ref).contents
-            except Unresolvable:
-                deferred.append((node, ref, key))
-            else:
-                if key == "$ref":
-                    aliases[id(node)] = id(target)
-                pending.append(target)
-        if deferred and not pending:
-            raise SchemaError(f"Unresolvable output reference: {deferred[0][1]!r}")
-        unresolved = deferred
-    _check_aliases(declarations, aliases)
+        if not new:
+            # Intermediate anchors can move when their resource is discovered.
+            # Only the final index can prove uniqueness and resolution.
+            resolver.document.check_unique()
+            if missing:
+                raise SchemaError(f"Unresolvable output reference: {missing[0]!r}")
+            _check_aliases(declarations, aliases)
+            return
+        explicit.update(new)
+        resolver.document.reindex(schema, dialect, explicit)

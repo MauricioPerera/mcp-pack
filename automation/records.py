@@ -1,4 +1,5 @@
 """Generate a three-record fixture from schema shapes, with no server profiles."""
+from copy import deepcopy
 from decimal import Decimal
 import hashlib
 import json
@@ -7,24 +8,16 @@ import secrets
 
 if __package__:
     from . import generated
+    from .persistence import Probe, checked_call, live_tool, mark, payload
     from .record_labels import tag_field
-    from .persistence import Probe, checked_call, mark, marked_rows
+    from .record_rows import RecordEvidence, rows
     from .tool_schemas import literal
 else:
     import generated
+    from persistence import Probe, checked_call, live_tool, mark, payload
     from record_labels import tag_field
-    from persistence import Probe, checked_call, mark, marked_rows
+    from record_rows import RecordEvidence, rows
     from tool_schemas import literal
-
-
-def rows(value):
-    if isinstance(value, dict):
-        yield value
-        for child in value.values():
-            yield from rows(child)
-    elif isinstance(value, list):
-        for child in value:
-            yield from rows(child)
 
 
 def fingerprint(value):
@@ -56,7 +49,7 @@ def safe_examples(tool, read):
 
 def edge_writer(tools, writer):
     for tool in tools:
-        if tool is writer:
+        if tool["name"] == writer["name"]:
             continue
         for args in safe_examples(tool, False):
             for row in rows(args):
@@ -65,8 +58,28 @@ def edge_writer(tools, writer):
                         return tool, args, src, dst
 
 
-def parent_field(writer):
-    outputs = writer.get("outputSchema", {}).get("properties", {})
+def output_fields(schema, supplied, field=None):
+    if not isinstance(schema, dict):
+        return
+    properties = schema.get("properties", {})
+    # A submitted value can have its own id. Only cross that boundary
+    # for a same-named envelope containing an explicit row, e.g. data[].data.
+    if field is None or field in properties:
+        yield from properties
+        for name, child in properties.items():
+            if name in supplied and child == supplied[name]:
+                # The value can repeat the field name inside its own schema.
+                continue
+            yield from output_fields(child, supplied, name if name in supplied else None)
+    for op in ("allOf", "oneOf", "anyOf"):
+        for child in schema.get(op, ()):
+            yield from output_fields(child, supplied, field)
+    yield from output_fields(schema.get("items"), supplied, field)
+
+
+def parent_field(writer, sent):
+    supplied = {key: inputs(writer).get(key) for key in sent}
+    outputs = list(output_fields(writer.get("outputSchema"), supplied))
     for key in inputs(writer):
         match = re.fullmatch(r"(parent|previous|predecessor)_?(.*id)", key, re.I)
         if match:
@@ -82,13 +95,14 @@ class Records(Probe):
         if not self.plan:
             return
         writer = self.plan[0][0]
-        self.edge = edge_writer(tools, writer)
-        self.parent = None if self.edge else parent_field(writer)
+        self.edge = deepcopy(edge_writer(tools, writer))
+        self.parent = None if self.edge else parent_field(writer, self.plan[0][1])
         self.labels = ["group" + secrets.token_hex(6) for _ in range(2)]
         self.tag = None if self.edge or self.parent else tag_field(
             writer, [(item.plan[0][1], self.labels_for(i)) for i, item in enumerate(self.items)])
         self.mode = ("directed" if self.edge else "parent" if self.parent else
                      "shared-labels" if self.tag else "unavailable")
+        self.evidence = []
         self.links = []
         self.snapshots = []
         self.lookup = None
@@ -96,7 +110,7 @@ class Records(Probe):
             required = tool["inputSchema"].get("required", [])
             if (len(required) == 1 and re.search(r"(^id$|_id$|Id$)", required[0])
                     and safe_examples(tool, True)):
-                self.lookup = tool, required[0]
+                self.lookup = deepcopy(tool), required[0]
                 break
 
     def labels_for(self, index):
@@ -109,8 +123,8 @@ class Records(Probe):
         for extra in (self.edge, self.lookup):
             if extra:
                 tool = extra[0]
-                current = live[tool["name"]]
-                if any(literal(current.get(k)) != literal(tool.get(k)) for k in ("annotations", "inputSchema")):
+                current = live_tool(live, tool)
+                if literal(current.get("inputSchema")) != literal(tool["inputSchema"]):
                     raise ValueError("Record contract changed")
 
     def write(self, invoke, resources=None):
@@ -123,15 +137,14 @@ class Records(Probe):
                 args[key] = self.items[i-1].created[out]
                 self.links.append(args[key])
             item.write(invoke, resources)
-            key = self.parent[1] if self.parent else "id"
-            matches = [row for row in marked_rows(item.created, item.token, key) if key in row]
-            if len(matches) > 1 or (matches and key in item.created and
-                                    literal(matches[0][key]) != literal(item.created[key])):
-                raise ValueError("Ambiguous record identity")
-            if matches:
-                item.created = matches[0]
-            if self.parent and key not in item.created:
-                raise ValueError("Missing parent identity")
+            identity = self.parent[1] if self.parent else "id"
+            lookup = self.lookup[1] if self.lookup and not self.parent else None
+            evidence = RecordEvidence(item, identity, self.edge, lookup)
+            if self.parent and not evidence.created:
+                raise ValueError("Missing parent record identity")
+            item.created = evidence.created
+            self.evidence.append(evidence)
+            self.check_row(i, item.observed)
         if self.edge:
             tool, template, src, dst = self.edge
             for left, right in zip(self.items, self.items[1:]):
@@ -144,45 +157,28 @@ class Records(Probe):
                 self.links.append(literal(generated.schema_numbers(row)))
         self.verify_records(invoke, resources, "write")
 
-    def record(self, item, data, index):
-        key = self.parent[1] if self.parent else "id"
-        owner = key if key in item.created or not self.tag else self.tag
-        matches = marked_rows(data, item.token, owner, self.edge[2:] if self.edge else ())
-        if self.edge and len(matches) != 1:
-            raise ValueError("Expected one distinct record outside the edges")
-        row = matches[0] if len(matches) == 1 else {}
-        if key in item.created and (key not in row or literal(row[key]) != literal(item.created[key])):
-            raise ValueError("Record identity mismatch")
-        if self.parent and index:
-            parent = self.parent[0]
-            if parent not in row or literal(row[parent]) != literal(self.links[index-1]):
-                raise ValueError("Incorrect parent reference")
-        if self.tag:
-            labels = row.get(self.tag)
-            if (not isinstance(labels, list) or not all(isinstance(v, str) for v in labels)
-                    or sorted(labels) != sorted(self.labels_for(index))):
-                raise ValueError("Incorrect label membership")
-        return row
+    def check_row(self, index, data):
+        parent = (self.parent[0], self.links[index - 1]) if self.parent and index else None
+        labels = (self.tag, self.labels_for(index)) if self.tag else None
+        return self.evidence[index].verify(data, parent, labels)
 
     def verify_records(self, invoke, resources, phase):
         current = []
         for i, item in enumerate(self.items):
             if not item.present(invoke, resources):
-                raise ValueError(f"Record {i+1} missing at {phase}")
-            row = self.record(item, item.observed, i)
-            data = row if self.edge else item.observed
-            if self.lookup and "id" in item.created:
-                tool, key = self.lookup
-                reply = checked_call(tool, {key: item.created["id"]}, invoke)
-                detail = reply.get("structuredContent", reply["content"])
-                self.record(item, detail, i)
-                data = [data, detail]
+                raise ValueError(f"Record {i+1} missing or changed at {phase}")
+            observations = [item.uri, self.check_row(i, item.observed)]
             if self.edge and i == 0:
                 for link in self.links:
-                    if not any(all(k in edge and literal(edge[k]) == v for k, v in link.items())
-                               for edge in rows(item.observed)):
+                    if not any(all(k in row and literal(row[k]) == v for k, v in link.items())
+                               for row in rows(item.observed)):
                         raise ValueError("Directed link missing or reversed")
-            current.append(fingerprint([item.uri, data]))
+            if self.lookup and item.created:
+                tool, key = self.lookup
+                identity = self.evidence[i].key
+                reply = checked_call(tool, {key: item.created[identity]}, invoke)
+                observations.append(self.check_row(i, payload(reply)))
+            current.append(fingerprint(observations))
         if phase == "write":
             self.snapshots = current
         elif current != self.snapshots:
