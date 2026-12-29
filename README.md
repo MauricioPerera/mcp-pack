@@ -160,16 +160,18 @@ En cada arquitectura, [el generador](automation/generated.py) usa el catálogo v
 
 Un esquema puede aceptar argumentos sin sentido para el dominio. Una llamada que los rechace requiere revisar el registro. Pasar la prueba confirma el contrato probado y no garantiza la exactitud de un cálculo, el comportamiento con credenciales reales ni las integraciones externas.
 
+Para cadenas temporales sin ejemplos ni formato explícito, el generador usa una fecha con hora UTC o una duración como `1h`. Si se declara `format: duration`, usa `PT1H`. Los valores declarados por el esquema y los filtros de efectos conservan su prioridad. Desde Draft 7, `format: time` requiere la zona horaria, por ejemplo `12:00:00Z`.
+
 El [validador numérico](automation/generated_numbers.py) conserva la precisión del catálogo y de las respuestas. Acepta recuentos enteros escritos como `2.0` o `1e4096`, también dentro de las alternativas del metaesquema. Un valor de `1` incumple un mínimo de `1.0000000000000001` y es múltiplo de `1e-4097`. El generador omite los ejemplos que exceden su presupuesto de cálculo, superan los 4096 caracteres de argumentos JSON o perderían precisión al enviarlos.
 
 El [verificador de recursos](automation/generated_resources.py) comprueba por separado cada esquema integrado en el documento. Una tupla de Draft 7 puede convivir con un esquema de 2020-12. El dialecto del destino determina si se aplican restricciones junto a `$ref`. Al generar ejemplos, las tuplas heredan el dialecto de su recurso y los punteros locales se resuelven desde la raíz de ese recurso. El verificador conserva como datos los objetos de `const`, `enum`, `default` y `examples`.
 
-Antes de invocar herramientas, el perfil de publicación resuelve sin red las referencias estáticas `$ref` de `outputSchema`. Admite punteros, anclas y recursos incluidos en el documento. Si falta un destino, detiene la página sin enviar la escritura. Las sondas de persistencia aplican la misma comprobación al preparar las llamadas. Las respuestas se validan al recibirlas.
+Antes de invocar herramientas, el perfil de publicación resuelve sin red las referencias estáticas `$ref` de `outputSchema`. Admite punteros, anclas y recursos incluidos en el documento. Una referencia sin destino, un destino inválido o un ciclo directo de referencias detienen la página antes de escribir. Una propiedad opcional sí puede apuntar al esquema raíz. Las sondas de persistencia aplican la misma comprobación al preparar las llamadas. Las respuestas se validan al recibirlas.
 
 El verificador prepara `jsonschema==4.23.0` en su imagen de CI antes de aislar la red. Esta dependencia queda fuera de los paquetes de Dot. Para comprobar el generador y la persistencia con esa versión instalada, ejecuta los dos comandos desde la raíz del repositorio.
 
 ```sh
-python -m unittest test_generated test_generated_schema test_generated_numbers test_generated_dialects test_publication_numbers test_numeric_limits test_numeric_dialects test_schema_resources test_schema_counts test_schema_pointers test_output_references
+python -m unittest test_generated test_generated_schema test_generated_numbers test_generated_dialects test_generated_temporal test_publication_numbers test_numeric_limits test_numeric_dialects test_schema_resources test_schema_counts test_schema_pointers test_output_references test_reference_targets test_clock_formats
 python -m unittest test_persistence test_records test_probe_schemas test_record_link_numbers test_persistence_dialects test_label_variants
 ```
 

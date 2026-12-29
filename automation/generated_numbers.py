@@ -1,21 +1,43 @@
 """Exact arithmetic for generated examples and their JSON Schema validators."""
 import json
 import math
+import re
 from decimal import Decimal
 from fractions import Fraction
 from functools import cache
 
-from jsonschema import Draft202012Validator, FormatChecker, SchemaError, ValidationError
+from jsonschema import (Draft7Validator, Draft201909Validator, Draft202012Validator,
+                        FormatChecker, SchemaError, ValidationError)
 from jsonschema.validators import extend
 from referencing import Registry
 
 if __package__:
-    from .generated_resources import SchemaObject, check_references, dialect_of, resource_views
+    from .generated_resources import SchemaObject, check_references, dialect_of, validate_resources
 else:
-    from generated_resources import SchemaObject, check_references, dialect_of, resource_views
+    from generated_resources import SchemaObject, check_references, dialect_of, validate_resources
 
 MAX_ARGUMENT_SIZE = 4096
 MAX_DIGITS = 4096
+
+
+def _full_time(value):
+    if not isinstance(value, str):
+        return True
+    hm = r"(?:[01][0-9]|2[0-3]):[0-5][0-9]"
+    return re.fullmatch(rf"{hm}:[0-5][0-9](?:\.[0-9]+)?(?:[Zz]|[+-]{hm})", value) is not None
+
+
+class _Formats(FormatChecker):
+    def __init__(self, dialect):
+        super().__init__()
+        # The global checker uses Draft 3 clock times. Draft 7 onward require
+        # a zone, even in the offline build without the optional RFC 3339 extra.
+        if dialect in (Draft7Validator, Draft201909Validator, Draft202012Validator):
+            self.checkers["time"] = dialect.FORMAT_CHECKER.checkers.get("time", (_full_time, ()))
+
+
+def _formats_for(checker, dialect):
+    return _Formats(dialect) if isinstance(checker, _Formats) else checker
 
 
 def _decimal_integer(value):
@@ -59,16 +81,19 @@ def _exact_validator(cls):
         child = evolve(self, **changes)
         if type(child) is exact:
             return child
-        return _exact_validator(type(child))(child.schema, format_checker=child.format_checker,
-                                             registry=child._registry, _resolver=child._resolver)
+        target = type(child)
+        formats = _formats_for(child.format_checker, target)
+        return _exact_validator(target)(child.schema, format_checker=formats,
+                                        registry=child._registry, _resolver=child._resolver)
 
     def descend_exact(self, instance, schema, *args, **kwargs):
         # jsonschema 4.23 selects $ref siblings in descend using the caller's
         # dialect. Enter the destination dialect before it selects keywords.
         target = dialect_of(schema, cls)
         if target is not cls:
-            child = _exact_validator(target)(schema, format_checker=self.format_checker,
-                                              registry=self._registry, _resolver=self._resolver)
+            formats = _formats_for(self.format_checker, target)
+            child = _exact_validator(target)(schema, format_checker=formats,
+                                             registry=self._registry, _resolver=self._resolver)
             return child.descend(instance, schema, *args, **kwargs)
         return descend(self, instance, schema, *args, **kwargs)
 
@@ -77,21 +102,25 @@ def _exact_validator(cls):
     return exact
 
 
+def _check_meta(dialect, view):
+    # Use exact integers inside alternatives and referenced meta-schemas too.
+    meta = _exact_validator(dialect)(dialect.META_SCHEMA, registry=Registry(),
+                                     format_checker=dialect.FORMAT_CHECKER)
+    for error in meta.iter_errors(view):
+        raise SchemaError.create_from(error)
+
+
 def validator(schema, *, exact=False):
     schema = _numbers(schema, exact, SchemaObject)
     cls = dialect_of(schema, Draft202012Validator)
-    for dialect, view in resource_views(schema, cls):
-        # Use exact integers inside alternatives and referenced meta-schemas too.
-        meta = _exact_validator(dialect)(dialect.META_SCHEMA, registry=Registry(),
-                                         format_checker=dialect.FORMAT_CHECKER)
-        for error in meta.iter_errors(view):
-            raise SchemaError.create_from(error)
-    return _exact_validator(cls)(schema, registry=Registry(), format_checker=FormatChecker())
+    registry = validate_resources(schema, cls, _check_meta)
+    return _exact_validator(cls)(schema, registry=registry, format_checker=_Formats(cls))
 
 
 def output_validator(schema, *, exact=False):
     check = validator(schema, exact=exact)
-    check_references(check, dialect_of(check.schema, Draft202012Validator))
+    for target in check_references(check, dialect_of(check.schema, Draft202012Validator)):
+        validate_resources(target, target.dialect, _check_meta)
     return check
 
 
