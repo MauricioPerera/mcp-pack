@@ -10,15 +10,17 @@ if __package__:
     from .persistence import Probe, checked_call, live_tool, mark, payload
     from .record_labels import tag_field
     from .record_layout import parent_field
+    from .record_links import confirmed_links, observed_links
     from .record_rows import RecordEvidence, rows
-    from .tool_schemas import literal
+    from .tool_schemas import literal, signature
 else:
     import generated
     from persistence import Probe, checked_call, live_tool, mark, payload
     from record_labels import tag_field
     from record_layout import parent_field
+    from record_links import confirmed_links, observed_links
     from record_rows import RecordEvidence, rows
-    from tool_schemas import literal
+    from tool_schemas import literal, signature
 
 
 def fingerprint(value):
@@ -76,12 +78,15 @@ class Records(Probe):
                      "shared-labels" if self.tag else "unavailable")
         self.evidence = []
         self.links = []
+        self.link_paths = []
         self.snapshots = []
         self.lookup = None
         for tool in tools:
-            required = tool["inputSchema"].get("required", [])
+            if (tool.get("annotations") or {}).get("readOnlyHint") is not True:
+                continue
+            required = generated.required_fields(tool)
             if (len(required) == 1 and generated.is_identifier(required[0])
-                    and safe_examples(tool, True)):
+                    and generated.call_schema(tool)[0] is not None):
                 self.lookup = deepcopy(tool), required[0]
                 break
 
@@ -96,7 +101,7 @@ class Records(Probe):
             if extra:
                 tool = extra[0]
                 current = live_tool(live, tool)
-                if literal(current.get("inputSchema")) != literal(tool["inputSchema"]):
+                if signature(current.get("inputSchema")) != signature(tool["inputSchema"]):
                     raise ValueError("Record contract changed")
 
     def write(self, invoke, resources=None):
@@ -112,10 +117,12 @@ class Records(Probe):
             item.write(invoke, resources)
             # The first reply may identify an ID receipt or prove that an
             # ambiguous same-named field really wraps the submitted value.
-            if not i and self.mode == "unavailable":
-                self.parent = parent_field(item.plan[0][0], args, observed=item.created)
-                if self.parent:
-                    self.mode = "parent"
+            if not i and not self.edge and not self.tag:
+                parent = parent_field(item.plan[0][0], args, observed=item.created)
+                if self.parent and not parent:
+                    raise ValueError("Missing parent record identity")
+                self.parent = parent
+                self.mode = "parent" if parent else "unavailable"
             identity = self.parent[1] if self.parent else None
             lookup = self.lookup[1] if self.lookup else None
             evidence = RecordEvidence(item, identity, self.edge, lookup)
@@ -125,20 +132,34 @@ class Records(Probe):
             if self.parent:
                 self.distinct(item.created[identity], [prev.created[identity] for prev in self.items[:i]])
             self.evidence.append(evidence)
-            owner = self.check_row(i, item.observed)
+            owner = self.check_row(i, item.observed, initial=True)
+            if lookup and owner and lookup in owner:
+                # Bind the first verified row even after an ID-free acknowledgement.
+                evidence.key = lookup
+                evidence.created[lookup] = owner[lookup]
             if self.edge:
                 value = evidence.node_id(owner, lookup) if self.edge[2] == "sourceId" else evidence.token
                 self.distinct(value, endpoints)
                 endpoints.append(value)
         if self.edge:
             tool, template, src, dst = self.edge
+            first = self.items[0]
             for left, right in zip(endpoints, endpoints[1:]):
                 args = mark(template, "link" + secrets.token_hex(5))
                 row = next(r for r in rows(args) if src in r and dst in r)
                 row[src], row[dst] = left, right
+                # Read through the same channel before each connection. The
+                # second baseline also proves that the first write took effect.
+                if not first.present(invoke, resources):
+                    raise ValueError("Record missing before directed connection")
+                self.check_row(0, first.observed)
+                link = literal(generated.schema_numbers(args))
+                seen = observed_links(first.observed, self.evidence, [*self.links, link])
+                if seen[-1]:
+                    raise ValueError("Directed link already present before connect")
+                self.link_paths = confirmed_links(self.link_paths, seen[:-1])
                 checked_call(tool, args, invoke)
-                # The peer sees the JSON decimal spelling, not the binary float.
-                self.links.append(literal(generated.schema_numbers(row)))
+                self.links.append(link)
         self.verify_records(invoke, resources, "write")
 
     @staticmethod
@@ -146,10 +167,10 @@ class Records(Probe):
         if any(literal(value) == literal(other) for other in previous):
             raise ValueError("Relations require distinct record identities")
 
-    def check_row(self, index, data):
+    def check_row(self, index, data, *, initial=False):
         parent = (self.parent[0], self.links[index - 1]) if self.parent and index else None
         labels = (self.tag, self.labels_for(index)) if self.tag else None
-        return self.evidence[index].verify(data, parent, labels)
+        return self.evidence[index].verify(data, parent, labels, initial=initial)
 
     def verify_records(self, invoke, resources, phase):
         current = []
@@ -158,10 +179,8 @@ class Records(Probe):
                 raise ValueError(f"Record {i+1} missing or changed at {phase}")
             observations = [item.uri, self.check_row(i, item.observed)]
             if self.edge and i == 0:
-                for link in self.links:
-                    if not any(all(k in row and literal(row[k]) == v for k, v in link.items())
-                               for row in rows(item.observed)):
-                        raise ValueError("Directed link missing or reversed")
+                seen = observed_links(item.observed, self.evidence, self.links)
+                self.link_paths = confirmed_links(self.link_paths, seen)
             if self.lookup and item.created:
                 tool, key = self.lookup
                 identity = self.evidence[i].key
@@ -181,6 +200,8 @@ class Records(Probe):
     def control(self, invoke, resources=None):
         for item in self.items:
             item.control(invoke, resources)
+            if self.edge and not item.uri and any(observed_links(item.observed, self.evidence, self.links)):
+                raise ValueError("Directed link leaked into empty storage")
             if not item.uri and any(key in json.dumps(item.observed, default=str)
                                      for key in self.labels + [x.token for x in self.items]):
                 raise ValueError("Data leaked into empty storage")

@@ -33,39 +33,63 @@ def retains(value, sent):
     return literal(value) == literal(sent)
 
 
+def distinct_receipt(row, sent):
+    """Added metadata cannot turn a projection of an input ID into a receipt."""
+    if isinstance(sent, list):
+        return all(distinct_receipt(row, item) for item in sent)
+    return not isinstance(sent, dict) or not any(
+        is_identifier(key) and literal(row[key]) == literal(sent[key]) for key in row.keys() & sent.keys())
+
+
 def wraps(row, field, sent):
-    """An empty object alone cannot distinguish an echo from its enclosing row."""
-    if not isinstance(row, dict) or field not in row or not retains(row[field], sent):
-        return False
-    samples = sent if isinstance(sent, list) else [sent]
-    return not any(isinstance(v, dict) and v and retains(row, v) for v in samples)
+    """A complete nested value outweighs a copied field or a single list item."""
+    return (isinstance(row, dict) and field in row and retains(row[field], sent)
+            and distinct_receipt(row, sent))
 
 
 def returned_ids(data, sent):
     """Prefer a unique echoing row. Otherwise accept an unambiguous ID receipt."""
     candidates, matches = [], []
+    incomplete = False
+    fields = {key for key in sent if not is_identifier(key)}
 
-    def visit(value):
+    def visit(value, allow_receipt=True):
+        nonlocal incomplete
         if isinstance(value, list):
             for child in value:
-                visit(child)
+                visit(child, allow_receipt)
         elif isinstance(value, dict):
             keys = {k: v for k, v in value.items() if is_identifier(k)}
-            shared = (sent.keys() & value.keys()) - keys.keys()
-            echoed = {k for k in shared if retains(value[k], sent[k])
-                      and not wraps(value[k], k, sent[k])}
+            shared = fields.intersection(value)
+            echoed = set()
+            for key in shared:
+                child, original = value[key], sent[key]
+                group = child if isinstance(child, list) else [child]
+                wrapped = [row for row in group if wraps(row, key, original)]
+                if wrapped:
+                    for row in wrapped:
+                        visit(row)
+                elif any(isinstance(row, dict) and key in row and any(map(is_identifier, row))
+                         and distinct_receipt(row, original) for row in group):
+                    # A repeated projection cannot hide a changed payload
+                    # next to the returned row's own identifier.
+                    incomplete = True
+                elif retains(child, original):
+                    echoed.add(key)
+                elif (allow_receipt and len(group) == 1 and isinstance(group[0], dict) and group[0]
+                      and all(map(is_identifier, group[0])) and distinct_receipt(group[0], original)):
+                    candidates.append(group[0])
+                else:
+                    incomplete = True
             if shared and echoed == shared:
                 # An echo without a key cannot borrow the envelope's ID.
-                matches.append(keys)
+                matches.append(keys if shared == fields else {})
             start = len(candidates)
             for key, child in value.items():
                 if key not in sent:
-                    visit(child)
-                elif key in shared and key not in echoed:
-                    # A wrapper can have the same name as the submitted field.
-                    for row in child if isinstance(child, list) else [child]:
-                        if wraps(row, key, sent[key]):
-                            visit(row)
+                    # A sibling of submitted data may contain a complete
+                    # row, but its bare ID cannot repair a changed value.
+                    visit(child, allow_receipt and not shared)
             # A specific receipt below a generic envelope is still one row.
             # Two siblings or competing specific IDs remain ambiguous.
             if (keys.keys() == {"id"} and len(candidates) == start + 1
@@ -73,9 +97,9 @@ def returned_ids(data, sent):
                 return
             # A changed payload is not a bare acknowledgement. Never fall
             # back to its envelope when no nested row reproduced the input.
-            if keys and not shared:
+            if allow_receipt and keys and not shared:
                 candidates.append(keys)
 
     visit(data)
-    choices = matches or candidates
+    choices = matches or ([] if incomplete else candidates)
     return choices[0] if len(choices) == 1 else {}

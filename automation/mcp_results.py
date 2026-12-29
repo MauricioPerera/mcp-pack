@@ -1,0 +1,97 @@
+"""MCP message and content checks shared by the offline verification profiles."""
+from base64 import b64decode
+from decimal import Decimal
+import json
+
+
+def message(reply):
+    """Check IDs before dispatch, including server pings and negative controls."""
+    if not isinstance(reply, dict) or reply.get("jsonrpc") != "2.0":
+        raise ValueError("Invalid JSON-RPC version")
+    if "id" in reply:
+        value = reply["id"]
+        # schema_json decodes JSON numbers as int or Decimal, never float.
+        if not (type(value) in (str, int) or isinstance(value, Decimal) and value.is_finite()):
+            raise ValueError("Invalid JSON-RPC identifier")
+    return reply
+
+
+def pong(identifier):
+    """Echo an already validated numeric ID without a float round trip."""
+    token = str(identifier) if isinstance(identifier, Decimal) else json.dumps(identifier)
+    return '{"jsonrpc":"2.0","id":' + token + ',"result":{}}'
+
+
+def response(reply, seq, method, negative):
+    """Only the outstanding request may supply its result or expected error."""
+    if reply.get("id") != seq:
+        raise ValueError(f"Unexpected response to {method}")
+    if negative and "error" in reply and "result" not in reply:
+        error = reply["error"]
+        if not isinstance(error, dict) or error.get("code") not in (-32601, -32602):
+            raise ValueError("Unexpected unknown-tool error")
+        return {"isError": True}
+    if "error" in reply or not isinstance(reply.get("result"), dict):
+        raise ValueError(f"Unexpected response to {method}")
+    return reply["result"]
+
+
+def _strings(obj, *keys):
+    if not all(isinstance(obj.get(key), str) for key in keys):
+        raise ValueError(f"Expected MCP string fields {keys}")
+
+
+def _binary(data):
+    try:
+        b64decode(data, validate=True)
+    except ValueError as exc:
+        raise ValueError("Invalid base64 content") from exc
+
+
+def _resource(resource):
+    if not isinstance(resource, dict):
+        raise ValueError("Expected embedded MCP resource")
+    _strings(resource, "uri")
+    if "mimeType" in resource:
+        _strings(resource, "mimeType")
+    if ("text" in resource) == ("blob" in resource):
+        raise ValueError("Expected a text or blob resource")
+    if "text" in resource:
+        _strings(resource, "text")
+    else:
+        _strings(resource, "blob")
+        _binary(resource["blob"])
+
+
+def check_content(reply, *, require_link_name=True):
+    """Check the protocol envelope independently of the tool's output schema."""
+    if not isinstance(reply, dict):
+        raise ValueError("Expected an MCP result object")
+    if reply.get("isError", False) is not False:
+        raise ValueError("tools/call returned isError")
+    if "structuredContent" in reply and not isinstance(reply["structuredContent"], dict):
+        raise ValueError("Expected an object in structuredContent")
+    blocks = reply.get("content")
+    if not isinstance(blocks, list):
+        raise ValueError("expected MCP content array")
+    if not blocks and "structuredContent" not in reply:
+        raise ValueError("empty response")
+    for block in blocks:
+        if not isinstance(block, dict):
+            raise ValueError("invalid content block")
+        kind = block.get("type")
+        if kind == "text":
+            _strings(block, "text")
+        elif kind in ("image", "audio"):
+            _strings(block, "data", "mimeType")
+            _binary(block["data"])
+        elif kind == "resource":
+            _resource(block.get("resource"))
+        elif kind == "resource_link":
+            _strings(block, "uri")
+            if require_link_name or "name" in block:
+                _strings(block, "name")
+            if "mimeType" in block:
+                _strings(block, "mimeType")
+        else:
+            raise ValueError("unknown MCP content block")

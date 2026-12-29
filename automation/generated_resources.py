@@ -1,7 +1,7 @@
 """Index local resources and check each schema in its declared dialect."""
 from copy import deepcopy
 import re
-from urllib.parse import unquote, urljoin
+from urllib.parse import unquote, urljoin, urlsplit
 
 from jsonschema import Draft4Validator, Draft6Validator, Draft7Validator, SchemaError
 from jsonschema.validators import validator_for
@@ -13,8 +13,7 @@ LEGACY = (Draft4Validator, Draft6Validator, Draft7Validator)
 
 class SchemaObject(dict):
     """Private copy of a JSON object. Only schema positions receive a scope."""
-    dialect = None
-    base = None
+    dialect = base = None
 
 
 def dialect_of(schema, default):
@@ -63,6 +62,10 @@ def _uri(value):
         raise SchemaError("Expected a URI string")
     if re.search(r"[\s\x00-\x1f\x7f-\x9f]|%(?![0-9a-fA-F]{2})", value):
         raise InvalidURI(f"Invalid URI reference: {value!r}")
+    try:
+        urlsplit(value)
+    except ValueError as exc:
+        raise InvalidURI(f"Invalid URI reference: {value!r}") from exc
     return value
 
 
@@ -119,8 +122,7 @@ class Document:
                 self.validate_view(dialect, root)
                 continue
             boundaries, nested, nodes = {}, [], [(root, active)]
-            # Split at resource and dialect boundaries, retaining the parent's
-            # constraints on the container holding each nested schema.
+            # Split at resource boundaries, keeping parent constraints on the container.
             for node, enabled in nodes:
                 for keyword, _ in references(uri_fields(node, lexical), validate=enabled, dialect=dialect):
                     self.dynamic |= keyword != "$ref"
@@ -166,7 +168,6 @@ def validate_resources(schema, cls, validate_view):
 
 
 def check_references(check, dialect):
-    """Resolve explicit destinations and check evaluation before any output call."""
     check._resolver.check_references(check.schema, dialect)
 
 
@@ -191,7 +192,6 @@ def local_schema(root, ref, *, with_root=False):
             target = target[key]
         else:
             raise ValueError("reference traverses a scalar")
-        # Only indexed schemas change the base, never literal objects with a field named $id.
         if (with_root and isinstance(target, SchemaObject) and target.dialect is not None
                 and target.dialect.ID_OF(uri_fields(target, True))):
             root = target

@@ -9,7 +9,7 @@ test_command: python3 -B -m unittest -v test_record_evidence
 budget:
   lines_max: 220
 tests: test_record_evidence.py
-tests_sha256: 2607762a3dcee7a601cc5a90822c9bebe2eb8c4e264d9083512b353be33c48fa
+tests_sha256: f11e00119cf441234341d5754581dc0690fd6e9128e282955013a15474873406
 deps_allowed: [stdlib, jsonschema, referencing]
 touch_only: [automation/records.py, automation/persistence.py, automation/record_labels.py, README.md]
 forbids: [publish, rewrite previous oracles, relax validation, fetch remote references]

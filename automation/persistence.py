@@ -78,7 +78,9 @@ def checked_call(tool, args, invoke):
     if native is None:
         raise ValueError(f"Invalid persistence arguments for {tool['name']}")
     reply = invoke(tool["name"], native)
-    generated.check_result(tool, reply)
+    # Local resource callbacks may expose just the URI. The stdio reader
+    # checks the full ResourceLink before passing it to a persistence probe.
+    generated.check_result(tool, reply, require_link_name=False)
     return generated.schema_numbers(reply)
 
 
@@ -130,7 +132,7 @@ def plan(tools, token):
             continue
         if hints.get("readOnlyHint") is True:
             # An invented record identifier cannot establish absence before creation.
-            if not any(generated.is_identifier(k) for k in tool["inputSchema"].get("required", [])):
+            if not generated.is_lookup(tool):
                 readers.append((tool, marked))
         elif (writer is None and hints.get("readOnlyHint") is False and marked != args
               and hints.get("destructiveHint") is False and hints.get("openWorldHint") is False):

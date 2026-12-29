@@ -42,6 +42,24 @@ class Scope:
         for uri in reversed(self.callers):
             yield uri, self.document
 
+    def bindings(self):
+        """The outermost dynamic names and contiguous recursive scope a target inherits."""
+        if not self.callers:
+            return frozenset(), None
+        names = {}
+        ranks = {uri: index for index, uri in enumerate(self.callers)}
+        for (base, name), node in self.document.anchors.items():
+            if base in ranks and node.get("$dynamicAnchor") == name:
+                rank = ranks[base]
+                if name not in names or rank < names[name][0]:
+                    names[name] = rank, id(node)
+        recursive = None
+        for base in reversed(self.callers):
+            if self.document.resources[base].get("$recursiveAnchor") is not True:
+                break
+            recursive = base
+        return frozenset((name, ident) for name, (_, ident) in names.items()), recursive
+
     def _target(self, ref):
         if ref.startswith("#"):
             base, fragment = self.base, ref[1:]

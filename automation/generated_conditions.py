@@ -3,12 +3,17 @@ from dataclasses import dataclass
 import re
 from sys import maxsize
 
+if __package__:
+    from .generated_predicates import identity
+else:
+    from generated_predicates import identity
+
 
 JSON_TYPES = {"null", "boolean", "object", "array", "number", "string"}
+KINDS = frozenset(JSON_TYPES | {"integer"})
+MATCH_ALL = frozenset({"", "^", "$", ".*"})
 MAX_TERMS = 32
 EMPTY = frozenset()
-ANNOTATION_KEYS = {"title", "description", "$comment", "default", "examples",
-                   "deprecated", "readOnly", "writeOnly"}
 
 
 @dataclass(frozen=True)
@@ -35,6 +40,7 @@ class Term:
     needed: frozenset = EMPTY
     matches: frozenset = EMPTY
     misses: frozenset = EMPTY
+    fields: frozenset = EMPTY
 
     def meet(self, other):
         required = self.required | other.required
@@ -45,54 +51,42 @@ class Term:
         misses = self.misses | other.misses
         blocked = self.blocked | other.blocked
         needed = self.needed | other.needed
+        fields = dict(self.fields)
+        for name, allowed in other.fields:
+            fields[name] = fields.get(name, KINDS) & allowed
+            if not fields[name]:
+                return None
+        # A closed object has only the named slots left once all patterns
+        # are also forbidden. Count only names that could actually occur.
+        for selector in blocked:
+            if selector.pattern is not None or any(
+                    FieldSelector(pattern=p) not in blocked for p in selector.covered):
+                continue
+            slots = sum(frozenset({name}) not in forbidden and not any(f.accepts(name) for f in blocked)
+                        for name in selector.names)
+            high = min(high, slots)
         # With no free slot, each active rule has to match a known key.
         if high == len(required) and any(not any(f.accepts(k) for k in required) for f in needed):
             return None
         if (low <= high and matches.isdisjoint(misses) and blocked.isdisjoint(needed)
                 and not any(group <= required for group in forbidden)
                 and not any(f.accepts(k) for f in blocked for k in required)):
-            return Term(required, forbidden, low, high, blocked, needed, matches, misses)
+            return Term(required, forbidden, low, high, blocked, needed, matches, misses,
+                        frozenset(fields.items()))
 
 
 ANY = frozenset({Term()})
 
 
-def _key(value, data=False):
-    """Keep JSON types and resource scopes distinct, even inside a literal."""
-    if isinstance(value, dict):
-        # A pointer can also index a const or enum object as a schema.
-        # Its literal occurrence still retains every key, including "title".
-        dialect = None if data else getattr(value, "dialect", None)
-        base = getattr(value, "base", None) if dialect else None
-        fields = frozenset(
-            (k, _key(v, data or (dialect is not None and k in ("const", "enum"))))
-            for k, v in value.items() if dialect is None or k not in ANNOTATION_KEYS
-        )
-        return dict, dialect, base, fields
-    if isinstance(value, list):
-        return list, tuple(_key(item, data) for item in value)
-    return type(value), value
+def field_kinds(terms, name):
+    """Combine only the types of this field allowed by a reachable parent path."""
+    return EMPTY.union(*(dict(term.fields).get(name, KINDS) for term in terms))
 
 
 def predicate(rule, scope, field=None):
     """The same rule on one instance cannot both match and fail."""
-    inverse = False
-    if field is not None:
-        # Child constraints cannot be projected onto the parent. Preserve
-        # only the truth of this particular field's test and its complement.
-        seen = set()
-        while isinstance(rule, dict) and id(rule) not in seen:
-            seen.add(id(rule))
-            active = rule.keys() - ANNOTATION_KEYS
-            if active == {"not"}:
-                inverse = not inverse
-                rule = rule["not"]
-                scope = scope.at(rule)
-            elif active == {"$ref"}:
-                rule, scope = scope.lookup(rule["$ref"])
-            else:
-                break
-    key = frozenset({(field, scope.base, scope.callers, _key(rule))})
+    test, inverse = identity(rule, scope)
+    key = frozenset({(field, test)})
     yes, no = frozenset({Term(matches=key)}), frozenset({Term(misses=key)})
     return (no, yes) if inverse else (yes, no)
 
@@ -172,9 +166,9 @@ def summarize(yes, no, loop=EMPTY, children=()):
     return Condition(yes, no, loop, children)
 
 
-def across_types(visit):
+def across_types(visit, kinds=KINDS):
     """Evaluate type checks in keyword order, including errors consumed by alternatives."""
-    paths = [paths_of(visit(kind)) for kind in sorted(JSON_TYPES | {"integer"})]
+    paths = [paths_of(visit(kind)) for kind in sorted(kinds)]
     return summarize(union(*(p.yes for p in paths)), union(*(p.no for p in paths)),
                      union(*(p.loop for p in paths)), reachable(*((ANY, p) for p in paths)))
 

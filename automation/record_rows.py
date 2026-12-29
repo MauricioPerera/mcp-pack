@@ -59,6 +59,8 @@ class RecordEvidence:
                 yield from self._records(child, rename=rename)
         elif isinstance(data, dict):
             if self.endpoints and all(key in data for key in self.endpoints):
+                if any(has_marker(data[k], self.token) for k in data.keys() - self.endpoints):
+                    raise ValueError("Ambiguous record identity inside directed link")
                 return
             retained = self.fields.intersection(data)
             matches = {k for k in retained if self._payload(data[k], self.args[k])}
@@ -134,7 +136,7 @@ class RecordEvidence:
         self.created.update({k: owner[k] for k in (key, self.key)})
         return owner[key]
 
-    def verify(self, data, parent=None, labels=None):
+    def verify(self, data, parent=None, labels=None, *, initial=False):
         owner = self._owner(data)
         if not owner and (not self.scalar or not has_marker(data, self.token)):
             raise ValueError("Record identity missing the submitted value")
@@ -153,8 +155,6 @@ class RecordEvidence:
             if (not isinstance(actual, list) or not all(isinstance(v, str) for v in actual)
                     or sorted(actual) != sorted(expected)):
                 raise ValueError("Incorrect label membership")
-        if self.endpoints:
-            if not owner:
-                raise ValueError("Expected one distinct record outside the edges")
-            return owner
-        return data
+        if self.endpoints and not owner:
+            raise ValueError("Expected one distinct record outside the edges")
+        return owner if initial or self.endpoints else data

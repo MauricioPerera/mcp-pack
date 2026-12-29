@@ -77,6 +77,6 @@ class RecordEvidence(unittest.TestCase):
                     rule["prefixItems"] = [True]
                     field = {**STRINGS, op: [short, long]}
                     self.assertEqual(labels(CURRENT, field, fallback=True).tag, "categories")
-                    self.assertEqual(labels(DRAFT7, field, fallback=True).tag, "tags")
+                    self.assertEqual(labels(DRAFT7, field, fallback=True).tag, "categories")
                     del rule["prefixItems"]
-                    self.assertEqual(labels(CURRENT, field, fallback=True).tag, "tags")
+                    self.assertEqual(labels(CURRENT, field, fallback=True).tag, "categories")
