@@ -32,8 +32,8 @@ jobs:
           python3 -B automation/skill.py --check
       - name: Run Go tests
         run: go test ./...
-      - name: Run selector and MCP tests
-        run: node --test marketplace/processor.test.mjs
+      - name: Run marketplace processor and worker tests
+        run: node --test marketplace/*.test.mjs
       - name: Discover Python tests including the shipped client
         run: |
           python3 -m venv "$RUNNER_TEMP/test-env"

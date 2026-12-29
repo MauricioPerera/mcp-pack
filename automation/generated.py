@@ -154,12 +154,16 @@ def check_result(tool, reply):
         raise ValueError("empty response")
 
 
+def is_identifier(key):
+    return key == "id" or key.endswith(("_id", "Id"))
+
+
 def exercise(tools, invoke):
     count = covered = 0
     # Defer record lookups until a writer can supply an ID, preserving other order.
     def lookup(tool):
         return ((tool.get("annotations") or {}).get("readOnlyHint") is True and
-                any(k == "id" or k.endswith("_id") for k in tool["inputSchema"].get("required", [])))
+                any(is_identifier(k) for k in tool["inputSchema"].get("required", [])))
 
     identifiers = {}
     for tool in sorted(tools, key=lookup):
@@ -171,7 +175,7 @@ def exercise(tools, invoke):
         if examples and identifiers:
             required = tool["inputSchema"].get("required", [])
             bindings = {k: identifiers[k] for k in required if k in identifiers}
-            keys = [k for k in required if k == "id" or k.endswith("_id")]
+            keys = [k for k in required if is_identifier(k)]
             if lookup(tool) and len(keys) == 1 and "id" in identifiers:
                 bindings.setdefault(keys[0], identifiers["id"])
             if bindings:
@@ -190,7 +194,7 @@ def exercise(tools, invoke):
             if ((tool.get("annotations") or {}).get("readOnlyHint") is False
                     and isinstance(data, dict)):
                 for key, value in data.items():
-                    if key == "id" or key.endswith(("_id", "Id")):
+                    if is_identifier(key):
                         # Parse integral decimal spellings without a float round trip.
                         value = schema_numbers(value)
                         if type(value) in (int, str):

@@ -130,7 +130,7 @@ def plan(tools, token):
             continue
         if hints.get("readOnlyHint") is True:
             # An invented record identifier cannot establish absence before creation.
-            if not any(k == "id" or k.endswith(("_id", "Id")) for k in tool["inputSchema"].get("required", [])):
+            if not any(generated.is_identifier(k) for k in tool["inputSchema"].get("required", [])):
                 readers.append((tool, marked))
         elif (writer is None and hints.get("readOnlyHint") is False and marked != args
               and hints.get("destructiveHint") is False and hints.get("openWorldHint") is False):
