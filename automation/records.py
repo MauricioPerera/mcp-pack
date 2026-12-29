@@ -58,6 +58,16 @@ def edge_writer(tools, writer):
                         return tool, args, src, dst
 
 
+def field_layout(schema):
+    """Compare the paths to fields, independent of annotations and constraints."""
+    if not isinstance(schema, dict):
+        return None
+    fields = {name: field_layout(sub) for name, sub in schema.get("properties", {}).items()}
+    branches = {op: [field_layout(sub) for sub in schema[op]]
+                for op in ("allOf", "oneOf", "anyOf") if op in schema}
+    return fields, field_layout(schema.get("items")), branches
+
+
 def output_fields(schema, supplied, field=None):
     if not isinstance(schema, dict):
         return
@@ -67,7 +77,7 @@ def output_fields(schema, supplied, field=None):
     if field is None or field in properties:
         yield from properties
         for name, child in properties.items():
-            if name in supplied and child == supplied[name]:
+            if name in supplied and field_layout(child) == supplied[name]:
                 # The value can repeat the field name inside its own schema.
                 continue
             yield from output_fields(child, supplied, name if name in supplied else None)
@@ -78,7 +88,7 @@ def output_fields(schema, supplied, field=None):
 
 
 def parent_field(writer, sent):
-    supplied = {key: inputs(writer).get(key) for key in sent}
+    supplied = {key: field_layout(inputs(writer).get(key)) for key in sent}
     outputs = list(output_fields(writer.get("outputSchema"), supplied))
     for key in inputs(writer):
         match = re.fullmatch(r"(parent|previous|predecessor)_?(.*id)", key, re.I)
@@ -108,7 +118,7 @@ class Records(Probe):
         self.lookup = None
         for tool in tools:
             required = tool["inputSchema"].get("required", [])
-            if (len(required) == 1 and re.search(r"(^id$|_id$|Id$)", required[0])
+            if (len(required) == 1 and generated.is_identifier(required[0])
                     and safe_examples(tool, True)):
                 self.lookup = deepcopy(tool), required[0]
                 break
@@ -137,7 +147,7 @@ class Records(Probe):
                 args[key] = self.items[i-1].created[out]
                 self.links.append(args[key])
             item.write(invoke, resources)
-            identity = self.parent[1] if self.parent else "id"
+            identity = self.parent[1] if self.parent else None
             lookup = self.lookup[1] if self.lookup and not self.parent else None
             evidence = RecordEvidence(item, identity, self.edge, lookup)
             if self.parent and not evidence.created:

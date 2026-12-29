@@ -168,6 +168,8 @@ El [verificador de recursos](automation/generated_resources.py) comprueba por se
 
 El generador reutiliza los identificadores de texto y los enteros que caben en la llamada. Si una escritura devuelve `9007199254740993.0` o `1e2`, la consulta recibe respectivamente `9007199254740993` o `100`. Los booleanos y los números con parte fraccionaria quedan fuera de esa sustitución.
 
+Las consultas que requieren `id` o un campo terminado en `_id` o `Id` se posponen hasta después de las escrituras. El generador prefiere el campo del mismo nombre. Si la consulta requiere un solo identificador, también puede usar el `id` devuelto por la escritura. Por ejemplo, si `put` devuelve `{"id":37}`, se llama a `get` con `{"recordId":37}` cuando el esquema lo admite.
+
 Antes de invocar herramientas, el perfil de publicación [resuelve las referencias de salida](automation/generated_references.py) sin acceder a la red. Comprueba los punteros, los identificadores y las anclas en el ámbito de cada recurso. Dos identificadores que resuelven a la misma dirección o dos anclas con el mismo nombre dentro de un recurso detienen la página. La comprobación incluye `$recursiveRef` en 2019-09 y `$dynamicRef` en 2020-12.
 
 Se validan los escapes porcentuales antes de decodificar cada puntero. Si un puntero convierte parte de una extensión en un esquema, se comprueba el destino en su propio ámbito, aunque se descubra a través de otras referencias. El resto de los datos de la extensión se conserva intacto.
@@ -176,14 +178,14 @@ La [comprobación de ciclos](automation/generated_applicators.py) detecta rutas 
 
 El [análisis de condiciones](automation/generated_guards.py) distingue las ramas que pueden validar, fallar o repetir la comprobación sobre el mismo dato. Por ejemplo, si una rama exige una clave y la siguiente exige su ausencia, el primer error puede impedir alcanzar una referencia posterior. Una alternativa que necesita recopilar todos los errores puede llegar a esa referencia. Para acotar el trabajo se conservan hasta 32 combinaciones por resultado. Si se supera ese límite, la comprobación previa pierde precisión y la respuesta real sigue sujeta al esquema.
 
-Las reglas de `dependencies`, `dependentSchemas` y `dependentRequired` se aplican al mismo objeto cuando existe la clave que las activa y el dialecto las admite. Si la presencia de una clave activa una referencia al esquema raíz y su ausencia conduce a la misma referencia, el verificador detecta el ciclo antes de invocar herramientas.
+Las reglas de `dependencies`, `dependentSchemas` y `dependentRequired` se aplican al mismo objeto cuando existe la clave que las activa y el dialecto las admite. La condición `{"properties":{"x":false}}` solo se cumple en un objeto si falta `x`. Si la presencia de la clave activa una referencia al esquema raíz y su ausencia conduce a la misma referencia, el verificador detecta el ciclo antes de invocar herramientas.
 
 El verificador prepara `jsonschema==4.23.0` en su imagen de CI antes de aislar la red. Esta dependencia queda fuera de los paquetes de Dot. Con esa versión instalada, ejecuta estas pruebas desde la raíz del repositorio.
 
 ```sh
-python -m unittest test_generated test_generated_schema test_generated_numbers test_generated_dialects test_generated_temporal test_publication_numbers test_numeric_limits test_numeric_dialects test_clock_formats test_wire_examples
-python -m unittest test_schema_resources test_schema_counts test_schema_pointers test_output_references test_reference_targets test_dynamic_scope test_resource_identity test_output_cycles test_reference_guards test_reference_paths test_reference_evaluation test_reference_modes test_key_guards test_guard_reachability test_dependency_guards
-python -m unittest test_persistence test_records test_probe_schemas test_record_link_numbers test_persistence_dialects test_label_variants test_effective_labels test_record_identity test_record_shapes test_record_evidence test_record_paths test_owner_paths test_record_boundaries test_record_ownership test_schema_boundaries
+python -m unittest test_generated test_generated_schema test_generated_numbers test_generated_dialects test_generated_temporal test_publication_numbers test_numeric_limits test_numeric_dialects test_clock_formats test_wire_examples test_generated_lookups
+python -m unittest test_schema_resources test_schema_counts test_schema_pointers test_output_references test_reference_targets test_dynamic_scope test_resource_identity test_output_cycles test_reference_guards test_reference_paths test_reference_evaluation test_reference_modes test_key_guards test_guard_reachability test_dependency_guards test_property_conditions
+python -m unittest test_persistence test_records test_probe_schemas test_record_link_numbers test_persistence_dialects test_label_variants test_effective_labels test_record_identity test_record_shapes test_record_evidence test_record_paths test_owner_paths test_record_boundaries test_record_ownership test_schema_boundaries test_record_consistency test_parent_boundaries test_record_claims test_record_aliases
 python -m unittest test_compat test_retry_diagnostics
 ```
 
@@ -211,7 +213,9 @@ La sonda compara las anotaciones con sus tipos JSON originales. Un cambio de `fa
 
 La [verificación de las filas](automation/record_rows.py) distingue el identificador externo de los que forman parte del dato enviado. Por ejemplo, una consulta por `record_id` puede leer un registro cuyo campo `data` contiene su propio `id`. El marcador debe conservarse dentro del valor compuesto. Una colección puede llamarse igual que un campo de cada fila.
 
-Solo el identificador externo permite enlazar un registro con su padre. Si se envía el marcador en varios campos, la lectura debe conservarlos todos en la misma fila. Se admiten metadatos adicionales, pero se rechaza una segunda fila que reclame el mismo marcador dentro del dato. En las lecturas de texto y de recursos, el marcador debe ser un valor completo. Una clave JSON o una coincidencia parcial no acreditan la persistencia.
+Solo el identificador externo permite enlazar un registro con su padre. Añadir títulos o descripciones al esquema de salida o reordenar `required` conserva la distinción entre el registro y el valor enviado. La sonda comprueba los identificadores `id`, `record_id` y `recordId` devueltos por la escritura incluso si el catálogo carece de `get`. Si la fila devuelve varias de estas claves, cada una debe conservar su valor. Para consultar se prefiere la clave solicitada por `get`.
+
+Si se envía el marcador en varios campos, la lectura debe conservarlos todos en una única fila. Una segunda fila que repita uno de esos valores impide acreditar la persistencia, incluso cuando falta el identificador de la fila o la escritura solo confirma la operación. Se admiten metadatos adicionales y colecciones con el mismo nombre que un campo. En las lecturas de texto y de recursos, el marcador debe ser un valor completo. Una clave JSON o una coincidencia parcial no acreditan la persistencia.
 
 La [agrupación](automation/record_labels.py) requiere un array homogéneo de cadenas. En `anyOf` y `oneOf`, una misma variante debe admitir las etiquetas de los tres registros y cada escritura debe cumplir el esquema completo. La sonda sigue las referencias y las condiciones activas de cada dialecto. Si una restricción posicional afecta a uno de los grupos o una referencia impide comprobarlo, prueba el siguiente campo disponible.
 
@@ -219,7 +223,7 @@ En cada vínculo dirigido, la sonda compara los extremos y los atributos con los
 
 Los registros de Actions muestran `Records write`, `Records restart`, `Records control` y `Records recovery`. Las huellas se comparan completas y se muestran abreviadas. El número `1e4096` y su expansión entera producen la misma huella. Un cambio de valor o de tipo JSON, como pasar de `1` a `true`, sí altera la huella.
 
-Si la consulta solo devuelve metadatos, el verificador puede recuperar el texto por MCP. Solo sigue enlaces `resource_link` devueltos por la escritura y añadidos a `resources/list` en esa sesión. Exige encontrar el marcador en `resources/read` al escribir, al reiniciar y al recuperar el almacenamiento original. En el control negativo exige que el URI no aparezca en el catálogo vacío. El generador también reutiliza identificadores de salida con sufijos `Id` y `_id` en argumentos obligatorios del mismo nombre.
+Si la consulta solo devuelve metadatos, el verificador puede recuperar el texto por MCP. Solo sigue enlaces `resource_link` devueltos por la escritura y añadidos a `resources/list` en esa sesión. Exige encontrar el marcador en `resources/read` al escribir, al reiniciar y al recuperar el almacenamiento original. En el control negativo exige que el URI no aparezca en el catálogo vacío.
 
 La prueba usa un directorio privado como directorio de trabajo y HOME. Para Node.js y Python también busca en el código empaquetado una única variable de entorno de almacenamiento reconocible, por ejemplo una terminada en `_FILE_PATH` con prefijo de datos. La apunta dentro del directorio privado. El paquete de Dot conserva su comportamiento habitual. Para mantener datos reales entre ejecuciones, configura una ruta estable fuera del runtime temporal según las instrucciones del servidor.
 
@@ -410,7 +414,7 @@ python3 -m pip install --only-binary=:all: jsonschema==4.23.0
 (cd portable && sha256sum --strict -c SHA256SUMS)
 python3 -B automation/skill.py --check
 go test ./...
-node --test marketplace/processor.test.mjs
+node --test marketplace/*.test.mjs
 python3 -B -m unittest discover -v
 ~~~
 

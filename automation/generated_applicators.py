@@ -90,24 +90,29 @@ def outcomes(node, resolver, kind, mode, visit, descend):
             yield negate(child(rule, FIRST))
         elif key == "if":
             yield conditional(node, child(rule, FIRST), child)
-        elif key in ("dependentSchemas", "dependentRequired", "dependencies"):
-            # The trigger and the rule see the same keys. Keep their paths
-            # together so earlier and later guards can constrain this call.
+        elif key in ("properties", "dependentSchemas", "dependentRequired", "dependencies"):
             object_only = kind == "object" or node.get("type") in ("object", ["object"])
             for name, sub in rule.items():
-                outcome = (requirement(sub) if isinstance(sub, list)
-                           else visit(sub, resolver.at(sub), "object", mode))
+                if key == "properties":
+                    # An impossible value forbids its key. Conditions inside
+                    # the value constrain a different instance.
+                    value = descend(sub, resolver, None, mode)
+                    outcome = value if isinstance(value, bool) else None
+                else:
+                    # Dependencies keep the trigger and rule on the same object.
+                    outcome = (requirement(sub) if isinstance(sub, list)
+                               else visit(sub, resolver.at(sub), "object", mode))
                 yield dependency(name, outcome, object_only=object_only)
         else:
             if (key == "unevaluatedProperties" or
                     key == "unevaluatedItems" and not isinstance(node.get("items"), (dict, bool))):
                 if visit(node, resolver, kind, ANNOTATIONS) is CYCLE:
                     yield CYCLE
-            if key in ("properties", "patternProperties", "prefixItems", "propertyNames",
+            if key in ("patternProperties", "prefixItems", "propertyNames",
                        "items", "additionalItems", "additionalProperties",
                        "unevaluatedProperties", "unevaluatedItems"):
                 # JSON object keys are strings. Field values can be any JSON type.
-                if key in ("properties", "patternProperties"):
+                if key == "patternProperties":
                     rules = rule.values()
                 elif isinstance(rule, list):
                     rules = rule
