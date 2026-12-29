@@ -60,7 +60,7 @@ class GeneratedTests(unittest.TestCase):
                     annotations={"openWorldHint": False, "destructiveHint": False})
         results = [{"protocolVersion": "v", "capabilities": {"tools": {}}},
                    {"tools": [spec]}, {"content": [{"type": "text", "text": "ok"}]},
-                   {"isError": True}]
+                   {"isError": True, "content": [{"type": "text", "text": "Unknown tool"}]}]
         def run():
             lines = [json.dumps(dict(jsonrpc="2.0", id=i, result=r))
                      for i, r in enumerate(results, 1)]

@@ -154,9 +154,7 @@ def session(proc, protocol, profile="generic", restart=False, expected=None, pro
                 missing = "mcp_pack_missing_tool"
                 while missing in actual:
                     missing += "_"
-                rejected = request(seq + 1, "tools/call", {"name": missing, "arguments": {}}, True)
-                if rejected.get("isError") is not True:
-                    raise ValueError("Server accepted an unknown tool")
+                request(seq + 1, "tools/call", {"name": missing, "arguments": {}}, negative=True)
                 print("PASS unknown tool rejected", flush=True)
             elif profile in ("time", "legacy"):
                 dot_cases.time_cases(call, profile == "legacy")

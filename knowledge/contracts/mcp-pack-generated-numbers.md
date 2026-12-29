@@ -8,7 +8,7 @@ test_command: python3 -B -m unittest -v test_generated_numbers
 budget:
   lines_max: 210
 tests: test_generated_numbers.py
-tests_sha256: 7a81d1fdcb7ebd2b448517453ce29b636d91b721ba102fe118c997c7b6142c23
+tests_sha256: fc87d3fea4380b3a6016f9cb19005bf07ff5d9668cc1fbfba8fd9e6ef31c8ce4
 deps_allowed: [stdlib, jsonschema, referencing]
 touch_only: [automation/verify_native.py, automation/generated.py, automation/generated_numbers.py, README.md]
 forbids: [publish, rewrite previous oracles, relax validation, change public interfaces]

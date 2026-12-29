@@ -1,4 +1,4 @@
-"""Conjunctive declarations at a single response path, grouped by alternative."""
+"""Conjunctive declarations at a single instance path, grouped by alternative."""
 if __package__:
     from .generated_resources import LEGACY, references
 else:
@@ -17,6 +17,23 @@ def _unique(siblings):
         if state not in seen:
             seen.add(state)
             yield child
+
+
+def _selected(node, scope, value, fits):
+    """Only the actual arguments or receipt can select conditional declarations."""
+    if value is None:
+        return
+    active = node.dialect.VALIDATORS
+    if "if" in active and "if" in node:
+        arm = "then" if fits(value, node["if"], scope) else "else"
+        if arm in node:
+            yield node[arm]
+    if isinstance(value, dict):
+        for keyword in ("dependencies", "dependentSchemas"):
+            if keyword in active:
+                for name, rule in node.get(keyword, {}).items():
+                    if name in value and not isinstance(rule, list):
+                        yield rule
 
 
 def variants(rules, value, fits, sample, budget):
@@ -59,6 +76,7 @@ def variants(rules, value, fits, sample, budget):
             if node.dialect in LEGACY and "$ref" in node:
                 continue
             parts.append((node, scope))
+            work.extend((child, scope) for child in _selected(node, scope, value, fits))
             work.extend((node[op], scope) for op in ("oneOf", "anyOf") if op in node)
             work.extend((child, scope) for child in _unique(node.get("allOf", ())))
         else:

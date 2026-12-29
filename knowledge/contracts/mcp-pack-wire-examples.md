@@ -9,7 +9,7 @@ test_command: python3 -B -m unittest -v test_wire_examples
 budget:
   lines_max: 210
 tests: test_wire_examples.py
-tests_sha256: 6db12513607429b7d220b326700ee277de0d5ec4aa95f280254690aab5513d0c
+tests_sha256: f780266601bea99e417041f755fe76c1a450c59fe43636285cf0dad290d595f2
 deps_allowed: [stdlib, jsonschema, referencing]
 touch_only: [automation/generated.py, automation/generated_numbers.py, README.md]
 forbids: [publish, rewrite previous oracles, relax validation, fetch remote references]

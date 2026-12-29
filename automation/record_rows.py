@@ -45,8 +45,7 @@ class RecordEvidence:
                 return False
             if not all(k in value and self._payload(value[k], field) for k, field in sent.items()):
                 return False
-            # The server may add metadata. An added row that claims this
-            # marker is separate evidence, even deep inside a submitted array.
+            # A row added by the server can claim the marker even inside a submitted array.
             for key in value.keys() - sent.keys():
                 self._check_extra(value[key])
             return True
@@ -59,7 +58,8 @@ class RecordEvidence:
                 yield from self._records(child, rename=rename)
         elif isinstance(data, dict):
             if self.endpoints and all(key in data for key in self.endpoints):
-                if any(has_marker(data[k], self.token) for k in data.keys() - self.endpoints):
+                if any(has_marker(v, self.token) for k, v in data.items()
+                       if k not in self.endpoints or isinstance(v, (dict, list))):
                     raise ValueError("Ambiguous record identity inside directed link")
                 return
             retained = self.fields.intersection(data)

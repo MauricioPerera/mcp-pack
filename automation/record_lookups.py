@@ -1,4 +1,5 @@
 """Plan calls from mandatory fields on the input object, never from a sample ID."""
+from collections import defaultdict, deque
 import json
 import re
 
@@ -35,36 +36,97 @@ def call_schema(tool):
 
 
 def required_fields(tool):
-    """Follow same-instance conjunctions and local references in their own scope."""
+    """Collect fields required on the same object, including across alternatives."""
     root = tool["inputSchema"]
     if not isinstance(root, dict):
         return ()
-    if not root.keys() & {"allOf", "$ref", "$dynamicRef", "$recursiveRef"}:
+    if not root.keys() & {"allOf", "anyOf", "oneOf", "$ref", "$dynamicRef", "$recursiveRef"}:
         return tuple(root.get("required", ()))
 
     check = validator(root, exact=True)
-    pending = [(check.schema, check._resolver)]
-    seen, fields = set(), {}
-    while pending:
-        node, parent = pending.pop()
+    pending, fields, parents = [], {}, defaultdict(list)
+
+    def register(node, parent):
         if not isinstance(node, dict):
-            continue
+            return None
         scope = parent.at(node)
         state = id(node), scope.base, scope.callers
-        if state in seen:
-            continue
-        seen.add(state)
+        if state not in fields:
+            fields[state] = {}
+            pending.append((state, node, scope))
+        return state
+
+    start = register(check.schema, check._resolver)
+    while pending:
+        state, node, scope = pending.pop()
         for keyword, ref in references(node):
             try:
-                pending.append(scope.lookup(ref, keyword))
+                target = register(*scope.lookup(ref, keyword))
             except (Unresolvable, SchemaError, RecursionError):
                 # An unresolved example is not evidence that any ID is required.
                 continue
+            if target is not None:
+                parents[target].append((state, ()))
         if node.dialect in LEGACY and "$ref" in node:
             continue
-        fields.update(dict.fromkeys(node.get("required", ())))
-        pending.extend((child, scope) for child in reversed(node.get("allOf", ())))
-    return tuple(fields)
+        fields[state].update(dict.fromkeys(node.get("required", ())))
+        for child in node.get("allOf", ()):
+            target = register(child, scope)
+            if target is not None:
+                parents[target].append((state, ()))
+        for op in ("anyOf", "oneOf"):
+            choices = [part for part in node.get(op, ()) if part is not False]
+            if any(part is True for part in choices):
+                continue
+            group = tuple(register(part, scope) for part in choices)
+            for target in group:
+                parents[target].append((state, group))
+
+    # Propagate each proven requirement once per scope. A choice needs proof
+    # from every branch, so a recursive alias cannot prove itself mandatory.
+    ready = deque((node, name) for node, names in fields.items() for name in names)
+    while ready:
+        node, name = ready.popleft()
+        for parent, group in parents[node]:
+            if name not in fields[parent] and all(name in fields[child] for child in group):
+                fields[parent][name] = None
+                ready.append((parent, name))
+    return tuple(fields[start])
+
+
+def conjunctive_fields(check, budget, max_depth, max_fields):
+    """Pair mandatory writer fields with their declaring resource and depth."""
+    required, parts = {}, []
+
+    def visit(node, scope, depth):
+        budget[0] -= 1
+        if depth > max_depth or budget[0] < 0 or node is False:
+            raise ValueError("Impossible or excessive input conjunction")
+        if node is True:
+            return
+        scope = scope.at(node)
+        for keyword, ref in references(node):
+            visit(*scope.lookup(ref, keyword), depth + 1)
+        if node.dialect in LEGACY and "$ref" in node:
+            return
+        for name in node.get("required", ()):
+            required.setdefault(name, depth + 1)
+        if len(required) > max_fields:
+            raise ValueError("too many fields")
+        parts.append((node, scope, depth + 1))
+        for child in node.get("allOf", ()):
+            visit(child, scope, depth + 1)
+
+    visit(check.schema, check._resolver, 0)
+    if not any("allOf" in node for node, _, _ in parts):
+        return
+    for name in sorted(required):
+        for node, scope, depth in parts:
+            if name in node.get("properties", {}):
+                yield name, node["properties"][name], scope.document.resources[scope.base], depth
+                break
+        else:
+            yield name, {}, check.schema, required[name]
 
 
 def is_lookup(tool):

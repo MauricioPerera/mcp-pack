@@ -8,7 +8,7 @@ test_command: python3 -B -m unittest -v test_review7.PublishedClients
 budget:
   lines_max: 310
 tests: test_review7.py
-tests_sha256: c83111415e102f7908e802f1cc21a24b919441a10a54abb1adb366ea1d53af85
+tests_sha256: 09a861f1e3309aa9f5978bf376c08e7db76df8a94b71da9cebd09e1f6ce56151
 deps_allowed: [stdlib]
 touch_only: [authoring/memory.py, portable/mcp-pack-5e80bb2-amd64, portable/mcp-pack-5e80bb2-arm64, portable/SHA256SUMS, MEMORY.md, README.md]
 forbids: [publish, rewrite stored packages, relax digest or architecture checks, modify previous oracles]

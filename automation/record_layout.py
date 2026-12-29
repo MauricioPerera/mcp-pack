@@ -5,28 +5,45 @@ from jsonschema import SchemaError
 from referencing.exceptions import Unresolvable
 
 if __package__:
-    from .generated_numbers import output_validator, schema_numbers
+    from .generated_numbers import output_validator, schema_numbers, validator
     from .generated_resources import LEGACY, references
     from .record_ids import distinct_receipt, is_identifier, wraps
     from .record_variants import VariantLimit, allows, positions, variants
 else:
-    from generated_numbers import output_validator, schema_numbers
+    from generated_numbers import output_validator, schema_numbers, validator
     from generated_resources import LEGACY, references
     from record_ids import distinct_receipt, is_identifier, wraps
     from record_variants import VariantLimit, allows, positions, variants
 
 
-def _declarations(schema, sent, observed=None):
-    """Pair each external declaration with any receipt at that exact path."""
-    check = output_validator(schema, exact=True)
-    seen = set()
-    budget = iter(range(512))
-
+def _matcher(check):
     def fits(value, rule, scope):
         try:
             return next(check.descend(value, rule, resolver=scope.at(rule)), None) is None
         except (Unresolvable, SchemaError, RecursionError):
             return False
+    return fits
+
+
+def _input_fields(schema, sent):
+    """Read only declarations on the submitted object, in the active scope."""
+    if not schema.keys() & {"$ref", "$dynamicRef", "$recursiveRef", "allOf", "anyOf", "oneOf",
+                            "if", "dependencies", "dependentSchemas"}:
+        yield from schema.get("properties", {})
+        return
+    check = validator(schema, exact=True)
+    rules = [(check.schema, check._resolver)]
+    for parts, _ in variants(rules, sent, _matcher(check), sent, iter(range(512))):
+        for node, _ in parts:
+            yield from node.get("properties", {})
+
+
+def _declarations(schema, sent, observed=None):
+    """Pair each external declaration with any receipt at that exact path."""
+    check = output_validator(schema, exact=True)
+    fits = _matcher(check)
+    seen = set()
+    budget = iter(range(512))
 
     def typed(rule, scope, seen=frozenset()):
         if not isinstance(rule, dict) or id(rule) in seen:
@@ -148,19 +165,22 @@ def receipt_rows(writer, sent, data, identifiers):
 def parent_field(writer, sent, *, observed=None):
     if "outputSchema" not in writer:
         return None
-    outputs = None
-    for key in writer["inputSchema"].get("properties", {}):
-        match = re.fullmatch(r"(parent|previous|predecessor)_?(.*id)", key, re.I)
-        if match:
+    sent = schema_numbers(sent)
+    try:
+        keys = dict.fromkeys(_input_fields(writer["inputSchema"], sent))
+        outputs = None
+        for key in keys:
+            match = re.fullmatch(r"(parent|previous|predecessor)_?(.*id)", key, re.I)
+            if not match:
+                continue
             if outputs is None:
-                try:
-                    outputs = list(output_fields(writer["outputSchema"], schema_numbers(sent), observed))
-                except VariantLimit:
-                    # Never bind an ID from a partially examined set of variants.
-                    if observed is not None:
-                        raise
-                    return None
+                outputs = list(output_fields(writer["outputSchema"], sent, observed))
             for candidate in (match[2].lower(), "id"):
                 for out in outputs:
                     if out.lower() == candidate:
                         return key, out
+    except VariantLimit:
+        # Never bind an ID from a partially examined set of variants.
+        if observed is not None:
+            raise
+        return None
