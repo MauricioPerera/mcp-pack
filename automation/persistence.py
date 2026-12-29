@@ -7,10 +7,10 @@ import tarfile
 
 if __package__:
     from . import generated
-    from .tool_schemas import schema_json
+    from .tool_schemas import literal, schema_json
 else:
     import generated
-    from tool_schemas import schema_json
+    from tool_schemas import literal, schema_json
 
 
 def storage_variable(root, manifest, arch):
@@ -81,6 +81,30 @@ def checked_call(tool, args, invoke):
     return generated.schema_numbers(reply)
 
 
+def marked_rows(value, token, key="id", edge=()):
+    """Bind a marker to its enclosing row, never to a sibling or an edge."""
+    found = {}
+
+    def visit(item, row):
+        if isinstance(item, dict):
+            if edge and all(k in item for k in edge):
+                return
+            if row is None or key in item or key not in row:
+                row = item
+            for child in item.values():
+                visit(child, row)
+        elif isinstance(item, list):
+            for child in item:
+                # Dictionaries in a collection are distinct rows. A list of
+                # scalar values (e.g. tags) still belongs to the record.
+                visit(child, None if isinstance(child, dict) else row)
+        elif row is not None and item == token:
+            found[id(row)] = row
+
+    visit(value, None)
+    return list(found.values())
+
+
 def plan(tools, token):
     writer = None
     readers = []
@@ -127,7 +151,7 @@ class Probe:
         writer, readers = self.plan
         for tool, args in [writer, *readers]:
             current = live[tool["name"]]
-            if (current.get("annotations") != tool.get("annotations")
+            if (literal(current.get("annotations")) != literal(tool.get("annotations"))
                     or arguments_for(current, args) is None):
                 raise ValueError("Persistence tool contract changed")
 

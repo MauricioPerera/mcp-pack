@@ -2,9 +2,11 @@
 from dataclasses import dataclass, asdict
 import importlib.metadata
 import json
+import os
 import re
 import subprocess
 import sys
+import threading
 
 
 @dataclass(frozen=True)
@@ -102,6 +104,46 @@ def node_change(message, src, versions, previous):
     return Change(name[1], versions[key], pin, "package-lock.json exact")
 
 
+_diagnostic_lock = threading.Lock()
+
+
+def diagnostic(text):
+    """A stalled stderr must not hide a probe result or block interpreter shutdown."""
+    stream = sys.stderr
+    if not text or stream is None or not _diagnostic_lock.acquire(blocking=False):
+        return
+
+    def deliver():
+        try:
+            try:
+                fd = stream.fileno()
+            except (AttributeError, OSError):
+                # In-memory streams used by embedders and tests have no descriptor.
+                stream.write(text)
+                return
+            # Bypass buffered I/O so a blocked writer holds no Python stream lock
+            # during shutdown. Limit outstanding writes to one per process.
+            data = memoryview(text.encode(stream.encoding or "utf-8", errors="replace"))
+            with os.fdopen(os.dup(fd), "wb", buffering=0) as output:
+                while data:
+                    written = output.write(data)
+                    if not written:
+                        break
+                    data = data[written:]
+        except (OSError, ValueError):
+            pass
+        finally:
+            _diagnostic_lock.release()
+
+    writer = threading.Thread(target=deliver, daemon=True)
+    try:
+        writer.start()
+    except RuntimeError:
+        _diagnostic_lock.release()
+        return
+    writer.join(timeout=0.5)
+
+
 def resolve(opt, src, tmp, meta, kind, build_packages, discover):
     """Rebuild in fresh dependency directories. Only validated plans leave staging."""
     constraints = {}
@@ -126,8 +168,8 @@ def resolve(opt, src, tmp, meta, kind, build_packages, discover):
                 raise
             constraints[change.package] = change.constraint
             history.append(change)
-            print(f"Retry {len(history)}/{opt.retries}: {change.package} {change.failed} -> "
-                  f"{change.constraint} ({change.evidence})", file=sys.stderr, flush=True)
+            diagnostic(f"Retry {len(history)}/{opt.retries}: {change.package} {change.failed} -> "
+                       f"{change.constraint} ({change.evidence})\n")
             continue
         if history:
             meta["resolution"] = {"attempts": len(history) + 1, "changes": list(map(asdict, history))}

@@ -12,7 +12,6 @@ import struct
 import subprocess
 import sys
 import tempfile
-import threading
 
 ROOT = Path(__file__).resolve().parent
 if __name__ == "__main__" and sys.flags.isolated:
@@ -20,6 +19,7 @@ if __name__ == "__main__" and sys.flags.isolated:
 
 import adapters
 import compat
+from compat import diagnostic
 from automation.tool_schemas import schema_json, schemas
 from authoring import accept, contract, project
 
@@ -84,46 +84,6 @@ def discover_package(src):
     if len(choices) == 1:
         return "./" + choices[0].parent.relative_to(src).as_posix()
     raise ValueError("Ambiguous Go entry point. Set --package ./cmd/name")
-
-
-_diagnostic_lock = threading.Lock()
-
-
-def diagnostic(text):
-    """A stalled stderr must not hide a probe result or block interpreter shutdown."""
-    stream = sys.stderr
-    if not text or stream is None or not _diagnostic_lock.acquire(blocking=False):
-        return
-
-    def deliver():
-        try:
-            try:
-                fd = stream.fileno()
-            except (AttributeError, OSError):
-                # In-memory streams used by embedders and tests have no descriptor.
-                stream.write(text)
-                return
-            # Bypass buffered I/O so a blocked writer holds no Python stream lock
-            # during shutdown. Limit outstanding writes to one per process.
-            data = memoryview(text.encode(stream.encoding or "utf-8", errors="replace"))
-            with os.fdopen(os.dup(fd), "wb", buffering=0) as output:
-                while data:
-                    written = output.write(data)
-                    if not written:
-                        break
-                    data = data[written:]
-        except (OSError, ValueError):
-            pass
-        finally:
-            _diagnostic_lock.release()
-
-    writer = threading.Thread(target=deliver, daemon=True)
-    try:
-        writer.start()
-    except RuntimeError:
-        _diagnostic_lock.release()
-        return
-    writer.join(timeout=0.5)
 
 
 def probe(bundle, *args):

@@ -5,15 +5,15 @@ import json
 import re
 import secrets
 
-from referencing.exceptions import Unresolvable
-
 if __package__:
     from . import generated
-    from .persistence import Probe, arguments_for, checked_call, mark
+    from .record_labels import tag_field
+    from .persistence import Probe, checked_call, mark, marked_rows
     from .tool_schemas import literal
 else:
     import generated
-    from persistence import Probe, arguments_for, checked_call, mark
+    from record_labels import tag_field
+    from persistence import Probe, checked_call, mark, marked_rows
     from tool_schemas import literal
 
 
@@ -75,29 +75,6 @@ def parent_field(writer):
                     return key, out
 
 
-def tag_field(writer, examples):
-    for key, schema in inputs(writer).items():
-        if (key not in ("tags", "labels", "categories") or not isinstance(schema, dict)
-                or "prefixItems" in schema):
-            continue
-        variants = [("", schema)]
-        for op in ("anyOf", "oneOf"):
-            variants.extend((f"/{op}/{i}", rule) for i, rule in enumerate(schema.get(op, [])))
-        check = generated.validator(writer["inputSchema"], exact=True)
-        for suffix, rule in variants:
-            items = rule.get("items") if isinstance(rule, dict) else None
-            if not isinstance(items, dict) or items.get("type") != "string" or "prefixItems" in rule:
-                continue
-            # Resolve the branch in place. A permissive sibling cannot establish membership.
-            branch = check.evolve(schema={"$ref": f"#/properties/{key}{suffix}"})
-            try:
-                if all(branch.is_valid(group) and arguments_for(writer, {**args, key: group}) is not None
-                       for args, group in examples):
-                    return key
-            except Unresolvable:
-                continue  # Optional grouping cannot be proved from this branch.
-
-
 class Records(Probe):
     def __init__(self, tools):
         self.items = [Probe(tools) for _ in range(3)]
@@ -133,7 +110,7 @@ class Records(Probe):
             if extra:
                 tool = extra[0]
                 current = live[tool["name"]]
-                if any(current.get(k) != tool.get(k) for k in ("annotations", "inputSchema")):
+                if any(literal(current.get(k)) != literal(tool.get(k)) for k in ("annotations", "inputSchema")):
                     raise ValueError("Record contract changed")
 
     def write(self, invoke, resources=None):
@@ -146,6 +123,15 @@ class Records(Probe):
                 args[key] = self.items[i-1].created[out]
                 self.links.append(args[key])
             item.write(invoke, resources)
+            key = self.parent[1] if self.parent else "id"
+            matches = [row for row in marked_rows(item.created, item.token, key) if key in row]
+            if len(matches) > 1 or (matches and key in item.created and
+                                    literal(matches[0][key]) != literal(item.created[key])):
+                raise ValueError("Ambiguous record identity")
+            if matches:
+                item.created = matches[0]
+            if self.parent and key not in item.created:
+                raise ValueError("Missing parent identity")
         if self.edge:
             tool, template, src, dst = self.edge
             for left, right in zip(self.items, self.items[1:]):
@@ -158,44 +144,44 @@ class Records(Probe):
                 self.links.append(literal(generated.schema_numbers(row)))
         self.verify_records(invoke, resources, "write")
 
+    def record(self, item, data, index):
+        key = self.parent[1] if self.parent else "id"
+        owner = key if key in item.created or not self.tag else self.tag
+        matches = marked_rows(data, item.token, owner, self.edge[2:] if self.edge else ())
+        if self.edge and len(matches) != 1:
+            raise ValueError("Expected one distinct record outside the edges")
+        row = matches[0] if len(matches) == 1 else {}
+        if key in item.created and (key not in row or literal(row[key]) != literal(item.created[key])):
+            raise ValueError("Record identity mismatch")
+        if self.parent and index:
+            parent = self.parent[0]
+            if parent not in row or literal(row[parent]) != literal(self.links[index-1]):
+                raise ValueError("Incorrect parent reference")
+        if self.tag:
+            labels = row.get(self.tag)
+            if (not isinstance(labels, list) or not all(isinstance(v, str) for v in labels)
+                    or sorted(labels) != sorted(self.labels_for(index))):
+                raise ValueError("Incorrect label membership")
+        return row
+
     def verify_records(self, invoke, resources, phase):
         current = []
         for i, item in enumerate(self.items):
             if not item.present(invoke, resources):
                 raise ValueError(f"Record {i+1} missing at {phase}")
-            data = item.observed
+            row = self.record(item, item.observed, i)
+            data = row if self.edge else item.observed
             if self.lookup and "id" in item.created:
                 tool, key = self.lookup
-                args = {key: item.created["id"]}
-                reply = checked_call(tool, args, invoke)
-                data = reply.get("structuredContent", reply["content"])
-                if item.token not in json.dumps(data, default=str) or not any(
-                        row.get("id") == args[key] for row in rows(data)):
-                    raise ValueError("Record identity mismatch")
-            if self.tag:
-                expected = sorted(self.labels_for(i))
-                if not any(isinstance(row.get(self.tag), list)
-                           and all(isinstance(label, str) for label in row[self.tag])
-                           and sorted(row[self.tag]) == expected
-                           and item.token in json.dumps(row, default=str) for row in rows(data)):
-                    raise ValueError("Incorrect label membership")
-            if self.parent:
-                identity = item.created[self.parent[1]]
-                if not any(identity in row.values() and
-                           (not i or self.links[i-1] in row.values()) for row in rows(data)):
-                    raise ValueError("Incorrect parent reference")
-            if self.edge:
-                _, _, src, dst = self.edge
-                nodes = [row for row in rows(data) if item.token in row.values()
-                         and not (src in row and dst in row)]
-                if len(nodes) != 1:
-                    raise ValueError("Expected one distinct record outside the edges")
-                if i == 0:
-                    for link in self.links:
-                        if not any(all(k in row and literal(row[k]) == v for k, v in link.items())
-                                   for row in rows(data)):
-                            raise ValueError("Directed link missing or reversed")
-                data = nodes[0]
+                reply = checked_call(tool, {key: item.created["id"]}, invoke)
+                detail = reply.get("structuredContent", reply["content"])
+                self.record(item, detail, i)
+                data = [data, detail]
+            if self.edge and i == 0:
+                for link in self.links:
+                    if not any(all(k in edge and literal(edge[k]) == v for k, v in link.items())
+                               for edge in rows(item.observed)):
+                        raise ValueError("Directed link missing or reversed")
             current.append(fingerprint([item.uri, data]))
         if phase == "write":
             self.snapshots = current
