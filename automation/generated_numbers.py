@@ -13,8 +13,10 @@ from referencing import Registry
 
 if __package__:
     from .generated_resources import SchemaObject, check_references, dialect_of, validate_resources
+    from .generated_references import Scope, reference_handlers
 else:
     from generated_resources import SchemaObject, check_references, dialect_of, validate_resources
+    from generated_references import Scope, reference_handlers
 
 MAX_ARGUMENT_SIZE = 4096
 MAX_DIGITS = 4096
@@ -33,7 +35,9 @@ class _Formats(FormatChecker):
         # The global checker uses Draft 3 clock times. Draft 7 onward require
         # a zone, even in the offline build without the optional RFC 3339 extra.
         if dialect in (Draft7Validator, Draft201909Validator, Draft202012Validator):
-            self.checkers["time"] = dialect.FORMAT_CHECKER.checkers.get("time", (_full_time, ()))
+            # Check the entire string even if an optional rule accepts a final newline.
+            rule, raises = dialect.FORMAT_CHECKER.checkers.get("time", (None, ()))
+            self.checkers["time"] = (lambda v: _full_time(v) and (rule is None or rule(v)), raises)
 
 
 def _formats_for(checker, dialect):
@@ -70,18 +74,20 @@ def _exact_validator(cls):
         if check.is_type(value, "number") and not _multiple(value, divisor):
             yield ValidationError(f"{value!r} is not a multiple of {divisor}")
 
-    keywords = {"multipleOf": multiple_of} if "multipleOf" in cls.VALIDATORS else {}
+    keywords = reference_handlers(cls)
+    if "multipleOf" in cls.VALIDATORS:
+        keywords["multipleOf"] = multiple_of
     exact = extend(cls, keywords, type_checker=cls.TYPE_CHECKER.redefine("integer", integer))
     evolve = exact.evolve
     descend = exact.descend
 
     def evolve_exact(self, **changes):
-        # A nested $schema switches back to the stock class. Preserve the
-        # chosen dialect and reference scope while restoring our local rules.
+        if "_resolver" not in changes and isinstance(self._resolver, Scope):
+            changes["_resolver"] = self._resolver.at(changes.get("schema"))
         child = evolve(self, **changes)
-        if type(child) is exact:
+        target = dialect_of(child.schema, cls)
+        if target is cls and type(child) is exact:
             return child
-        target = type(child)
         formats = _formats_for(child.format_checker, target)
         return _exact_validator(target)(child.schema, format_checker=formats,
                                         registry=child._registry, _resolver=child._resolver)
@@ -113,14 +119,13 @@ def _check_meta(dialect, view):
 def validator(schema, *, exact=False):
     schema = _numbers(schema, exact, SchemaObject)
     cls = dialect_of(schema, Draft202012Validator)
-    registry = validate_resources(schema, cls, _check_meta)
-    return _exact_validator(cls)(schema, registry=registry, format_checker=_Formats(cls))
+    scope = Scope(validate_resources(schema, cls, _check_meta), getattr(schema, "base", ""))
+    return _exact_validator(cls)(schema, registry=Registry(), _resolver=scope, format_checker=_Formats(cls))
 
 
 def output_validator(schema, *, exact=False):
     check = validator(schema, exact=exact)
-    for target in check_references(check, dialect_of(check.schema, Draft202012Validator)):
-        validate_resources(target, target.dialect, _check_meta)
+    check_references(check, dialect_of(check.schema, Draft202012Validator))
     return check
 
 

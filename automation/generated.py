@@ -4,6 +4,7 @@ import re
 from itertools import islice
 
 from jsonschema import Draft202012Validator, SchemaError
+from referencing.exceptions import Unresolvable
 
 if __package__:
     from .generated_numbers import output_validator, sample_number, schema_numbers, validator, wire_arguments
@@ -141,8 +142,13 @@ def check_result(tool, reply):
     if "outputSchema" in tool:
         if not isinstance(reply.get("structuredContent"), dict):
             raise ValueError("missing structuredContent")
-        check = validator(tool["outputSchema"], exact=True)
-        if not check.is_valid(schema_numbers(reply["structuredContent"])):
+        check = output_validator(tool["outputSchema"], exact=True)
+        try:
+            valid = check.is_valid(schema_numbers(reply["structuredContent"]))
+        except (Unresolvable, RecursionError) as exc:
+            # Only the returned data can select some conditional branches.
+            raise ValueError("outputSchema mismatch: reference could not be evaluated") from exc
+        if not valid:
             raise ValueError("outputSchema mismatch")
     elif not blocks and "structuredContent" not in reply:
         raise ValueError("empty response")
@@ -184,8 +190,11 @@ def exercise(tools, invoke):
             if ((tool.get("annotations") or {}).get("readOnlyHint") is False
                     and isinstance(data, dict)):
                 for key, value in data.items():
-                    if (key == "id" or key.endswith(("_id", "Id"))) and type(value) in (int, str):
-                        identifiers[key] = value
+                    if key == "id" or key.endswith(("_id", "Id")):
+                        # Parse integral decimal spellings without a float round trip.
+                        value = schema_numbers(value)
+                        if type(value) in (int, str):
+                            identifiers[key] = value
             count += 1
         covered += 1
     print(f"Generated functional coverage: {covered}/{len(tools)} tools, {count} calls", flush=True)

@@ -160,19 +160,25 @@ En cada arquitectura, [el generador](automation/generated.py) usa el catálogo v
 
 Un esquema puede aceptar argumentos sin sentido para el dominio. Una llamada que los rechace requiere revisar el registro. Pasar la prueba confirma el contrato probado y no garantiza la exactitud de un cálculo, el comportamiento con credenciales reales ni las integraciones externas.
 
-Para cadenas temporales sin ejemplos ni formato explícito, el generador usa una fecha con hora UTC o una duración como `1h`. Si se declara `format: duration`, usa `PT1H`. Los valores declarados por el esquema y los filtros de efectos conservan su prioridad. Desde Draft 7, `format: time` requiere la zona horaria, por ejemplo `12:00:00Z`.
+Para cadenas temporales sin ejemplos ni formato explícito, el generador usa una fecha con hora UTC o una duración como `1h`. Si se declara `format: duration`, usa `PT1H`. Los valores declarados por el esquema y los filtros de efectos conservan su prioridad. Desde Draft 7, `format: time` requiere la zona horaria, por ejemplo `12:00:00Z`. El verificador comprueba la cadena completa en la entrada y la salida y rechaza incluso un salto de línea final.
 
 El [validador numérico](automation/generated_numbers.py) conserva la precisión del catálogo y de las respuestas. Acepta recuentos enteros escritos como `2.0` o `1e4096`, también dentro de las alternativas del metaesquema. Un valor de `1` incumple un mínimo de `1.0000000000000001` y es múltiplo de `1e-4097`. El generador omite los ejemplos que exceden su presupuesto de cálculo, superan los 4096 caracteres de argumentos JSON o perderían precisión al enviarlos.
 
 El [verificador de recursos](automation/generated_resources.py) comprueba por separado cada esquema integrado en el documento. Una tupla de Draft 7 puede convivir con un esquema de 2020-12. El dialecto del destino determina si se aplican restricciones junto a `$ref`. Al generar ejemplos, las tuplas heredan el dialecto de su recurso y los punteros locales se resuelven desde la raíz de ese recurso. El verificador conserva como datos los objetos de `const`, `enum`, `default` y `examples`.
 
-Antes de invocar herramientas, el perfil de publicación resuelve sin red las referencias estáticas `$ref` de `outputSchema`. Admite punteros, anclas y recursos incluidos en el documento. Una referencia sin destino, un destino inválido o un ciclo directo de referencias detienen la página antes de escribir. Una propiedad opcional sí puede apuntar al esquema raíz. Las sondas de persistencia aplican la misma comprobación al preparar las llamadas. Las respuestas se validan al recibirlas.
+El generador reutiliza los identificadores de texto y los enteros que caben en la llamada. Si una escritura devuelve `9007199254740993.0` o `1e2`, la consulta recibe respectivamente `9007199254740993` o `100`. Los booleanos y los números con parte fraccionaria quedan fuera de esa sustitución.
 
-El verificador prepara `jsonschema==4.23.0` en su imagen de CI antes de aislar la red. Esta dependencia queda fuera de los paquetes de Dot. Para comprobar el generador y la persistencia con esa versión instalada, ejecuta los dos comandos desde la raíz del repositorio.
+Antes de invocar herramientas, el perfil de publicación [resuelve las referencias de salida](automation/generated_references.py) sin acceder a la red. Comprueba los punteros, los identificadores y las anclas en el ámbito de cada recurso. Dos identificadores que resuelven a la misma dirección o dos anclas con el mismo nombre dentro de un recurso detienen la página. La comprobación incluye `$recursiveRef` en 2019-09 y `$dynamicRef` en 2020-12.
+
+La [comprobación de ciclos](automation/generated_applicators.py) detecta rutas que vuelven a evaluar el mismo dato, como `{"allOf":[{"$ref":"#"}]}`. Una propiedad hija sí puede apuntar al esquema raíz. Una alternativa posterior a una coincidencia puede ser necesaria para comprobar `unevaluatedProperties` o `unevaluatedItems`. Cuando la elección depende de los datos, la validación de la respuesta real sigue siendo necesaria. Las sondas de persistencia aplican las mismas comprobaciones.
+
+El verificador prepara `jsonschema==4.23.0` en su imagen de CI antes de aislar la red. Esta dependencia queda fuera de los paquetes de Dot. Con esa versión instalada, ejecuta estas pruebas desde la raíz del repositorio.
 
 ```sh
-python -m unittest test_generated test_generated_schema test_generated_numbers test_generated_dialects test_generated_temporal test_publication_numbers test_numeric_limits test_numeric_dialects test_schema_resources test_schema_counts test_schema_pointers test_output_references test_reference_targets test_clock_formats
-python -m unittest test_persistence test_records test_probe_schemas test_record_link_numbers test_persistence_dialects test_label_variants
+python -m unittest test_generated test_generated_schema test_generated_numbers test_generated_dialects test_generated_temporal test_publication_numbers test_numeric_limits test_numeric_dialects test_clock_formats test_wire_examples
+python -m unittest test_schema_resources test_schema_counts test_schema_pointers test_output_references test_reference_targets test_dynamic_scope test_resource_identity test_output_cycles test_reference_guards test_reference_paths test_reference_evaluation
+python -m unittest test_persistence test_records test_probe_schemas test_record_link_numbers test_persistence_dialects test_label_variants test_effective_labels test_record_identity test_record_shapes test_record_evidence
+python -m unittest test_compat test_retry_diagnostics
 ```
 
 #### Persistencia entre reinicios
@@ -195,7 +201,9 @@ La prueba selecciona una modalidad según los esquemas y las anotaciones del cat
 | `shared-labels` | A y B comparten una etiqueta, B y C otra. Comprueba la pertenencia exacta de cada registro. Este caso acredita agrupación, sin afirmar que existan enlaces directos. |
 | `unavailable` | Comprueba los registros e informa de cero vínculos verificables. |
 
-La agrupación requiere un array homogéneo de cadenas. En `anyOf` y `oneOf`, una misma variante de cadenas debe admitir las etiquetas de los tres registros y cada escritura debe cumplir el esquema completo. Si solo una alternativa como `true` permite las dos etiquetas del registro central, la sonda sigue comprobando la persistencia sin atribuir esa relación.
+La sonda compara las anotaciones con sus tipos JSON originales. Un cambio de `false` a `0` bloquea la llamada. Cuando la escritura proporciona una identidad, incluso dentro de un registro anidado, el identificador y el marcador deben pertenecer a la misma fila en cada lectura. Si `list` los reparte entre dos filas, una consulta posterior mediante `get` no puede subsanar la contradicción. El vínculo con el padre debe estar en el campo previsto y conservar el tipo de su identificador.
+
+La [agrupación](automation/record_labels.py) requiere un array homogéneo de cadenas. En `anyOf` y `oneOf`, una misma variante debe admitir las etiquetas de los tres registros y cada escritura debe cumplir el esquema completo. La sonda sigue las referencias y las condiciones activas de cada dialecto. Si una restricción posicional afecta a uno de los grupos o una referencia impide comprobarlo, prueba el siguiente campo disponible.
 
 En cada vínculo dirigido, la sonda compara los extremos y los atributos con los valores enviados por JSON. Un peso de `0.1` coincide con `1e-1`. Si el servidor devuelve `0.10000000000000001`, la sonda detecta el cambio, incluso dentro de un array.
 
@@ -375,7 +383,7 @@ Cada orden CLI abre una sesión nueva de hasta 60 segundos. Los servidores con e
 
 En una sesión única el cliente limita la espera de `stdout` y `stderr` aunque un proceso descendiente conserve las tuberías abiertas. Si se cierra el lector de diagnósticos o una escritura tarda más de 200 ms, el cliente deja de reenviar los mensajes del servidor y sigue leyendo para que este pueda terminar. En ese caso pueden perderse diagnósticos. El código de salida se conserva aunque falle la entrega del mensaje final.
 
-Cada comprobación que `build` o `verify` lanza mediante `probe` tiene un límite de 90 segundos, incluido el arranque del entorno. Al finalizar o agotar el tiempo, Python espera hasta 500 ms adicionales para reenviar los diagnósticos capturados. Si el lector está cerrado o bloqueado, pueden perderse mensajes. El fallo de escritura no sustituye el resultado de la comprobación.
+Cada comprobación que `build` o `verify` lanza mediante `probe` tiene un límite de 90 segundos, incluido el arranque del entorno. Python espera hasta 500 ms para entregar un diagnóstico, incluidos los avisos de reintento de dependencias. Si el lector de `stderr` se cierra o bloquea, pueden perderse mensajes. El constructor conserva el resultado de la comprobación y los reintentos permitidos.
 
 El cliente comprueba el plazo al leer de la tubería. Si una lectura incluye una notificación y la respuesta final completa, el tiempo que lleva procesar la notificación no invalida la respuesta. Cuando la respuesta llega y el servidor termina antes de los 60 segundos, se conserva el resultado, el código de salida o la señal original aunque el procesamiento local o la espera de tuberías heredadas se prolonguen más allá del plazo. Si falta una respuesta, queda otra página pendiente o el servidor sigue activo al agotarse el tiempo, la orden informa del vencimiento. El cliente espera a que termine el proceso principal antes de cerrar las tuberías. Así evita provocar una señal `SIGPIPE` si el servidor sigue enviando notificaciones.
 

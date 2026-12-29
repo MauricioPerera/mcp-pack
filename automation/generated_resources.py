@@ -1,12 +1,10 @@
-"""Resource boundaries and offline reference checks for the generated verifier."""
+"""Index local resources and check each schema in its declared dialect."""
 from copy import deepcopy
 import re
 from urllib.parse import unquote, urljoin
 
 from jsonschema import Draft4Validator, Draft6Validator, Draft7Validator, SchemaError
 from jsonschema.validators import validator_for
-from referencing import Registry
-from referencing.exceptions import Unresolvable
 from referencing.jsonschema import specification_with
 
 
@@ -14,8 +12,9 @@ LEGACY = (Draft4Validator, Draft6Validator, Draft7Validator)
 
 
 class SchemaObject(dict):
-    """Private copy of a JSON object. Only schema positions receive a dialect."""
+    """Private copy of a JSON object. Only schema positions receive a scope."""
     dialect = None
+    base = None
 
 
 def dialect_of(schema, default):
@@ -30,7 +29,7 @@ def _spec(cls):
     return specification_with(cls.META_SCHEMA["$schema"])
 
 
-def _children(schema, cls):
+def children(schema, cls):
     """Visit only schema positions defined by this dialect, never literal data."""
     if not isinstance(schema, dict):
         return
@@ -46,34 +45,85 @@ def _children(schema, cls):
         raise SchemaError("Malformed schema container") from exc
 
 
+def references(node, *, validate=True):
+    for key in ("$ref", "$dynamicRef", "$recursiveRef"):
+        if key in node and key in node.dialect.VALIDATORS:
+            yield key, _uri(node[key]) if validate else node[key]
+
+
+def _uri(value):
+    if not isinstance(value, str) or re.search(r"%(?![0-9a-fA-F]{2})", value):
+        raise SchemaError(f"Invalid URI reference: {value!r}")
+    return value
+
+
+def _register(index, key, node):
+    if index.setdefault(key, node) is not node:
+        raise SchemaError(f"Ambiguous schema identifier: {key!r}")
+
+
+class Document:
+    """An index of one schema document. Resource names are never fetched."""
+
+    def __init__(self, validate_view):
+        self.resources = {}
+        self.anchors = {}
+        self.dynamic = False
+        self.validate_view = validate_view
+
+    def add(self, schema, cls, base):
+        pending = [(schema, cls, base, True)]
+        while pending:
+            root, dialect, inherited, active = pending.pop()
+            if isinstance(root, bool):
+                self.validate_view(dialect, root)
+                continue
+            boundaries, nested, nodes = {}, [], [(root, active)]
+            # Split at resource and dialect boundaries, retaining the parent's
+            # constraints on the container holding each nested schema.
+            for node, enabled in nodes:
+                # Legacy reference siblings can declare destinations, but
+                # their own references run only when explicitly targeted.
+                follow = enabled and not (dialect in LEGACY and "$ref" in node)
+                for child in children(node, dialect):
+                    target = dialect_of(child, dialect)
+                    identifier = "id" if target is Draft4Validator else "$id"
+                    if "$schema" in child or identifier in child:
+                        nested.append((child, target, follow))
+                        boundaries[id(child)] = {}
+                    else:
+                        nodes.append((child, follow))
+            self.validate_view(dialect, deepcopy(root, boundaries) if boundaries else root)
+            spec = _spec(dialect)
+            identifier = spec.create_resource(root).id()
+            raw_id = "id" if dialect is Draft4Validator else "$id"
+            if raw_id in root and not (dialect in LEGACY and "$ref" in root):
+                _uri(root[raw_id])
+            try:
+                current = urljoin(inherited, identifier) if identifier is not None else inherited
+            except ValueError as exc:
+                raise SchemaError("Invalid resource identifier") from exc
+            if identifier is not None or not self.resources:
+                _register(self.resources, current, root)
+            for node, enabled in nodes:
+                node.dialect, node.base = dialect, current
+                for keyword, _ in references(node, validate=enabled):
+                    self.dynamic |= keyword != "$ref"
+                for anchor in spec.create_resource(node).anchors():
+                    _register(self.anchors, (current, anchor.name), node)
+            pending.extend((child, target, current, follow) for child, target, follow in nested)
+
+
 def validate_resources(schema, cls, validate_view):
-    """Validate one resource at a time and index local IDs in their own scopes."""
-    pending = [(schema, cls, "")]
-    registry = Registry()
-    while pending:
-        root, dialect, base = pending.pop()
-        if isinstance(root, SchemaObject):
-            root.dialect = dialect
-        boundaries, children = {}, []
-        nodes = [root]
-        while nodes:
-            for child in _children(nodes.pop(), dialect):
-                # A pointer may enter a subschema without an ID of its own.
-                child.dialect = dialect_of(child, dialect)
-                identifier = "id" if child.dialect is Draft4Validator else "$id"
-                if "$schema" in child or identifier in child:
-                    children.append(child)
-                    boundaries[id(child)] = {}
-                else:
-                    nodes.append(child)
-        # A placeholder keeps the parent's constraints on the container intact.
-        validate_view(dialect, deepcopy(root, boundaries) if boundaries else root)
-        resource = _spec(dialect).create_resource(root)
-        if resource.id():
-            base = urljoin(base, resource.id())
-            registry = registry.with_resource(base, resource)
-        pending.extend((child, child.dialect, base) for child in children)
-    return registry
+    document = Document(validate_view)
+    # A path root normalizes relative identifiers even for an anonymous document.
+    document.add(schema, cls, "/")
+    return document
+
+
+def check_references(check, dialect):
+    """Resolve explicit destinations and check evaluation before any output call."""
+    check._resolver.check_references(check.schema, dialect)
 
 
 def local_schema(root, ref, *, with_root=False):
@@ -96,63 +146,10 @@ def local_schema(root, ref, *, with_root=False):
             target = target[key]
         else:
             raise ValueError("reference traverses a scalar")
-        # A pointer can cross an identified resource without sampling its root.
+        # Only indexed schemas change the base, never literal objects with a field named $id.
         if (with_root and isinstance(target, SchemaObject) and target.dialect is not None
                 and target.dialect.ID_OF(target)):
             root = target
     if not isinstance(target, (dict, bool)):
         raise ValueError("reference does not name a schema")
     return (target, root) if with_root else target
-
-
-def _resolve(resolver, ref):
-    # referencing accepts int("-1") and int("01") as array indices. Check
-    # the fragment against its own document with the sampler's strict rules.
-    try:
-        base, _, fragment = ref.partition("#")
-        if fragment.startswith("/"):
-            local_schema(resolver.lookup(base or "#").contents, "#" + fragment)
-        return resolver.lookup(ref)
-    except (Unresolvable, LookupError, ValueError, TypeError, AttributeError) as exc:
-        raise SchemaError(f"Unresolvable output $ref: {ref!r}") from exc
-
-
-def check_references(check, dialect):
-    """Resolve static output references without invoking a tool or fetching URLs."""
-    pending = [(check.schema, dialect, check._resolver)]
-    seen, aliases, extra = set(), {}, []
-    while pending:
-        node, cls, resolver = pending.pop()
-        if not isinstance(node, dict) or id(node) in seen:
-            continue
-        seen.add(id(node))
-        if "$ref" in node:
-            ref = node["$ref"]
-            resolved = _resolve(resolver, ref)
-            target = resolved.contents
-            if not isinstance(target, (dict, bool)):
-                raise SchemaError(f"Output $ref does not name a schema: {ref!r}")
-            target_cls = dialect_of(target, cls)
-            # A pointer can explicitly name a schema in an opaque extension.
-            if isinstance(target, SchemaObject) and target.dialect is None:
-                target.dialect = target_cls
-                extra.append(target)
-            aliases[id(node)] = id(target)
-            pending.append((target, target_cls, resolved.resolver))
-            if cls in LEGACY:
-                continue  # Draft 4–7 ignore sibling keywords on a reference.
-        for child in _children(node, cls):
-            target = dialect_of(child, cls)
-            scope = resolver.in_subresource(_spec(target).create_resource(child))
-            pending.append((child, target, scope))
-
-    # Only direct reference chains can loop without descending into data here.
-    # A child property referring back to its parent is a valid recursive schema.
-    for start in tuple(aliases):
-        path = set()
-        while start in aliases:
-            path.add(start)
-            start = aliases.pop(start)
-            if start in path:
-                raise SchemaError("Circular chain of output $ref values")
-    return extra
