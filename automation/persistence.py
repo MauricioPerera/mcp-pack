@@ -7,8 +7,10 @@ import tarfile
 
 if __package__:
     from . import generated
+    from .tool_schemas import schema_json
 else:
     import generated
+    from tool_schemas import schema_json
 
 
 def storage_variable(root, manifest, arch):
@@ -60,6 +62,25 @@ def mark(value, token):
     return token if value == "sample" else value
 
 
+def arguments_for(tool, args):
+    """Return the bounded, JSON-native message only when it satisfies the schema."""
+    native = generated.wire_arguments(args)
+    if native is None:
+        return None
+    check = generated.validator(tool["inputSchema"], exact=True)
+    return native if check.is_valid(generated.schema_numbers(native)) else None
+
+
+def checked_call(tool, args, invoke):
+    """Recheck the actual message after binding markers, labels and stored IDs."""
+    native = arguments_for(tool, args)
+    if native is None:
+        raise ValueError(f"Invalid persistence arguments for {tool['name']}")
+    reply = invoke(tool["name"], native)
+    generated.check_result(tool, reply)
+    return generated.schema_numbers(reply)
+
+
 def plan(tools, token):
     writer = None
     readers = []
@@ -69,8 +90,8 @@ def plan(tools, token):
         if not examples:
             continue
         args = examples[0]
-        marked = mark(args, token)
-        if not generated.validator(tool["inputSchema"]).is_valid(marked):
+        marked = arguments_for(tool, mark(args, token))
+        if marked is None:
             continue
         if hints.get("readOnlyHint") is True:
             # An invented record identifier cannot establish absence before creation.
@@ -107,16 +128,15 @@ class Probe:
         for tool, args in [writer, *readers]:
             current = live[tool["name"]]
             if (current.get("annotations") != tool.get("annotations")
-                    or not generated.validator(current["inputSchema"]).is_valid(args)):
+                    or arguments_for(current, args) is None):
                 raise ValueError("Persistence tool contract changed")
 
     def contains(self, pair, invoke):
         tool, args = pair
-        result = invoke(tool["name"], args)
-        generated.check_result(tool, result)
+        result = checked_call(tool, args, invoke)
         payload = result.get("structuredContent", result["content"])
         self.observed = payload
-        return self.token in json.dumps(payload)
+        return self.token in json.dumps(payload, default=str)
 
     def read_method(self):
         return "resources/read" if self.uri else self.reader[0]["name"]
@@ -132,7 +152,7 @@ class Probe:
         self.observed = []
         for text in texts:
             try:
-                self.observed.append(json.loads(text))
+                self.observed.append(generated.schema_numbers(schema_json(text)))
             except ValueError:
                 self.observed.append(text)
         return any(self.token in text for text in texts)
@@ -145,8 +165,7 @@ class Probe:
             raise ValueError("No unambiguous baseline for persistence")
         before = resources() if resources else set()
         tool, args = writer
-        reply = invoke(tool["name"], args)
-        generated.check_result(tool, reply)
+        reply = checked_call(tool, args, invoke)
         self.created = reply.get("structuredContent") or {}
         self.reader = next((pair for pair in available if self.contains(pair, invoke)), None)
         if not self.reader and resources:

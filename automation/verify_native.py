@@ -62,7 +62,8 @@ def session(proc, protocol, profile="generic", restart=False, expected=None, pro
 
     def request(seq, method, params, negative=False):
         send({"id": seq, "method": method, "params": params})
-        exact_call = method == "tools/call" and profile == "generated" and probe is None
+        exact_call = method == "tools/call" and (profile == "persistence" or
+                                                 (profile == "generated" and probe is None))
         decode = schema_json if method == "tools/list" or exact_call else json.loads
         for line in proc.stdout:
             reply = decode(line)
@@ -94,7 +95,7 @@ def session(proc, protocol, profile="generic", restart=False, expected=None, pro
                     if profile == "generated":
                         generated.check_schemas(page["tools"])
                     actual.update(definitions)
-                if probe is not None:  # Probes consume JSON-native tool definitions.
+                if probe is not None and profile != "persistence":  # Generic callbacks use native JSON.
                     return json.loads(line)["result"]
             return reply["result"]
         raise RuntimeError(f"Server exited during {method}")
@@ -187,8 +188,8 @@ def verify(root, arch, work, profile):
     start = monotonic()
     manifest = json.loads((root / "manifest.json").read_text())
     check_target(root, arch, manifest)
-    catalog = (root / "catalog.json").read_text()
-    expected = schemas(schema_json(catalog))
+    catalog = schema_json((root / "catalog.json").read_text())
+    expected = schemas(catalog)
     for name in ("sh", "uname", "dirname"):
         (work / name).symlink_to("/usr/bin/" + name)
     env = {"PATH": str(work), "HOME": str(work), "TMPDIR": str(work),
@@ -244,7 +245,7 @@ def verify(root, arch, work, profile):
         from . import persistence, records
     else:
         import persistence, records
-    probe = records.Records(json.loads(catalog))
+    probe = records.Records(catalog)
     if probe.plan:
         variable = persistence.storage_variable(root, manifest, arch)
         print("Persistence storage:", variable or "isolated HOME and working directory", flush=True)

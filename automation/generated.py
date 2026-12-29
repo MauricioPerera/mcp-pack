@@ -2,15 +2,15 @@
 import json
 import re
 from itertools import islice
-from urllib.parse import unquote
 
 from jsonschema import Draft202012Validator, SchemaError
-from jsonschema.validators import validator_for
 
 if __package__:
-    from .generated_numbers import sample_number, schema_numbers, validator, wire_arguments
+    from .generated_numbers import output_validator, sample_number, schema_numbers, validator, wire_arguments
+    from .generated_resources import dialect_of, local_schema
 else:
-    from generated_numbers import sample_number, schema_numbers, validator, wire_arguments
+    from generated_numbers import output_validator, sample_number, schema_numbers, validator, wire_arguments
+    from generated_resources import dialect_of, local_schema
 
 FORMATS = {"date": "2024-01-15", "time": "12:00:00Z", "date-time": "2024-01-15T12:00:00Z",
            "email": "test@example.invalid", "uri": "https://example.invalid/",
@@ -22,37 +22,12 @@ LIMIT = 32
 def check_schemas(tools):
     """Check the whole page even when a tool cannot be called safely."""
     for tool in tools:
-        for key in ("inputSchema", "outputSchema"):
+        for key, validate in (("inputSchema", validator), ("outputSchema", output_validator)):
             if key in tool:
                 try:
-                    validator(tool[key])
+                    validate(tool[key])
                 except SchemaError as exc:
                     raise ValueError(f"Invalid {key} for {tool['name']}: {exc.message}") from exc
-
-
-def _local_schema(root, ref):
-    """Follow a local JSON Pointer without interpreting object keys as indices."""
-    if not isinstance(ref, str) or not ref.startswith("#/"):
-        raise ValueError("unsupported reference")
-    target = root
-    for part in unquote(ref[2:], errors="strict").split("/"):
-        if re.search(r"~(?![01])", part):
-            raise ValueError("invalid JSON Pointer escape")
-        key = part.replace("~1", "/").replace("~0", "~")
-        if isinstance(target, list):
-            if len(key) > len(str(len(target))) or not re.fullmatch(r"0|[1-9][0-9]*", key):
-                raise ValueError("invalid JSON Pointer index")
-            index = int(key)
-            if index >= len(target):
-                raise ValueError("JSON Pointer index out of range")
-            target = target[index]
-        elif isinstance(target, dict):
-            target = target[key]
-        else:
-            raise ValueError("reference traverses a scalar")
-    if not isinstance(target, (dict, bool)):
-        raise ValueError("reference does not name a schema")
-    return target
 
 
 def sample(schema, root, name="", full=False, depth=0, budget=None):
@@ -65,8 +40,11 @@ def sample(schema, root, name="", full=False, depth=0, budget=None):
         raise ValueError("recursive or impossible schema")
     if schema is True:
         return "sample"
+    dialect = dialect_of(schema, dialect_of(root, Draft202012Validator))
+    if dialect.ID_OF(schema):
+        root = schema
     if "$ref" in schema:
-        target = _local_schema(root, schema["$ref"])
+        target, root = local_schema(root, schema["$ref"], with_root=True)
         return sample(target, root, name, full, depth + 1, budget)
     for key in ("const", "default"):
         if key in schema:
@@ -96,7 +74,6 @@ def sample(schema, root, name="", full=False, depth=0, budget=None):
         if isinstance(items, list):  # Draft 4 through 2019-09
             prefix, tail = items, schema.get("additionalItems", {})
         else:
-            dialect = validator_for(schema, default=validator_for(root, default=Draft202012Validator))
             prefix = schema.get("prefixItems", []) if dialect is Draft202012Validator else []
             tail = items
         return [sample(prefix[i] if i < len(prefix) else tail, root, name, full, depth + 1, budget)
@@ -112,7 +89,7 @@ def sample(schema, root, name="", full=False, depth=0, budget=None):
         **FORMATS, "time": "12:00", "timezone": "UTC", "zone": "UTC", "url": FORMATS["uri"]
     }.get(key, "sample")
     length = schema_numbers(schema.get("minLength", 0))
-    limit = schema_numbers(schema.get("maxLength", 256))
+    limit = schema_numbers(min(256, schema.get("maxLength", 256)))
     if type(length) is not int or type(limit) is not int or not 0 <= length <= 256:
         raise ValueError("string too long")
     return text.ljust(length, "x")[:limit]
@@ -129,6 +106,8 @@ def cases(tool):
         return [], "sensitive field"
     try:
         check = validator(tool["inputSchema"], exact=True)
+        if "outputSchema" in tool:
+            output_validator(tool["outputSchema"], exact=True)
     except ValueError as exc:
         return [], str(exc)
     found = []
@@ -138,7 +117,7 @@ def cases(tool):
             native = wire_arguments(args)
         except (KeyError, ValueError, OverflowError):
             continue
-        if isinstance(native, dict) and native not in found and check.is_valid(args):
+        if isinstance(native, dict) and native not in found and check.is_valid(schema_numbers(native)):
             found.append(native)
     return found, "no valid bounded example"
 

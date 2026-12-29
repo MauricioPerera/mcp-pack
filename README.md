@@ -160,15 +160,24 @@ En cada arquitectura, [el generador](automation/generated.py) usa el catálogo v
 
 Un esquema puede aceptar argumentos sin sentido para el dominio. Una llamada que los rechace requiere revisar el registro. Pasar la prueba confirma el contrato probado y no garantiza la exactitud de un cálculo, el comportamiento con credenciales reales ni las integraciones externas.
 
-El [validador numérico](automation/generated_numbers.py) conserva la precisión del catálogo y de las respuestas. Acepta recuentos enteros escritos como `2.0` y omite los ejemplos que perderían precisión al enviarlos. Un valor de `1` incumple un mínimo de `1.0000000000000001`.
+El [validador numérico](automation/generated_numbers.py) conserva la precisión del catálogo y de las respuestas. Acepta recuentos enteros escritos como `2.0` o `1e4096`, también dentro de las alternativas del metaesquema. Un valor de `1` incumple un mínimo de `1.0000000000000001` y es múltiplo de `1e-4097`. El generador omite los ejemplos que exceden su presupuesto de cálculo, superan los 4096 caracteres de argumentos JSON o perderían precisión al enviarlos.
 
-El verificador prepara `jsonschema==4.23.0` en su imagen de CI antes de aislar la red. Esta dependencia queda fuera de los paquetes de Dot. Para probar el generador localmente con esa dependencia disponible, ejecuta `python -m unittest test_generated test_generated_schema test_generated_numbers test_publication_numbers`.
+El [verificador de recursos](automation/generated_resources.py) comprueba por separado cada esquema integrado en el documento. Una tupla de Draft 7 puede convivir con un esquema de 2020-12. El dialecto del destino determina si se aplican restricciones junto a `$ref`. Al generar ejemplos, las tuplas heredan el dialecto de su recurso y los punteros locales se resuelven desde la raíz de ese recurso. El verificador conserva como datos los objetos de `const`, `enum`, `default` y `examples`.
+
+Antes de invocar herramientas, el perfil de publicación resuelve sin red las referencias estáticas `$ref` de `outputSchema`. Admite punteros, anclas y recursos incluidos en el documento. Si falta un destino, detiene la página sin enviar la escritura. Las sondas de persistencia aplican la misma comprobación al preparar las llamadas. Las respuestas se validan al recibirlas.
+
+El verificador prepara `jsonschema==4.23.0` en su imagen de CI antes de aislar la red. Esta dependencia queda fuera de los paquetes de Dot. Para comprobar el generador y la persistencia con esa versión instalada, ejecuta los dos comandos desde la raíz del repositorio.
+
+```sh
+python -m unittest test_generated test_generated_schema test_generated_numbers test_generated_dialects test_publication_numbers test_numeric_limits test_numeric_dialects test_schema_resources test_schema_counts test_schema_pointers test_output_references
+python -m unittest test_persistence test_records test_probe_schemas test_record_link_numbers test_persistence_dialects test_label_variants
+```
 
 #### Persistencia entre reinicios
 
 [El verificador de persistencia](automation/persistence.py) genera una prueba independiente del nombre del servidor. Usa la primera escritura que declare explícitamente `readOnlyHint: false`, `destructiveHint: false` y `openWorldHint: false` y admita una cadena de prueba aleatoria. Busca hasta seis consultas de lectura elegibles y da prioridad a las que necesitan menos argumentos. Vuelve a comprobar las anotaciones y los esquemas en cada sesión.
 
-Cada ejecutor, sin red y con datos desechables, arranca cuatro procesos sucesivos mediante `mcp serve`. Cada uno negocia MCP y enumera sus herramientas. Debe terminar con código cero antes del siguiente arranque.
+Cada ejecutor, sin red y con datos desechables, arranca cuatro procesos sucesivos mediante `mcp serve`. Cada uno negocia MCP y enumera sus herramientas. Debe terminar con código cero antes del siguiente arranque. La sonda conserva las restricciones numéricas originales, valida los argumentos después de insertar marcadores e identificadores y comprueba la respuesta de cada llamada. Si un identificador no se puede reenviar con precisión, la prueba falla antes de consultar otro registro.
 
 1. [El generador de registros](automation/records.py) crea tres registros con marcadores aleatorios distintos. Comprueba la ausencia de cada marcador antes de escribirlo, crea los vínculos compatibles y guarda huellas SHA-256 del contenido recuperado.
 2. Reinicia el servidor con los mismos datos, vuelve a leer los tres registros y comprueba los vínculos y las huellas.
@@ -184,7 +193,11 @@ La prueba selecciona una modalidad según los esquemas y las anotaciones del cat
 | `shared-labels` | A y B comparten una etiqueta, B y C otra. Comprueba la pertenencia exacta de cada registro. Este caso acredita agrupación, sin afirmar que existan enlaces directos. |
 | `unavailable` | Comprueba los registros e informa de cero vínculos verificables. |
 
-Los registros de Actions muestran `Records write`, `Records restart`, `Records control` y `Records recovery`. Las huellas se comparan completas y se muestran abreviadas. Las respuestas con valores cambiantes o esquemas ambiguos pueden requerir revisión.
+La agrupación requiere un array homogéneo de cadenas. En `anyOf` y `oneOf`, una misma variante de cadenas debe admitir las etiquetas de los tres registros y cada escritura debe cumplir el esquema completo. Si solo una alternativa como `true` permite las dos etiquetas del registro central, la sonda sigue comprobando la persistencia sin atribuir esa relación.
+
+En cada vínculo dirigido, la sonda compara los extremos y los atributos con los valores enviados por JSON. Un peso de `0.1` coincide con `1e-1`. Si el servidor devuelve `0.10000000000000001`, la sonda detecta el cambio, incluso dentro de un array.
+
+Los registros de Actions muestran `Records write`, `Records restart`, `Records control` y `Records recovery`. Las huellas se comparan completas y se muestran abreviadas. El número `1e4096` y su expansión entera producen la misma huella. Un cambio de valor o de tipo JSON, como pasar de `1` a `true`, sí altera la huella.
 
 Si la consulta solo devuelve metadatos, el verificador puede recuperar el texto por MCP. Solo sigue enlaces `resource_link` devueltos por la escritura y añadidos a `resources/list` en esa sesión. Exige encontrar el marcador en `resources/read` al escribir, al reiniciar y al recuperar el almacenamiento original. En el control negativo exige que el URI no aparezca en el catálogo vacío. El generador también reutiliza identificadores de salida con sufijos `Id` y `_id` en argumentos obligatorios del mismo nombre.
 
@@ -364,7 +377,7 @@ Cada comprobación que `build` o `verify` lanza mediante `probe` tiene un límit
 
 El cliente comprueba el plazo al leer de la tubería. Si una lectura incluye una notificación y la respuesta final completa, el tiempo que lleva procesar la notificación no invalida la respuesta. Cuando la respuesta llega y el servidor termina antes de los 60 segundos, se conserva el resultado, el código de salida o la señal original aunque el procesamiento local o la espera de tuberías heredadas se prolonguen más allá del plazo. Si falta una respuesta, queda otra página pendiente o el servidor sigue activo al agotarse el tiempo, la orden informa del vencimiento. El cliente espera a que termine el proceso principal antes de cerrar las tuberías. Así evita provocar una señal `SIGPIPE` si el servidor sigue enviando notificaciones.
 
-En `serve` y `accept`, los adaptadores conservan sus propios diagnósticos y códigos de salida. Si el proceso del adaptador termina por una señal, el lanzador conserva el código histórico 255 en Linux. El modo `serve` sin adaptador sigue ejecutando directamente el servidor.
+El constructor portátil `sh mcp-pack` y los adaptadores de `serve` y `accept` transmiten los flujos y el código de salida del proceso hijo sin duplicar sus diagnósticos. Si el hijo termina por una señal, el lanzador elimina los temporales y devuelve el código histórico 255 en Linux. Los errores de arranque, como una suma incorrecta del runtime, conservan su diagnóstico. El modo `serve` sin adaptador sigue ejecutando directamente el servidor.
 
 En las órdenes de una sola sesión, el cliente cierra la entrada del servidor tras recibir la respuesta y sigue leyendo su salida durante el cierre. Las notificaciones finales se descartan sin mezclarlas con el resultado. Si el servidor termina con código 17 después de responder, la orden devuelve 17 y descarta la respuesta. Si sigue activo un segundo después de cerrar la entrada, el cliente lo detiene e informa del fallo. Los errores de protocolo conservan su diagnóstico y una respuesta con `isError` conserva su contenido. Los [paquetes restaurados](MEMORY.md) pueden usar el cliente anterior.
 
