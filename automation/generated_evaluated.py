@@ -2,8 +2,10 @@
 import re
 
 if __package__:
+    from .generated_annotations import covers_items, prefix_size
     from .generated_resources import LEGACY, references
 else:
+    from generated_annotations import covers_items, prefix_size
     from generated_resources import LEGACY, references
 
 
@@ -62,14 +64,10 @@ def _locations(check, scope, schema, value, keyword, *, nested=False):
             for pattern in schema.get("patternProperties", {}):
                 yield from (name for name in value if re.search(pattern, name))
     else:
-        if "items" in schema:
-            items = schema["items"]
-            if not isinstance(items, list) or "additionalItems" in schema:
-                yield from range(len(value))
-                return
-            yield from range(len(items))
-        if "prefixItems" in active:
-            yield from range(len(schema.get("prefixItems", ())))
+        if covers_items(schema):
+            yield from range(len(value))
+            return
+        yield from range(prefix_size(schema))
         if "contains" in active and "contains" in schema:
             for index, item in enumerate(value):
                 if _matches(check, scope, schema["contains"], item):

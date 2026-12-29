@@ -7,46 +7,20 @@ from referencing.exceptions import Unresolvable
 if __package__:
     from .generated_numbers import output_validator, schema_numbers
     from .generated_resources import LEGACY, references
-    from .record_ids import is_identifier, wraps
-    from .tool_schemas import literal
+    from .record_ids import distinct_receipt, is_identifier, wraps
+    from .record_variants import VariantLimit, allows, positions, variants
 else:
     from generated_numbers import output_validator, schema_numbers
     from generated_resources import LEGACY, references
-    from record_ids import is_identifier, wraps
-    from tool_schemas import literal
-
-
-def _distinct(row, sent):
-    """A receipt must differ from every ID projection of a submitted item."""
-    if isinstance(sent, list):
-        return all(_distinct(row, item) for item in sent)
-    return (not isinstance(sent, dict) or not row.keys() <= sent.keys()
-            or any(literal(v) != literal(sent[k]) for k, v in row.items()))
-
-
-def _conjuncts(node, scope, seen):
-    """Follow constraints on the same row, keeping each property's own scope."""
-    if not isinstance(node, dict):
-        return
-    scope = scope.at(node)
-    state = id(node), scope.base, scope.callers
-    if state in seen:
-        return
-    seen.add(state)
-    for key, ref in references(node):
-        target = scope.lookup(ref, key)
-        yield from _conjuncts(target.contents, target.resolver, seen)
-        if node.dialect in LEGACY:
-            return
-    yield node, scope
-    for child in node.get("allOf", ()):
-        yield from _conjuncts(child, scope, seen)
+    from record_ids import distinct_receipt, is_identifier, wraps
+    from record_variants import VariantLimit, allows, positions, variants
 
 
 def _declarations(schema, sent, observed=None):
     """Pair each external declaration with any receipt at that exact path."""
     check = output_validator(schema, exact=True)
     seen = set()
+    budget = iter(range(512))
 
     def fits(value, rule, scope):
         try:
@@ -101,46 +75,46 @@ def _declarations(schema, sent, observed=None):
         return (accepts(original, fields[field])
                 and not any(possible_echo(v, rules, fields) for v in samples))
 
-    def visit(rules, value, field=None):
-        active = set()
-        parts = [part for node, scope in rules for part in _conjuncts(node, scope, active)]
-        state = frozenset(active), field, id(value)
-        if not parts or state in seen or any(node is False for node, _ in rules):
-            return
-        seen.add(state)
-        # Conjuncts can declare the same property at several levels. Carry
-        # all those constraints together when descending to the next row.
-        fields, items = {}, []
+    def declarations(parts, rules, value, field):
+        fields, required = {}, set()
         for part, local in parts:
+            required.update(part.get("required", ()))
             for name, child in part.get("properties", {}).items():
                 fields.setdefault(name, []).append((child, local))
-            if isinstance(part.get("items"), (dict, bool)):
-                items.append((part["items"], local))
         if external_row(field, value, rules, fields):
             yield fields.keys(), value
             for name, children in fields.items():
-                if name != field:
-                    nested = value.get(name) if isinstance(value, dict) else None
+                if name != field and (value is None or name in value):
+                    nested = value[name] if value is not None else None
                     yield from visit(children, nested, name if name in sent else None)
-        elif fields and all(is_identifier(k) and any(typed(*r) for r in children)
-                            for k, children in fields.items()):
-            # An open declaration can also describe an ID-only receipt.
-            original = sent[field]
-            if isinstance(value, dict) and value and value.keys() <= fields.keys():
-                if _distinct(value, original) and accepts(value, rules):
-                    yield fields.keys(), value
-            elif value is None:
-                samples = original if isinstance(original, list) else [original]
-                if not any(accepts(v, rules) for v in samples):
-                    yield fields.keys(), None
-        for part, local in parts:
-            for op in ("oneOf", "anyOf"):
-                for child in part.get(op, ()):
-                    if value is None or fits(value, child, local):
-                        yield from visit([(child, local)], value, field)
-        if items:
-            for item in value if isinstance(value, list) else [None]:
-                yield from visit(items, item, field)
+            return
+        # A typed ID can stand alone even if the schema allows extra metadata.
+        ids = {key for key, children in fields.items()
+               if is_identifier(key) and any(typed(*rule) for rule in children)}
+        if not ids or not required <= ids:
+            return
+        original = sent[field]
+        if value is None:
+            samples = original if isinstance(original, list) else [original]
+            if not any(accepts(v, rules) for v in samples):
+                yield ids, None
+        elif (field not in value and value.keys() <= fields.keys() and ids.intersection(value)
+              and distinct_receipt(value, original) and accepts(value, rules)):
+            yield ids, value
+
+    def visit(rules, value, field=None):
+        if observed is not None and value is None:
+            return
+        sample = sent[field] if field is not None else sent
+        for parts, active in variants(rules, value, fits, sample, budget):
+            state = active, field, id(value)
+            if state in seen:
+                continue
+            seen.add(state)
+            if allows(parts, "object") and (value is None or isinstance(value, dict)):
+                yield from declarations(parts, rules, value, field)
+            for children, item in positions(parts, value):
+                yield from visit(children, item, field)
 
     yield from visit([(check.schema, check._resolver)], observed)
 
@@ -160,7 +134,8 @@ def receipt_rows(writer, sent, data, identifiers):
             for name in sent.keys() & data.keys():
                 value = data[name]
                 for row in value if isinstance(value, list) else [value]:
-                    if isinstance(row, dict) and row and row.keys() <= identifiers and _distinct(row, sent[name]):
+                    if (isinstance(row, dict) and row and row.keys() <= identifiers
+                            and distinct_receipt(row, sent[name])):
                         yield row
         return
     seen = set()
@@ -178,7 +153,13 @@ def parent_field(writer, sent, *, observed=None):
         match = re.fullmatch(r"(parent|previous|predecessor)_?(.*id)", key, re.I)
         if match:
             if outputs is None:
-                outputs = list(output_fields(writer["outputSchema"], schema_numbers(sent), observed))
+                try:
+                    outputs = list(output_fields(writer["outputSchema"], schema_numbers(sent), observed))
+                except VariantLimit:
+                    # Never bind an ID from a partially examined set of variants.
+                    if observed is not None:
+                        raise
+                    return None
             for candidate in (match[2].lower(), "id"):
                 for out in outputs:
                     if out.lower() == candidate:

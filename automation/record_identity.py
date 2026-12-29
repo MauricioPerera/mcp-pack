@@ -31,11 +31,12 @@ def receipt_identity(item, sent, keys, available, owner):
     data = item.created
     identifiers = set(keys)
     declared = list(receipt_rows(item.plan[0][0], sent, data, identifiers))
-    confirmations = available + declared
+    # Undeclared metadata may repeat the same key. Other declared rows,
+    # including a second element at the same path, must still agree.
+    confirmations = declared or available
     if any(row is data for row in declared):
         return data, confirmations
-    candidates = declared or available
-    source = next((row for key in keys for row in candidates if key in row), {})
+    source = next((row for key in keys for row in confirmations if key in row), {})
     # A generic envelope can wrap a specific receipt. Keep the outer ID
     # if the marked row also uses that key.
     if not declared and isinstance(data, dict) and identifiers.intersection(data) == {"id"}:

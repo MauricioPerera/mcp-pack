@@ -1,14 +1,14 @@
-"""Follow the same-instance checks needed to collect evaluated locations."""
-from jsonschema import Draft201909Validator
-
+"""Follow evaluation and track whether a location can still be uncovered."""
 if __package__:
-    from .generated_conditions import requirement
+    from .generated_conditions import (ANY, MATCH_ALL, Condition, FieldSelector, Term, paths_of,
+                                       requirement, summarize)
     from .generated_guards import ANNOTATIONS, FIRST, combine, contains_outcome, guarded
-    from .generated_resources import LEGACY
+    from .generated_resources import LEGACY, references
 else:
-    from generated_conditions import requirement
+    from generated_conditions import (ANY, MATCH_ALL, Condition, FieldSelector, Term, paths_of,
+                                      requirement, summarize)
     from generated_guards import ANNOTATIONS, FIRST, combine, contains_outcome, guarded
-    from generated_resources import LEGACY
+    from generated_resources import LEGACY, references
 
 
 def covers_items(node):
@@ -16,28 +16,72 @@ def covers_items(node):
                                  or "additionalItems" in node))
 
 
-def annotations(node, resolver, kind, visit, descend):
-    """A completed collection succeeds even if some alternatives are invalid."""
-    def child(rule, mode=ANNOTATIONS):
-        return visit(rule, resolver.at(rule), kind, mode)
+def prefix_size(node):
+    if isinstance(node.get("items"), list):
+        return len(node["items"])
+    if "prefixItems" in node.dialect.VALIDATORS:
+        return len(node.get("prefixItems", ()))
+    return 0
 
-    covered = kind == "array" and covers_items(node)
-    if covered and node.dialect is not Draft201909Validator:
+
+def remaining_names(node):
+    return FieldSelector(names=frozenset(node.get("properties", ())),
+                         covered=frozenset(node.get("patternProperties", ())))
+
+
+def _partial(node, kind):
+    # Distinct partial annotations may jointly cover the container. Never
+    # infer that an uncovered location must exist from just one of them.
+    if kind == "array":
+        count = prefix_size(node)
+        if count:
+            return Condition(frozenset({Term(minimum=count + 1)}), ANY)
+    elif node.get("properties") or node.get("patternProperties"):
+        field = remaining_names(node)
+        if field.covered & MATCH_ALL:
+            return False
+        return Condition(frozenset({Term(needed=frozenset({field}))}), ANY)
+    return True
+
+
+def annotations(node, resolver, kind, visit, descend):
+    """A match here means a slot may remain, a miss that it may be covered."""
+    keyword = "unevaluatedItems" if kind == "array" else "unevaluatedProperties"
+
+    def nested(rule, scope):
+        if isinstance(rule, bool):
+            return True
+        if keyword in rule and keyword in rule.dialect.VALIDATORS:
+            return False
+        reached = visit(rule, scope, kind, ANNOTATIONS)
+        if rule.dialect in LEGACY and "$ref" in rule:
+            return reached
+        return combine((_partial(rule, kind), reached), exhaustive=True)
+
+    def child(rule, mode=ANNOTATIONS):
+        scope = resolver.at(rule)
+        return nested(rule, scope) if mode == ANNOTATIONS else visit(rule, scope, kind, mode)
+
+    if node.dialect in LEGACY and "$ref" in node:
+        yield nested(*resolver.lookup(node["$ref"]))
         return
-    # Draft 2019-09 follows references before checking item coverage.
-    for key in ("$ref", "$dynamicRef", "$recursiveRef"):
-        if key in node and key in node.dialect.VALIDATORS:
-            target = resolver.lookup(node[key], key)
-            yield visit(target.contents, target.resolver, kind, ANNOTATIONS)
-    if covered or (node.dialect in LEGACY and "$ref" in node):
+    if kind == "array" and covers_items(node):
+        yield False
         return
+    if kind == "object" and "additionalProperties" in node:
+        yield False
+    for key, ref in references(node):
+        yield nested(*resolver.lookup(ref, key))
     for key, rule in node.items():
         if key not in node.dialect.VALIDATORS:
             continue
         if key == "contains" and kind == "array":
             # Collecting indices tests each item before later keywords can
             # fail. A miss contributes no index and does not end collection.
-            yield contains_outcome(descend(rule, resolver, None, FIRST), 0, None)
+            value = descend(rule, resolver, None, FIRST)
+            yield contains_outcome(value, 0, None)
+            paths = paths_of(value)
+            yield summarize(paths.no, paths.yes)
         elif key in ("allOf", "anyOf", "oneOf"):
             for branch in rule:
                 # Collection rechecks every alternative in first-error mode.
@@ -47,6 +91,6 @@ def annotations(node, resolver, kind, visit, descend):
                 yield guarded(requirement([name]), lambda: child(sub))
         elif key == "if":
             def matched():
-                return combine(child(sub) for sub in (rule, node.get("then", True)))
+                return combine((child(sub) for sub in (rule, node.get("then", True))), exhaustive=True)
 
             yield guarded(child(rule, FIRST), matched, lambda: child(node.get("else", True)))

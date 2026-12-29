@@ -8,10 +8,12 @@ from referencing.jsonschema import lookup_recursive_ref, specification_with
 
 if __package__:
     from . import generated
+    from .generated_evaluated import _locations
     from .generated_resources import LEGACY
     from .persistence import arguments_for
 else:
     import generated
+    from generated_evaluated import _locations
     from generated_resources import LEGACY
     from persistence import arguments_for
 
@@ -21,18 +23,22 @@ _UNUSABLE = (Unresolvable, SchemaError, UnknownType, re.error, RecursionError,
              LookupError, TypeError, ValueError, AttributeError, ArithmeticError)
 
 
-def _proofs(check, field, sample):
-    """Return paths proving string items. None means no usable, tuple-free path."""
+def _uniform(check, field, samples):
+    """Evaluate each alternative against the entire group before accepting it.
+
+    None rules out a path. False permits it without proving string items.
+    True proves the item type for all values that reached this rule.
+    """
     budget = 512
 
-    def visit(rule, scope, dialect, value, level=0, path=()):
+    def visit(rule, scope, dialect, values, level=0, depth=0):
         nonlocal budget
         budget -= 1
-        if budget < 0 or len(path) > 48 or rule is False:
+        if budget < 0 or depth > 48 or rule is False or not values:
             return None
         if rule is True:
-            return set()
-        if next(check.descend(value, rule, resolver=scope), None) is not None:
+            return False
+        if any(next(check.descend(v, rule, resolver=scope), None) is not None for v in values):
             return None
 
         def enter(node):
@@ -40,8 +46,15 @@ def _proofs(check, field, sample):
             resource = specification_with(cls.META_SCHEMA["$schema"]).create_resource(node)
             return scope.in_subresource(resource), cls
 
-        def child(node, step, instance=value, depth=level):
-            return visit(node, *enter(node), instance, depth, path + (step,))
+        def child(node, instances=values, at=level):
+            return visit(node, *enter(node), instances, at, depth + 1)
+
+        def selected(node, subset, at=level):
+            # A conditional rule may veto a tuple for just one record.
+            # It can supply the common item type only if all records used it.
+            if subset:
+                result = child(node, subset, at)
+                required.append(result if len(subset) == len(values) or result is None else False)
 
         required = []
         for keyword in ("$ref", "$dynamicRef", "$recursiveRef"):
@@ -60,65 +73,76 @@ def _proofs(check, field, sample):
             else:
                 target = scope.lookup(ref)
             cls = generated.dialect_of(target.contents, dialect)
-            evidence = visit(target.contents, target.resolver, cls, value, level, path + (keyword,))
+            evidence = visit(target.contents, target.resolver, cls, values, level, depth + 1)
             if dialect in LEGACY:
                 return evidence
             required.append(evidence)
 
         if level == 0:
+            groups = [v[field] for v in values]
             covered = field in rule.get("properties", {})
             if covered:
-                required.append(child(rule["properties"][field], field, value[field], 1))
+                required.append(child(rule["properties"][field], groups, 1))
             for pattern, node in rule.get("patternProperties", {}).items():
                 if re.search(pattern, field):
                     covered = True
-                    required.append(child(node, ("pattern", pattern), value[field], 1))
+                    required.append(child(node, groups, 1))
             if not covered and "additionalProperties" in rule:
-                required.append(child(rule["additionalProperties"], "additionalProperties", value[field], 1))
+                required.append(child(rule["additionalProperties"], groups, 1))
+            # Only successful applicators at this schema location can cover
+            # the field before unevaluatedProperties runs.
+            extra = "unevaluatedProperties"
+            if extra in dialect.VALIDATORS and extra in rule:
+                selected(rule[extra], [v[field] for v in values
+                                       if field not in _locations(check, scope, rule, v, extra)], 1)
             for op in ("dependencies", "dependentSchemas"):
                 if op not in dialect.VALIDATORS:
                     continue
                 for key, node in rule.get(op, {}).items():
-                    if key in value and not isinstance(node, list):
-                        required.append(child(node, (op, key)))
+                    if not isinstance(node, list):
+                        selected(node, [v for v in values if key in v])
         elif level == 1:
             if ("prefixItems" in dialect.VALIDATORS and "prefixItems" in rule
                     or isinstance(rule.get("items"), list)):
                 return None
             if "items" in rule:
-                elements = [child(rule["items"], "items", label, 2) for label in value]
-                if not elements or None in elements:
-                    return None
-                required.append(set.intersection(*elements))
+                required.append(child(rule["items"], [label for group in values for label in group], 2))
         elif level == 2 and rule.get("type") in ("string", ["string"]):
-            required.append({path})
+            required.append(True)
 
         if "if" in dialect.VALIDATORS and "if" in rule:
             condition_scope, _ = enter(rule["if"])
-            condition = next(check.descend(value, rule["if"], resolver=condition_scope), None) is None
-            arm = "then" if condition else "else"
-            if arm in rule:
-                required.append(child(rule[arm], arm))
-        for index, node in enumerate(rule.get("allOf", ())):
-            required.append(child(node, ("allOf", index)))
+            arms = {"then": [], "else": []}
+            for value in values:
+                matches = next(check.descend(value, rule["if"], resolver=condition_scope), None) is None
+                arms["then" if matches else "else"].append(value)
+            for arm, subset in arms.items():
+                if arm in rule:
+                    selected(rule[arm], subset)
+        for node in rule.get("allOf", ()):
+            required.append(child(node))
         for op in ("anyOf", "oneOf"):
             if op not in rule:
                 continue
-            options = []
-            for index, node in enumerate(rule[op]):
+            option = None
+            for node in rule[op]:
                 try:
-                    result = child(node, (op, index))
+                    result = child(node)
                 except _UNUSABLE:
                     continue
                 if result is not None:
-                    options.append(result)
-            if not options:
+                    option = result
+                    # The complete schema, including oneOf uniqueness, was
+                    # validated above. Reserve work for other required rules.
+                    if result:
+                        break
+            if option is None:
                 return None
-            required.append(set().union(*options))
-        return None if None in required else set().union(*required)
+            required.append(option)
+        return None if None in required else any(required)
 
     dialect = generated.dialect_of(check.schema, Draft202012Validator)
-    return visit(check.schema, check._resolver, dialect, sample)
+    return visit(check.schema, check._resolver, dialect, samples)
 
 
 def tag_field(writer, examples):
@@ -129,20 +153,9 @@ def tag_field(writer, examples):
     if any(op in schema for op in ("$ref", "if", "allOf", "anyOf", "oneOf", "dependencies", "dependentSchemas")):
         keys.update(dict.fromkeys(names))
     for key in keys:
-        common = None
-        for args, group in examples:
-            try:
-                sample = arguments_for(writer, {**args, key: group})
-                if sample is None:
-                    break
-                evidence = _proofs(check, key, generated.schema_numbers(sample))
-            except _UNUSABLE:
-                break
-            if not evidence:
-                break
-            common = evidence if common is None else common & evidence
-            if not common:
-                break
-        else:
-            if common:
+        try:
+            samples = [arguments_for(writer, {**args, key: group}) for args, group in examples]
+            if None not in samples and _uniform(check, key, generated.schema_numbers(samples)):
                 return key
+        except _UNUSABLE:
+            continue

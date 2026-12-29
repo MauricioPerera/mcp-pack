@@ -1,5 +1,4 @@
 """Bounded deterministic MCP examples. Only the offline verifier imports jsonschema."""
-import json
 import re
 from itertools import islice
 
@@ -9,11 +8,15 @@ from referencing.exceptions import Unresolvable
 if __package__:
     from .generated_numbers import output_validator, sample_number, schema_numbers, validator, wire_arguments
     from .generated_resources import dialect_of, local_schema
+    from .mcp_results import check_content
     from .record_ids import is_identifier, returned_ids
+    from .record_lookups import bindings_for, call_schema, is_lookup, required_fields
 else:
     from generated_numbers import output_validator, sample_number, schema_numbers, validator, wire_arguments
     from generated_resources import dialect_of, local_schema
+    from mcp_results import check_content
     from record_ids import is_identifier, returned_ids
+    from record_lookups import bindings_for, call_schema, is_lookup, required_fields
 
 FORMATS = {"date": "2024-01-15", "time": "12:00:00Z", "date-time": "2024-01-15T12:00:00Z",
            "email": "test@example.invalid", "uri": "https://example.invalid/",
@@ -103,46 +106,49 @@ def sample(schema, root, name="", full=False, depth=0, budget=None):
     return text.ljust(length, "x")[:limit]
 
 
-def cases(tool):
-    hints = tool.get("annotations") or {}
-    if (hints.get("destructiveHint") is True or hints.get("openWorldHint") is True or
-            not (hints.get("readOnlyHint") is True or
-                 (hints.get("destructiveHint") is False and hints.get("openWorldHint") is False))):
-        return [], "unsafe or unspecified effects"
-    encoded = json.dumps(schema_numbers(tool["inputSchema"]), default=str)
-    if re.search(r'(?i)"(?:password|secret|token|api[_-]?key|authorization)"\s*:', encoded):
-        return [], "sensitive field"
+# Only sampled candidates can be skipped. Catalog validation and replies remain strict.
+_SAMPLE_ERRORS = (LookupError, ValueError, TypeError, ArithmeticError, RecursionError,
+                  SchemaError, Unresolvable)
+
+
+def _candidate(check, args):
     try:
-        check = validator(tool["inputSchema"], exact=True)
-        if "outputSchema" in tool:
-            output_validator(tool["outputSchema"], exact=True)
-    except ValueError as exc:
-        return [], str(exc)
+        native = wire_arguments(args)
+        if isinstance(native, dict) and check.is_valid(schema_numbers(native)):
+            return native
+    except _SAMPLE_ERRORS:
+        return None
+
+
+def cases(tool, *, identifiers=None):
+    check, reason = call_schema(tool)
+    if check is None:
+        return [], reason
+    bindings = bindings_for(tool, identifiers)
+    if bindings and (bound := _candidate(check, bindings)) is not None:
+        return [bound], ""
+
     found = []
-    for full in ((False, True) if hints.get('readOnlyHint') is True else (False,)):
+    read = (tool.get("annotations") or {}).get("readOnlyHint") is True
+    for full in ((False, True) if read else (False,)):
         try:
             args = sample(check.schema, check.schema, full=full)
-            native = wire_arguments(args)
-        except (KeyError, ValueError, OverflowError):
+        except _SAMPLE_ERRORS:
             continue
-        if isinstance(native, dict) and native not in found and check.is_valid(schema_numbers(native)):
+        if bindings and isinstance(args, dict):
+            bound = _candidate(check, {**args, **bindings})
+            if bound is not None:
+                return [bound], ""
+        native = _candidate(check, args)
+        if native is not None and native not in found:
             found.append(native)
     return found, "no valid bounded example"
 
 
-def check_result(tool, reply):
-    if reply.get("isError", False) is not False:
-        raise ValueError("tools/call returned isError")
-    blocks = reply.get("content")
-    if not isinstance(blocks, list):
-        raise ValueError("expected MCP content array")
-    for block in blocks:
-        if not isinstance(block, dict) or not isinstance(block.get("type"), str):
-            raise ValueError("invalid content block")
-        if block["type"] == "text" and not isinstance(block.get("text"), str):
-            raise ValueError("invalid text")
+def check_result(tool, reply, *, require_link_name=True):
+    check_content(reply, require_link_name=require_link_name)
     if "outputSchema" in tool:
-        if not isinstance(reply.get("structuredContent"), dict):
+        if "structuredContent" not in reply:
             raise ValueError("missing structuredContent")
         check = output_validator(tool["outputSchema"], exact=True)
         try:
@@ -152,39 +158,18 @@ def check_result(tool, reply):
             raise ValueError("outputSchema mismatch: reference could not be evaluated") from exc
         if not valid:
             raise ValueError("outputSchema mismatch")
-    elif not blocks and "structuredContent" not in reply:
-        raise ValueError("empty response")
 
 
 def exercise(tools, invoke):
     count = covered = 0
     # Defer record lookups until a writer can supply an ID, preserving other order.
-    def lookup(tool):
-        return ((tool.get("annotations") or {}).get("readOnlyHint") is True and
-                any(is_identifier(k) for k in tool["inputSchema"].get("required", [])))
-
     identifiers = {}
-    for tool in sorted(tools, key=lookup):
+    for tool in sorted(tools, key=is_lookup):
         name = tool["name"]
         if count >= LIMIT:
             print("SKIP", repr(name), "case limit")
             continue
-        examples, reason = cases(tool)
-        if examples and identifiers:
-            required = tool["inputSchema"].get("required", [])
-            bindings = {k: identifiers[k] for k in required if k in identifiers}
-            keys = [k for k in required if is_identifier(k)]
-            if lookup(tool) and len(keys) == 1 and "id" in identifiers:
-                bindings.setdefault(keys[0], identifiers["id"])
-            if bindings:
-                bound = {**examples[0], **bindings}
-                try:
-                    encoded = wire_arguments(bound)
-                except (ValueError, OverflowError):
-                    encoded = None
-                if (encoded is not None and
-                        validator(tool["inputSchema"], exact=True).is_valid(schema_numbers(bound))):
-                    examples = [bound]
+        examples, reason = cases(tool, identifiers=identifiers)
         if not examples:
             print("SKIP", repr(name), reason)
             continue

@@ -1,17 +1,29 @@
 """Compose JSON Schema predicates in the validator's evaluation order."""
 if __package__:
-    from .generated_conditions import (ANY, EMPTY, Condition, Term, cardinality, intersect,
-                                       paths_of, predicate, reachable, requirement, summarize, union)
+    from .generated_conditions import (ANY, EMPTY, KINDS, MATCH_ALL, Condition, FieldSelector,
+                                       Term, cardinality, intersect, paths_of, predicate, reachable,
+                                       requirement, summarize, union)
 else:
-    from generated_conditions import (ANY, EMPTY, Condition, Term, cardinality, intersect,
-                                      paths_of, predicate, reachable, requirement, summarize, union)
+    from generated_conditions import (ANY, EMPTY, KINDS, MATCH_ALL, Condition, FieldSelector,
+                                      Term, cardinality, intersect, paths_of, predicate, reachable,
+                                      requirement, summarize, union)
 
 
 FIRST, ALL_ERRORS, ANNOTATIONS = "first", "all", "annotations"
 
 
-def child_outcome(value, index):
+def child_outcome(value, index, field=None):
     """Keys inside a property value do not constrain the parent object."""
+    if field is not None:
+        # Keep type information on the named field only. A provisional loop
+        # across data must stay possible until the child is checked in isolation.
+        def possible(side):
+            kinds = frozenset(k for k, p in value.items() if p.loop or getattr(p, side))
+            if not kinds or kinds == KINDS:
+                return ANY if kinds else EMPTY
+            return frozenset({Term(fields=frozenset({(field, kinds)}))})
+
+        return Condition(possible("yes"), possible("no"), children=((index, ANY),))
     p = paths_of(value)
     result = summarize(p.yes, p.no, p.loop)
     valid = paths_of(result if isinstance(result, bool) else None)
@@ -34,15 +46,19 @@ def contains_outcome(value, minimum, maximum):
     return summarize(yes, no, children=reachable((frozenset({Term(minimum=1)}), child)))
 
 
-def member_outcome(value, *, field=None, position=1, partial=False):
+def member_outcome(value, *, field=None, position=1):
     """A property or item can only be checked if the container is large enough."""
+    if field is not None and field.covered & MATCH_ALL:
+        return True
     paths = paths_of(value)
     selectors = frozenset({field}) if field is not None else EMPTY
     active = frozenset({Term(minimum=position, needed=selectors)})
     yes = ANY
-    if selectors and not paths.yes and not partial:
-        # Other applicators may have already evaluated an unevaluated* slot.
-        yes = frozenset({Term(blocked=selectors)})
+    if not paths.yes:
+        if field is None or field == FieldSelector() or field.pattern in MATCH_ALL:
+            yes = frozenset({Term(maximum=position - 1)})
+        else:
+            yes = frozenset({Term(blocked=selectors)})
     return summarize(yes, active if paths.no else EMPTY, children=reachable((active, paths)))
 
 

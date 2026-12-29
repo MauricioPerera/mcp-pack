@@ -11,11 +11,12 @@ import tarfile
 import tempfile
 
 if __package__:
-    from . import dot_cases
+    from . import dot_cases, mcp_results
     from .tool_schemas import schema_json, schemas
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import dot_cases
+    import mcp_results
     from tool_schemas import schema_json, schemas
 
 TARGETS = {"amd64": ("x86_64", 62), "arm64": ("aarch64", 183)}
@@ -62,28 +63,20 @@ def session(proc, protocol, profile="generic", restart=False, expected=None, pro
 
     def request(seq, method, params, negative=False):
         send({"id": seq, "method": method, "params": params})
-        exact_call = method == "tools/call" and (profile == "persistence" or
-                                                 (profile == "generated" and probe is None))
-        decode = schema_json if method == "tools/list" or exact_call else json.loads
         for line in proc.stdout:
-            reply = decode(line)
-            if reply.get("jsonrpc") != "2.0":
-                raise ValueError("Invalid JSON-RPC version")
+            reply = mcp_results.message(schema_json(line))
             if "method" in reply:
                 if "id" not in reply:
                     continue
                 if reply["method"] == "ping":
-                    send({"id": json.loads(line)["id"], "result": {}})
+                    print(mcp_results.pong(reply["id"]), file=proc.stdin, flush=True)
                     continue
                 raise ValueError("Unsupported server request")
-            if negative and reply.get("id") == seq and "error" in reply:
-                if reply["error"].get("code") not in (-32601, -32602):
-                    raise ValueError("Unexpected unknown-tool error")
-                return {"isError": True}
-            if reply.get("id") != seq or "error" in reply:
-                raise ValueError(f"Unexpected response to {method}")
+            result = mcp_results.response(reply, seq, method, negative)
+            if method == "tools/call" and profile == "persistence":
+                mcp_results.check_content(result)
             if method == "tools/list":
-                page = reply.get("result")
+                page = result
                 if not isinstance(page, dict) or not isinstance(page.get("tools"), list):
                     raise ValueError("Expected a tools array in every tools/list page")
                 if "nextCursor" in page and not isinstance(page["nextCursor"], str):
@@ -95,9 +88,10 @@ def session(proc, protocol, profile="generic", restart=False, expected=None, pro
                     if profile == "generated":
                         generated.check_schemas(page["tools"])
                     actual.update(definitions)
-                if probe is not None and profile != "persistence":  # Generic callbacks use native JSON.
-                    return json.loads(line)["result"]
-            return reply["result"]
+            # Generic callbacks use native JSON only after the exact ID check.
+            if probe is not None and profile != "persistence" and method in ("tools/list", "tools/call"):
+                return json.loads(line)["result"]
+            return result
         raise RuntimeError(f"Server exited during {method}")
 
     hello = request(1, "initialize", {"protocolVersion": protocol, "capabilities": {},
