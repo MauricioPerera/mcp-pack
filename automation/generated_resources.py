@@ -57,19 +57,46 @@ def _uri(value):
     return value
 
 
-def _register(index, key, node):
-    if index.setdefault(key, node) is not node:
-        raise SchemaError(f"Ambiguous schema identifier: {key!r}")
-
-
 class Document:
     """An index of one schema document. Resource names are never fetched."""
 
     def __init__(self, validate_view):
+        self.validate_view = validate_view
+        self.nodes = []
         self.resources = {}
         self.anchors = {}
         self.dynamic = False
-        self.validate_view = validate_view
+        self.duplicate = None
+
+    def _register(self, index, key, node):
+        if index.setdefault(key, node) is not node:
+            self.duplicate = key
+
+    def check_unique(self):
+        if self.duplicate is not None:
+            raise SchemaError(f"Ambiguous schema identifier: {self.duplicate!r}")
+
+    def reindex(self, schema, cls, explicit):
+        """An explicit ancestor can change the scope of an earlier target."""
+        for node in self.nodes:
+            node.dialect = node.base = None
+        self.nodes.clear()
+        self.resources.clear()
+        self.anchors.clear()
+        self.dynamic = False
+        self.duplicate = None
+        self.add(schema, cls, "/")
+        pending = [(schema, schema)]
+        while pending:
+            node, owner = pending.pop()
+            if isinstance(node, SchemaObject):
+                if node.dialect is None and id(node) in explicit:
+                    self.add(node, dialect_of(node, owner.dialect), owner.base)
+                if node.dialect is not None:
+                    owner = node
+                pending.extend((child, owner) for child in node.values())
+            elif isinstance(node, list):
+                pending.extend((child, owner) for child in node)
 
     def add(self, schema, cls, base):
         pending = [(schema, cls, base, True)]
@@ -95,22 +122,23 @@ class Document:
                         nodes.append((child, follow))
             self.validate_view(dialect, deepcopy(root, boundaries) if boundaries else root)
             spec = _spec(dialect)
-            identifier = spec.create_resource(root).id()
             raw_id = "id" if dialect is Draft4Validator else "$id"
             if raw_id in root and not (dialect in LEGACY and "$ref" in root):
                 _uri(root[raw_id])
             try:
+                identifier = spec.create_resource(root).id()
                 current = urljoin(inherited, identifier) if identifier is not None else inherited
-            except ValueError as exc:
+            except (AttributeError, TypeError, ValueError) as exc:
                 raise SchemaError("Invalid resource identifier") from exc
             if identifier is not None or not self.resources:
-                _register(self.resources, current, root)
+                self._register(self.resources, current, root)
             for node, enabled in nodes:
+                self.nodes.append(node)
                 node.dialect, node.base = dialect, current
                 for keyword, _ in references(node, validate=enabled):
                     self.dynamic |= keyword != "$ref"
                 for anchor in spec.create_resource(node).anchors():
-                    _register(self.anchors, (current, anchor.name), node)
+                    self._register(self.anchors, (current, anchor.name), node)
             pending.extend((child, target, current, follow) for child, target, follow in nested)
 
 
@@ -118,6 +146,7 @@ def validate_resources(schema, cls, validate_view):
     document = Document(validate_view)
     # A path root normalizes relative identifiers even for an anonymous document.
     document.add(schema, cls, "/")
+    document.check_unique()
     return document
 
 
@@ -130,6 +159,7 @@ def local_schema(root, ref, *, with_root=False):
     """Follow a JSON Pointer, optionally retaining the resource for the next lookup."""
     if not isinstance(ref, str) or not ref.startswith("#/"):
         raise ValueError("unsupported reference")
+    _uri(ref)
     target = root
     for part in unquote(ref[2:], errors="strict").split("/"):
         if re.search(r"~(?![01])", part):

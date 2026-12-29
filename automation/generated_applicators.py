@@ -1,171 +1,161 @@
-"""Detect inevitable reference cycles on one instance before the first write."""
+"""Static outcomes for JSON Schema applicators in the offline output verifier."""
 from jsonschema import SchemaError
 
 if __package__:
-    from .generated_resources import LEGACY, references
+    from .generated_guards import (ALL_ERRORS, ANNOTATIONS, CYCLE, FIRST, alternatives,
+                                   combine, conditional, dependency, negate,
+                                   no_safe_match, requirement, simple)
+    from .generated_resources import LEGACY, children
 else:
-    from generated_resources import LEGACY, references
+    from generated_guards import (ALL_ERRORS, ANNOTATIONS, CYCLE, FIRST, alternatives,
+                                  combine, conditional, dependency, negate,
+                                  no_safe_match, requirement, simple)
+    from generated_resources import LEGACY, children
 
 
-# The result of a guard can be constant, data-dependent, or non-terminating.
-UNKNOWN, CYCLE = object(), object()
-OBJECT = {"required", "properties", "patternProperties", "additionalProperties", "propertyNames",
-          "minProperties", "maxProperties", "dependencies", "dependentSchemas", "dependentRequired",
-          "unevaluatedProperties"}
-ARRAY = {"items", "prefixItems", "minItems", "maxItems", "uniqueItems", "contains", "additionalItems",
-         "unevaluatedItems"}
-SCALAR = {"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
-          "minLength", "maxLength", "pattern", "format"}
+OBJECT = {"properties", "patternProperties", "additionalProperties", "propertyNames",
+          "dependentRequired", "dependentSchemas", "dependencies", "unevaluatedProperties",
+          "minProperties", "maxProperties", "required"}
+ARRAY = {"items", "additionalItems", "prefixItems", "contains", "uniqueItems",
+         "minItems", "maxItems", "unevaluatedItems"}
+NUMBER = {"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"}
+STRING = {"format", "minLength", "maxLength", "pattern"}
 
 
-def _assertions(node, kind):
-    """Only infer a constant where all applicable assertions are understood."""
-    if "type" in node:
-        types = node["type"]
-        if kind is None:
-            return UNKNOWN
-        if kind not in ([types] if isinstance(types, str) else types):
-            return False
-    for key, value in node.items():
+def _active(key, kind):
+    if not kind:
+        return True
+    if key in OBJECT:
+        return kind == "object"
+    if key in ARRAY:
+        return kind == "array"
+    if key in NUMBER:
+        return kind in ("number", "integer")
+    return key not in STRING or kind == "string"
+
+
+def _target(key, rule, resolver):
+    return resolver.lookup(rule, key)
+
+
+def annotations(node, resolver, kind, visit):
+    """Find evaluated locations only if validation reaches unevaluated*.
+
+    jsonschema tests each alternative for validity before collecting from
+    that alternative. A failing allOf can stop before any collection at all.
+    """
+    def child(rule, mode=ANNOTATIONS):
+        return visit(rule, resolver.at(rule), kind, mode)
+
+    for key, rule in node.items():
         if key not in node.dialect.VALIDATORS:
             continue
-        if key in ("const", "enum"):
-            return UNKNOWN
-        if key in OBJECT and kind in (None, "object"):
-            if key in ("required", "dependentRequired", "dependencies", "minProperties") and not value:
-                continue
-            if key in ("properties", "patternProperties", "dependentSchemas") and all(
-                    rule is True or rule == {} for rule in value.values()):
-                continue
-            if key in ("additionalProperties", "unevaluatedProperties", "propertyNames") and value is True:
-                continue
-            return UNKNOWN
-        if key in ARRAY and kind in (None, "array"):
-            if key in ("minItems", "uniqueItems") and not value:
-                continue
-            return UNKNOWN
-        if key in SCALAR and kind not in ("object", "array"):
-            return UNKNOWN
-    return True
+        if key in ("$ref", "$dynamicRef", "$recursiveRef"):
+            target = _target(key, rule, resolver)
+            if visit(target.contents, target.resolver, kind, ANNOTATIONS) is CYCLE:
+                return CYCLE
+        elif key in ("allOf", "anyOf", "oneOf"):
+            for branch in rule:
+                valid = child(branch, FIRST)
+                if valid is CYCLE or (valid is not False and child(branch) is CYCLE):
+                    return CYCLE
+        elif key == "if":
+            valid = child(rule, FIRST)
+            if (valid is True and child(rule) is CYCLE
+                    or conditional(node, valid, child) is CYCLE):
+                return CYCLE
+    return None
 
 
-def _conjunction(results):
-    if CYCLE in results:
-        return CYCLE
-    if False in results:
-        return False
-    return UNKNOWN if UNKNOWN in results else True
+def outcomes(node, resolver, kind, mode, visit, descend):
+    """Follow the active dialect and keep data descent separate from same-instance calls."""
+    def child(rule, how=mode):
+        return visit(rule, resolver.at(rule), kind, how)
 
-
-def _alternatives(op, branches, evaluate, collect):
-    results = []
-    for branch in branches:
-        result = evaluate(branch)
-        if result is CYCLE:
-            # A preceding data-dependent match can short-circuit anyOf.
-            if op == "anyOf" and not collect and UNKNOWN in results:
-                return UNKNOWN
-            return CYCLE
-        results.append(result)
-        if op == "anyOf" and result is True and not collect:
-            return True
-        if op == "allOf" and result is False and not collect:
-            return False
-    if op == "allOf":
-        return _conjunction(results)
-    if op == "anyOf":
-        if True in results:
-            return True
-        return UNKNOWN if UNKNOWN in results else False
-    if results.count(True) > 1:
-        return False
-    return UNKNOWN if UNKNOWN in results else results.count(True) == 1
-
-
-def _descendants(node, kind):
-    """A property or item starts a fresh cycle check on a different value."""
-    for key in ("properties", "patternProperties", "items", "prefixItems", "additionalItems",
-                "additionalProperties", "propertyNames", "contains", "unevaluatedProperties", "unevaluatedItems"):
-        if key not in node or key not in node.dialect.VALIDATORS:
+    for key, rule in node.items():
+        if key not in node.dialect.VALIDATORS:
             continue
-        if kind is not None and kind != ("object" if key in OBJECT else "array"):
+        if key != "$ref" and "$ref" in node and node.dialect in LEGACY:
+            continue
+        if not _active(key, kind):
             continue
         if key == "additionalItems" and not isinstance(node.get("items"), list):
             continue
-        value = node[key]
-        if key in ("properties", "patternProperties"):
-            yield from value.values()
-        elif isinstance(value, list):
-            yield from value
+        if key in ("$ref", "$dynamicRef", "$recursiveRef"):
+            target = _target(key, rule, resolver)
+            yield visit(target.contents, target.resolver, kind, mode)
+        elif key in ("allOf", "anyOf", "oneOf"):
+            yield alternatives(key, rule, child, mode)
+        elif key == "not":
+            yield negate(child(rule, FIRST))
+        elif key == "if":
+            yield conditional(node, child(rule, FIRST), child)
+        elif key in ("dependentSchemas", "dependentRequired", "dependencies"):
+            # The trigger and the rule see the same keys. Keep their paths
+            # together so earlier and later guards can constrain this call.
+            object_only = kind == "object" or node.get("type") in ("object", ["object"])
+            for name, sub in rule.items():
+                outcome = (requirement(sub) if isinstance(sub, list)
+                           else visit(sub, resolver.at(sub), "object", mode))
+                yield dependency(name, outcome, object_only=object_only)
         else:
-            yield value
+            if (key == "unevaluatedProperties" or
+                    key == "unevaluatedItems" and not isinstance(node.get("items"), (dict, bool))):
+                if visit(node, resolver, kind, ANNOTATIONS) is CYCLE:
+                    yield CYCLE
+            if key in ("properties", "patternProperties", "prefixItems", "propertyNames",
+                       "items", "additionalItems", "additionalProperties",
+                       "unevaluatedProperties", "unevaluatedItems"):
+                # JSON object keys are strings. Field values can be any JSON type.
+                if key in ("properties", "patternProperties"):
+                    rules = rule.values()
+                elif isinstance(rule, list):
+                    rules = rule
+                else:
+                    rules = [rule]
+                shape = "string" if key == "propertyNames" else None
+                how = ALL_ERRORS if key == "unevaluatedProperties" else mode
+                summaries = [descend(sub, resolver, shape, how) for sub in rules]
+                yield True if all(s is True for s in summaries) else None
+            else:
+                for sub in children({key: rule}, node.dialect):
+                    descend(sub, resolver, None, FIRST)
+                yield simple(key, rule, kind)
+                if not kind and key == "type" and isinstance(rule, str):
+                    kind = rule
 
 
 def check_cycles(schema, resolver):
-    # The MCP structuredContent root is always an object. Data descent resets
-    # the active path but keeps the caller's dynamic anchors.
-    pending = [(schema, resolver, "object")]
-    active, memo = set(), {}
+    """Track the instance type, caller scope and validation mode on each path."""
+    pending = [(schema, resolver, "object", FIRST)]
+    results = {}
 
-    def visit(node, scope, kind, collect=False):
+    def descend(node, parent, kind, mode):
         if isinstance(node, bool):
             return node
-        scope = scope.at(node)
-        # Unevaluated keywords gather annotations even after an anyOf match.
-        for keyword, applies in (("unevaluatedProperties", "object"), ("unevaluatedItems", "array")):
-            if keyword in node and keyword in node.dialect.VALIDATORS and kind in (None, applies):
-                collect = True
-        state = (id(node), scope.callers, kind, collect)
-        if state in active:
-            return CYCLE
-        if state in memo:
-            return memo[state]
-        active.add(state)
-        result = evaluate(node, scope, kind, collect)
-        active.remove(state)
-        memo[state] = result
-        return result
+        state = (node, parent.at(node), kind, mode)
+        # A nested schema may prove an unconditional match, but a back edge
+        # through data is legal. Check it independently after the parent.
+        pending.append(state)
+        return visit(*state)
 
-    def evaluate(node, scope, kind, collect):
-        def same(branch):
-            return visit(branch, scope, kind, collect)
-
-        results = []
-        for keyword, ref in references(node):
-            target, nested = scope.lookup(ref, keyword)
-            result = visit(target, nested, kind, collect)
-            if node.dialect in LEGACY or result is CYCLE:
-                return result
-            results.append(result)
-        for child in _descendants(node, kind):
-            # Only a new data location may constrain its own kind. A guard's
-            # type test must not become an assumption about the tested value.
-            declared = child.get("type") if isinstance(child, dict) else None
-            pending.append((child, scope, declared if isinstance(declared, str) else None))
-        if kind in (None, "object"):
-            for key in ("dependentSchemas", "dependencies"):
-                if key in node.dialect.VALIDATORS:
-                    for branch in node.get(key, {}).values():
-                        if isinstance(branch, dict) and same(branch) is CYCLE:
-                            return CYCLE
-        for key in ("allOf", "anyOf", "oneOf"):
-            if key in node:
-                results.append(_alternatives(key, node[key], same, collect))
-        if "not" in node:
-            negative = same(node["not"])
-            results.append(not negative if isinstance(negative, bool) else negative)
-        if "if" in node and "if" in node.dialect.VALIDATORS:
-            condition = same(node["if"])
-            if condition is CYCLE:
-                return CYCLE
-            if condition is UNKNOWN:
-                yes, no = same(node.get("then", True)), same(node.get("else", True))
-                results.append(yes if yes is no else UNKNOWN)
+    def visit(node, resolver, kind, mode):
+        if isinstance(node, bool):
+            return node
+        key = id(node), kind, mode, resolver.base, resolver.callers
+        if key not in results:
+            results[key] = CYCLE
+            if mode == ANNOTATIONS:
+                results[key] = annotations(node, resolver, kind, visit)
             else:
-                results.append(same(node.get("then" if condition else "else", True)))
-        results.append(_assertions(node, kind))
-        return _conjunction(results)
+                values = outcomes(node, resolver, kind, mode, visit, descend)
+                results[key] = combine(values, exhaustive=mode == ALL_ERRORS)
+            if results[key] is CYCLE:
+                # An ancestor may still be in progress across a data boundary.
+                del results[key]
+                return CYCLE
+        return results[key]
 
     while pending:
-        if visit(*pending.pop()) is CYCLE:
-            raise SchemaError("Circular output reference on the same instance")
+        if no_safe_match(visit(*pending.pop())):
+            raise SchemaError("Circular output references on the same instance")
