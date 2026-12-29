@@ -2,40 +2,33 @@
 if __package__:
     from .generated_numbers import schema_numbers
     from .persistence import has_marker, mentions_marker
+    from .record_ids import RECORD_KEYS, rows
     from .tool_schemas import literal
 else:
     from generated_numbers import schema_numbers
     from persistence import has_marker, mentions_marker
+    from record_ids import RECORD_KEYS, rows
     from tool_schemas import literal
-
-
-RECORD_KEYS = ("id", "record_id", "recordId")
-
-
-def rows(value):
-    if isinstance(value, dict):
-        yield value
-        for child in value.values():
-            yield from rows(child)
-    elif isinstance(value, list):
-        for child in value:
-            yield from rows(child)
 
 
 class RecordEvidence:
     def __init__(self, item, identity, edge, lookup=None):
         self.token = item.token
-        # A parent relation fixes the output key. Otherwise prefer the
-        # lookup's own spelling, then the standard record identifiers.
-        keys = (lookup, *RECORD_KEYS) if lookup else RECORD_KEYS
-        if identity:
-            keys = (identity,)
-        self.identifiers = set(RECORD_KEYS).union(keys)
+        # A parent reference and a lookup can use different keys of one row.
+        keys = tuple(dict.fromkeys(k for k in (lookup, identity, *RECORD_KEYS) if k))
+        self.identifiers = set(keys)
         self.endpoints = edge[-2:] if edge else ()
         self.args = schema_numbers(item.plan[0][1])
         self.fields = {k for k, v in self.args.items() if has_marker(v, self.token)}
         self.scalar = len(self.fields) == 1 and self.token in self.args.values()
         self.created = self._created(item.created, keys)
+
+    def _check_extra(self, value):
+        """An added record may repeat a submitted field without providing an ID."""
+        for row in rows(value):
+            if (not self.identifiers.isdisjoint(row) or not self.fields.isdisjoint(row)):
+                if has_marker(row, self.token):
+                    raise ValueError("Ambiguous record identity inside submitted value")
 
     def _payload(self, value, sent):
         """Follow the marker path within a supplied value, never a sibling collection."""
@@ -54,9 +47,7 @@ class RecordEvidence:
             # The server may add metadata. An added row that claims this
             # marker is separate evidence, even deep inside a submitted array.
             for key in value.keys() - sent.keys():
-                for row in rows(value[key]):
-                    if not self.identifiers.isdisjoint(row) and has_marker(row, self.token):
-                        raise ValueError("Ambiguous record identity inside submitted value")
+                self._check_extra(value[key])
             return True
         return literal(value) == literal(sent)
 
@@ -85,7 +76,10 @@ class RecordEvidence:
                     # Even a matching row can have a sibling with the same
                     # marker. Never let a sibling rename a retained field.
                     yield from self._records(child, rename=rename and not retained)
-                elif key in retained and not matched and self.identifiers.isdisjoint(data):
+                elif key not in retained:
+                    # An unmarked argument may acquire rows during storage.
+                    self._check_extra(child)
+                elif not matched and self.identifiers.isdisjoint(data):
                     # A wrapper can share an input name, e.g. data: [{data:
                     # {...}, id: ...}]. Require explicit rows inside it.
                     candidates = child if isinstance(child, list) else [child]
@@ -128,6 +122,13 @@ class RecordEvidence:
             if any(key in row and literal(row[key]) != literal(value) for row in confirmations):
                 raise ValueError("Ambiguous write identity")
         return created
+
+    def node_id(self):
+        """A directed edge names the node, independently of a lookup alias."""
+        for key in RECORD_KEYS:
+            if key in self.created:
+                return self.created[key]
+        return self.created.get(self.key, self.token)
 
     def verify(self, data, parent=None, labels=None):
         owner = self._owner(data, list(self._records(data)))

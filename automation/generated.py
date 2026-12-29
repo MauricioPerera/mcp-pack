@@ -9,9 +9,11 @@ from referencing.exceptions import Unresolvable
 if __package__:
     from .generated_numbers import output_validator, sample_number, schema_numbers, validator, wire_arguments
     from .generated_resources import dialect_of, local_schema
+    from .record_ids import is_identifier, returned_ids
 else:
     from generated_numbers import output_validator, sample_number, schema_numbers, validator, wire_arguments
     from generated_resources import dialect_of, local_schema
+    from record_ids import is_identifier, returned_ids
 
 FORMATS = {"date": "2024-01-15", "time": "12:00:00Z", "date-time": "2024-01-15T12:00:00Z",
            "email": "test@example.invalid", "uri": "https://example.invalid/",
@@ -154,10 +156,6 @@ def check_result(tool, reply):
         raise ValueError("empty response")
 
 
-def is_identifier(key):
-    return key == "id" or key.endswith(("_id", "Id"))
-
-
 def exercise(tools, invoke):
     count = covered = 0
     # Defer record lookups until a writer can supply an ID, preserving other order.
@@ -193,12 +191,10 @@ def exercise(tools, invoke):
             data = result.get("structuredContent")
             if ((tool.get("annotations") or {}).get("readOnlyHint") is False
                     and isinstance(data, dict)):
-                for key, value in data.items():
-                    if is_identifier(key):
-                        # Parse integral decimal spellings without a float round trip.
-                        value = schema_numbers(value)
-                        if type(value) in (int, str):
-                            identifiers[key] = value
+                # Compare the same JSON numbers the peer saw on the wire.
+                for key, value in returned_ids(schema_numbers(data), schema_numbers(args)).items():
+                    if type(value) in (int, str):
+                        identifiers[key] = value
             count += 1
         covered += 1
     print(f"Generated functional coverage: {covered}/{len(tools)} tools, {count} calls", flush=True)
