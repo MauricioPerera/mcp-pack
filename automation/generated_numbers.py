@@ -14,9 +14,11 @@ from referencing import Registry
 if __package__:
     from .generated_resources import SchemaObject, check_references, dialect_of, validate_resources
     from .generated_references import Scope, reference_handlers
+    from .tool_schemas import compact_number
 else:
     from generated_resources import SchemaObject, check_references, dialect_of, validate_resources
     from generated_references import Scope, reference_handlers
+    from tool_schemas import compact_number
 
 MAX_ARGUMENT_SIZE = 4096
 MAX_DIGITS = 4096
@@ -38,10 +40,6 @@ class _Formats(FormatChecker):
             # Check the entire string even if an optional rule accepts a final newline.
             rule, raises = dialect.FORMAT_CHECKER.checkers.get("time", (None, ()))
             self.checkers["time"] = (lambda v: _full_time(v) and (rule is None or rule(v)), raises)
-
-
-def _formats_for(checker, dialect):
-    return _Formats(dialect) if isinstance(checker, _Formats) else checker
 
 
 def _decimal_integer(value):
@@ -78,8 +76,7 @@ def _exact_validator(cls):
     if "multipleOf" in cls.VALIDATORS:
         keywords["multipleOf"] = multiple_of
     exact = extend(cls, keywords, type_checker=cls.TYPE_CHECKER.redefine("integer", integer))
-    evolve = exact.evolve
-    descend = exact.descend
+    evolve, descend, iter_errors = exact.evolve, exact.descend, exact.iter_errors
 
     def evolve_exact(self, **changes):
         if "_resolver" not in changes and isinstance(self._resolver, Scope):
@@ -88,7 +85,7 @@ def _exact_validator(cls):
         target = dialect_of(child.schema, cls)
         if target is cls and type(child) is exact:
             return child
-        formats = _formats_for(child.format_checker, target)
+        formats = _Formats(target) if isinstance(child.format_checker, _Formats) else child.format_checker
         return _exact_validator(target)(child.schema, format_checker=formats,
                                         registry=child._registry, _resolver=child._resolver)
 
@@ -97,14 +94,17 @@ def _exact_validator(cls):
         # dialect. Enter the destination dialect before it selects keywords.
         target = dialect_of(schema, cls)
         if target is not cls:
-            formats = _formats_for(self.format_checker, target)
-            child = _exact_validator(target)(schema, format_checker=formats,
-                                             registry=self._registry, _resolver=self._resolver)
+            child = self.evolve(schema=schema)
             return child.descend(instance, schema, *args, **kwargs)
         return descend(self, instance, schema, *args, **kwargs)
 
-    exact.evolve = evolve_exact
-    exact.descend = descend_exact
+    def iter_exact(self, instance, *args, **kwargs):
+        # Failed alternatives may format the entire value, even before a match.
+        if isinstance(self._resolver, Scope):
+            instance = schema_numbers(instance, exact=False)
+        return iter_errors(self, instance, *args, **kwargs)
+
+    exact.evolve, exact.descend, exact.iter_errors = evolve_exact, descend_exact, iter_exact
     return exact
 
 
@@ -116,15 +116,21 @@ def _check_meta(dialect, view):
         raise SchemaError.create_from(error)
 
 
-def validator(schema, *, exact=False):
+def _validator(schema, exact):
     schema = _numbers(schema, exact, SchemaObject)
     cls = dialect_of(schema, Draft202012Validator)
     scope = Scope(validate_resources(schema, cls, _check_meta), getattr(schema, "base", ""))
     return _exact_validator(cls)(schema, registry=Registry(), _resolver=scope, format_checker=_Formats(cls))
 
 
+def validator(schema, *, exact=False):
+    check = _validator(schema, exact)
+    check._resolver.check_input_uris(check.schema)
+    return check
+
+
 def output_validator(schema, *, exact=False):
-    check = validator(schema, exact=exact)
+    check = _validator(schema, exact)
     check_references(check, dialect_of(check.schema, Draft202012Validator))
     return check
 
@@ -137,14 +143,8 @@ def schema_numbers(value, exact=True):
 def _numbers(value, exact, mapping):
     if isinstance(value, float) and (exact or value.is_integer()):
         value = Decimal(str(value))
-    if isinstance(value, Decimal):
-        if not value.is_finite():
-            raise ValueError("non-finite number")
-        if not value:
-            return 0
-        if value.adjusted() < MAX_DIGITS and _decimal_integer(value):
-            return int(value)
-        return value
+    if type(value) is int or isinstance(value, Decimal):
+        return compact_number(value, MAX_DIGITS)
     if isinstance(value, list):
         return [_numbers(item, exact, mapping) for item in value]
     if isinstance(value, dict):

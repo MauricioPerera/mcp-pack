@@ -100,6 +100,7 @@ class Records(Probe):
                     raise ValueError("Record contract changed")
 
     def write(self, invoke, resources=None):
+        endpoints = []
         for i, item in enumerate(self.items):
             _, args = item.plan[0]
             if self.tag:
@@ -109,6 +110,12 @@ class Records(Probe):
                 args[key] = self.items[i-1].created[out]
                 self.links.append(args[key])
             item.write(invoke, resources)
+            # The first reply may identify an ID receipt or prove that an
+            # ambiguous same-named field really wraps the submitted value.
+            if not i and self.mode == "unavailable":
+                self.parent = parent_field(item.plan[0][0], args, observed=item.created)
+                if self.parent:
+                    self.mode = "parent"
             identity = self.parent[1] if self.parent else None
             lookup = self.lookup[1] if self.lookup else None
             evidence = RecordEvidence(item, identity, self.edge, lookup)
@@ -118,14 +125,13 @@ class Records(Probe):
             if self.parent:
                 self.distinct(item.created[identity], [prev.created[identity] for prev in self.items[:i]])
             self.evidence.append(evidence)
-            self.check_row(i, item.observed)
-        if self.edge:
-            tool, template, src, dst = self.edge
-            endpoints = []
-            for evidence in self.evidence:
-                value = evidence.node_id() if src == "sourceId" else evidence.token
+            owner = self.check_row(i, item.observed)
+            if self.edge:
+                value = evidence.node_id(owner, lookup) if self.edge[2] == "sourceId" else evidence.token
                 self.distinct(value, endpoints)
                 endpoints.append(value)
+        if self.edge:
+            tool, template, src, dst = self.edge
             for left, right in zip(endpoints, endpoints[1:]):
                 args = mark(template, "link" + secrets.token_hex(5))
                 row = next(r for r in rows(args) if src in r and dst in r)

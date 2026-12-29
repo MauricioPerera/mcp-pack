@@ -2,11 +2,13 @@
 if __package__:
     from .generated_numbers import schema_numbers
     from .persistence import has_marker, mentions_marker
+    from .record_identity import claims_marker, direct_claim, receipt_identity
     from .record_ids import RECORD_KEYS, rows
     from .tool_schemas import literal
 else:
     from generated_numbers import schema_numbers
     from persistence import has_marker, mentions_marker
+    from record_identity import claims_marker, direct_claim, receipt_identity
     from record_ids import RECORD_KEYS, rows
     from tool_schemas import literal
 
@@ -21,14 +23,13 @@ class RecordEvidence:
         self.args = schema_numbers(item.plan[0][1])
         self.fields = {k for k, v in self.args.items() if has_marker(v, self.token)}
         self.scalar = len(self.fields) == 1 and self.token in self.args.values()
-        self.created = self._created(item.created, keys)
+        self.created = self._created(item, keys)
 
     def _check_extra(self, value):
         """An added record may repeat a submitted field without providing an ID."""
         for row in rows(value):
-            if (not self.identifiers.isdisjoint(row) or not self.fields.isdisjoint(row)):
-                if has_marker(row, self.token):
-                    raise ValueError("Ambiguous record identity inside submitted value")
+            if not (self.identifiers | self.fields).isdisjoint(row) and has_marker(row, self.token):
+                raise ValueError("Ambiguous record identity inside submitted value")
 
     def _payload(self, value, sent):
         """Follow the marker path within a supplied value, never a sibling collection."""
@@ -63,31 +64,34 @@ class RecordEvidence:
             matches = {k for k in retained if self._payload(data[k], self.args[k])}
             matched = bool(matches) and matches == self.fields
             renamed = rename and not retained and self.scalar and self.token in data.values()
-            # An envelope may contain rows under a field name. It does not
-            # itself repeat a submitted value or identify a competing row.
+            # A wrapper may contain rows under the submitted field name.
             if not matched and not renamed:
-                claimed = self.token in data.values() or any(
-                    has_marker(data[k], self.token) for k in retained)
-                if matches or (claimed and not self.identifiers.isdisjoint(data)):
+                if matches or (not self.identifiers.isdisjoint(data)
+                               and direct_claim(data, retained, self.args, self.token)):
                     raise ValueError("Incomplete record identity for the submitted marker")
             yield data, matched or renamed
             for key, child in data.items():
                 if key not in self.args:
-                    # Even a matching row can have a sibling with the same
-                    # marker. Never let a sibling rename a retained field.
+                    # Never let a sibling rename a retained field.
                     yield from self._records(child, rename=rename and not retained)
                 elif key not in retained:
                     # An unmarked argument may acquire rows during storage.
                     self._check_extra(child)
-                elif not matched and self.identifiers.isdisjoint(data):
-                    # A wrapper can share an input name, e.g. data: [{data:
-                    # {...}, id: ...}]. Require explicit rows inside it.
+                elif not matched:
+                    # Only explicit rows can own a marker inside a wrapper.
                     candidates = child if isinstance(child, list) else [child]
                     for row in candidates:
-                        if isinstance(row, dict) and not self.fields.isdisjoint(row):
+                        if (self.identifiers.isdisjoint(data) and isinstance(row, dict)
+                                and any(has_marker(row[k], self.token) for k in self.fields.intersection(row))):
                             yield from self._records(row, rename=False)
+                        elif claims_marker(row, self.args[key], self.token):
+                            raise ValueError("Displaced marker in record identity")
+                        else:
+                            self._check_extra(row)
 
-    def _owner(self, data, records):
+    def _owner(self, data, records=None):
+        if records is None:
+            records = list(self._records(data))
         owners = [row for row, marked in records if marked]
         if len(owners) > 1:
             raise ValueError("Ambiguous record identity for the submitted marker")
@@ -100,7 +104,8 @@ class RecordEvidence:
                        for row, _ in records)):
             raise ValueError("Record identity not proved by the input field")
 
-    def _created(self, data, keys):
+    def _created(self, item, keys):
+        data = item.created
         records = list(self._records(data))
         owner = self._owner(data, records)
         available = [row for row, _ in records]
@@ -112,10 +117,7 @@ class RecordEvidence:
                 raise ValueError("Write identity separate from marker")
             confirmations = [data] if isinstance(data, dict) else []
         else:
-            # An ID-only receipt can establish identity without a marker.
-            source = next((row for key in keys for row in available if key in row), {})
-            confirmations = available
-        # Keep all of this row's IDs in lookup preference order.
+            source, confirmations = receipt_identity(item, self.args, keys, available, self._owner)
         created = {k: source[k] for k in keys if k in source}
         self.key = next(iter(created), None)
         for key, value in created.items():
@@ -123,15 +125,17 @@ class RecordEvidence:
                 raise ValueError("Ambiguous write identity")
         return created
 
-    def node_id(self):
-        """A directed edge names the node, independently of a lookup alias."""
-        for key in RECORD_KEYS:
-            if key in self.created:
-                return self.created[key]
-        return self.created.get(self.key, self.token)
+    def node_id(self, owner, lookup):
+        """Bind the verified row even if the write only acknowledged success."""
+        key = next((k for k in RECORD_KEYS if k in owner), self.key)
+        if key is None:
+            raise ValueError("Missing directed node identity")
+        self.key = lookup if lookup in owner else self.key or key
+        self.created.update({k: owner[k] for k in (key, self.key)})
+        return owner[key]
 
     def verify(self, data, parent=None, labels=None):
-        owner = self._owner(data, list(self._records(data)))
+        owner = self._owner(data)
         if not owner and (not self.scalar or not has_marker(data, self.token)):
             raise ValueError("Record identity missing the submitted value")
         for key, expected in self.created.items():
