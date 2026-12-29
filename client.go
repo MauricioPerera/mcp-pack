@@ -296,9 +296,7 @@ func run(args []string) error {
 			return errors.New("unknown runtime")
 		}
 		if args[0] == "serve" || args[0] == "accept" {
-			process := exec.Command(server, config.Args...)
-			process.Stdin, process.Stdout, process.Stderr = os.Stdin, os.Stdout, os.Stderr
-			return process.Run()
+			return runAttached(exec.Command(server, config.Args...))
 		}
 	}
 	if args[0] == "serve" {
@@ -437,12 +435,11 @@ func session(server string, serverArgs, args []string, output io.Writer, timeout
 }
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		status, exited := err.(*exec.ExitError)
-		if exited && len(os.Args) > 1 && (os.Args[1] == "serve" || os.Args[1] == "accept") {
+		if status, ok := err.(attachedExit); ok {
 			os.Exit(status.ExitCode())
 		}
 		fmt.Fprintln(diagnosticWriter{}, err)
-		if exited && status.ExitCode() > 0 {
+		if status, ok := err.(*exec.ExitError); ok && status.ExitCode() > 0 {
 			os.Exit(status.ExitCode())
 		}
 		os.Exit(1)

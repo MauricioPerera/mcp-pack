@@ -49,7 +49,18 @@ func builder(args []string) error {
 	}
 	python := filepath.Join(dir, "python", "bin", "python3.12")
 	opts := []string{"-I", "-B", "-S", filepath.Join(filepath.Dir(kit), "pack.py")}
-	cmd := exec.Command(python, append(opts, args...)...)
+	return runAttached(exec.Command(python, append(opts, args...)...))
+}
+
+// An attached child owns its diagnostics. Let deferred cleanup run before
+// main propagates its status, including ExitCode() == -1 for a signal.
+type attachedExit struct{ *exec.ExitError }
+
+func runAttached(cmd *exec.Cmd) error {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return cmd.Run()
+	err := cmd.Run()
+	if exit, ok := err.(*exec.ExitError); ok {
+		return attachedExit{exit}
+	}
+	return err
 }
