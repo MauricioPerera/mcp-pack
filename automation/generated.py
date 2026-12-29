@@ -15,7 +15,7 @@ else:
 FORMATS = {"date": "2024-01-15", "time": "12:00:00Z", "date-time": "2024-01-15T12:00:00Z",
            "email": "test@example.invalid", "uri": "https://example.invalid/",
            "uuid": "00000000-0000-4000-8000-000000000001", "ipv4": "192.0.2.1",
-           "hostname": "example.invalid"}
+           "hostname": "example.invalid", "duration": "PT1H"}
 LIMIT = 32
 
 
@@ -85,8 +85,13 @@ def sample(schema, root, name="", full=False, depth=0, budget=None):
     if kind == "null":
         return None
     key = name.lower().split("_")[-1]
+    if re.fullmatch(r"time_(?:[a-z]|[0-9]+)", name, re.I):
+        key = "time"
+    # Prefer an unambiguous timestamp for a free-form time field. Keep the
+    # short clock example for restricted strings and honor explicit formats.
+    clock = "12:00" if "pattern" in schema or "maxLength" in schema else FORMATS["date-time"]
     text = FORMATS.get(schema.get("format")) or {
-        **FORMATS, "time": "12:00", "timezone": "UTC", "zone": "UTC", "url": FORMATS["uri"]
+        **FORMATS, "time": clock, "duration": "1h", "timezone": "UTC", "zone": "UTC", "url": FORMATS["uri"]
     }.get(key, "sample")
     length = schema_numbers(schema.get("minLength", 0))
     limit = schema_numbers(min(256, schema.get("maxLength", 256)))

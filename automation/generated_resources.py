@@ -1,10 +1,11 @@
 """Resource boundaries and offline reference checks for the generated verifier."""
 from copy import deepcopy
 import re
-from urllib.parse import unquote
+from urllib.parse import unquote, urljoin
 
 from jsonschema import Draft4Validator, Draft6Validator, Draft7Validator, SchemaError
 from jsonschema.validators import validator_for
+from referencing import Registry
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import specification_with
 
@@ -45,27 +46,34 @@ def _children(schema, cls):
         raise SchemaError("Malformed schema container") from exc
 
 
-def resource_views(schema, cls):
-    """Check a compound document one resource at a time on a private schema copy."""
-    if isinstance(schema, SchemaObject):
-        schema.dialect = cls
-    pending = [(schema, cls)]
+def validate_resources(schema, cls, validate_view):
+    """Validate one resource at a time and index local IDs in their own scopes."""
+    pending = [(schema, cls, "")]
+    registry = Registry()
     while pending:
-        root, dialect = pending.pop()
-        boundaries = {}
+        root, dialect, base = pending.pop()
+        if isinstance(root, SchemaObject):
+            root.dialect = dialect
+        boundaries, children = {}, []
         nodes = [root]
         while nodes:
             for child in _children(nodes.pop(), dialect):
-                target = child.dialect = dialect_of(child, dialect)
-                # A pointer can enter any subschema, including one without an id.
-                identifier = "id" if target is Draft4Validator else "$id"
+                # A pointer may enter a subschema without an ID of its own.
+                child.dialect = dialect_of(child, dialect)
+                identifier = "id" if child.dialect is Draft4Validator else "$id"
                 if "$schema" in child or identifier in child:
-                    pending.append((child, target))
+                    children.append(child)
                     boundaries[id(child)] = {}
                 else:
                     nodes.append(child)
         # A placeholder keeps the parent's constraints on the container intact.
-        yield dialect, deepcopy(root, boundaries) if boundaries else root
+        validate_view(dialect, deepcopy(root, boundaries) if boundaries else root)
+        resource = _spec(dialect).create_resource(root)
+        if resource.id():
+            base = urljoin(base, resource.id())
+            registry = registry.with_resource(base, resource)
+        pending.extend((child, child.dialect, base) for child in children)
+    return registry
 
 
 def local_schema(root, ref, *, with_root=False):
@@ -112,7 +120,7 @@ def _resolve(resolver, ref):
 def check_references(check, dialect):
     """Resolve static output references without invoking a tool or fetching URLs."""
     pending = [(check.schema, dialect, check._resolver)]
-    seen = set()
+    seen, aliases, extra = set(), {}, []
     while pending:
         node, cls, resolver = pending.pop()
         if not isinstance(node, dict) or id(node) in seen:
@@ -124,10 +132,27 @@ def check_references(check, dialect):
             target = resolved.contents
             if not isinstance(target, (dict, bool)):
                 raise SchemaError(f"Output $ref does not name a schema: {ref!r}")
-            pending.append((target, dialect_of(target, cls), resolved.resolver))
+            target_cls = dialect_of(target, cls)
+            # A pointer can explicitly name a schema in an opaque extension.
+            if isinstance(target, SchemaObject) and target.dialect is None:
+                target.dialect = target_cls
+                extra.append(target)
+            aliases[id(node)] = id(target)
+            pending.append((target, target_cls, resolved.resolver))
             if cls in LEGACY:
                 continue  # Draft 4–7 ignore sibling keywords on a reference.
         for child in _children(node, cls):
             target = dialect_of(child, cls)
             scope = resolver.in_subresource(_spec(target).create_resource(child))
             pending.append((child, target, scope))
+
+    # Only direct reference chains can loop without descending into data here.
+    # A child property referring back to its parent is a valid recursive schema.
+    for start in tuple(aliases):
+        path = set()
+        while start in aliases:
+            path.add(start)
+            start = aliases.pop(start)
+            if start in path:
+                raise SchemaError("Circular chain of output $ref values")
+    return extra
