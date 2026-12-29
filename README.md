@@ -155,7 +155,7 @@ En cada arquitectura, [el generador](automation/generated.py) usa el catálogo v
 
 1. Selecciona herramientas de solo lectura o declaradas a la vez no destructivas y sin interacción externa. Excluye operaciones marcadas como destructivas o abiertas al exterior, efectos sin especificar y algunos campos sensibles. Estas anotaciones las declara el servidor. La prueba se ejecuta sin acceso a la red, sin credenciales del publicador y en una copia desechable.
 2. Genera una entrada mínima y, para consultas, otra con campos opcionales. Usa constantes, valores predeterminados, ejemplos, enumeraciones, límites, tipos y formatos habituales. Resuelve referencias locales que atraviesan objetos y listas. En una tupla aplica el esquema de cada posición y el de los elementos adicionales según el dialecto de JSON Schema. Descarta duplicados y argumentos que no cumplen `inputSchema`. El límite es de 32 llamadas positivas por sesión.
-3. Aplaza consultas que requieren un identificador (`id` o `*_id`). Si una escritura devuelve un `id` en `structuredContent`, intenta reutilizarlo en consultas compatibles. Ejecuta `tools/call` por stdio. Un error, una respuesta mal formada o un `structuredContent` que incumple el `outputSchema` declarado bloquean la publicación. Además comprueba que el servidor rechace una herramienta inexistente.
+3. Aplaza consultas que requieren un identificador (`id`, `*_id` o `*Id`). Intenta reutilizar las claves del registro devuelto en `structuredContent` cuando la consulta las admite. Ejecuta `tools/call` por stdio. Un error, una respuesta mal formada o un `structuredContent` que incumple el `outputSchema` declarado bloquean la publicación. Además comprueba que el servidor rechace una herramienta inexistente.
 4. Revisa `GENERATED`, `SKIP` y `Generated functional coverage` en el registro de cada ejecutor. Si ninguna herramienta admite un ejemplo seguro, se ejecutan las comprobaciones de protocolo y la prueba negativa. En ese caso, la cobertura funcional positiva es cero.
 
 Un esquema puede aceptar argumentos sin sentido para el dominio. Una llamada que los rechace requiere revisar el registro. Pasar la prueba confirma el contrato probado y no garantiza la exactitud de un cálculo, el comportamiento con credenciales reales ni las integraciones externas.
@@ -170,6 +170,8 @@ El generador reutiliza los identificadores de texto y los enteros que caben en l
 
 Las consultas que requieren `id` o un campo terminado en `_id` o `Id` se posponen hasta después de las escrituras. El generador prefiere el campo del mismo nombre. Si la consulta requiere un solo identificador, también puede usar el `id` devuelto por la escritura. Por ejemplo, si `put` devuelve `{"id":37}`, se llama a `get` con `{"recordId":37}` cuando el esquema lo admite.
 
+Si la escritura devuelve una fila anidada con los datos enviados, el [selector de identificadores](automation/record_ids.py) toma las claves de esa fila. Por ejemplo, ante `{"id":47,"record":{"data":"sample","recordId":101}}`, una consulta por `recordId` usa `101`. También se admite un recibo con una sola clave de registro. Si la fila reproduce los datos sin devolver una clave, el identificador de la envoltura queda fuera de la consulta. Si hay varias filas candidatas, el generador conserva los ejemplos de la consulta.
+
 Antes de invocar herramientas, el perfil de publicación [resuelve las referencias de salida](automation/generated_references.py) sin acceder a la red. Comprueba los punteros, los identificadores y las anclas en el ámbito de cada recurso. Dos identificadores que resuelven a la misma dirección o dos anclas con el mismo nombre dentro de un recurso detienen la página. La comprobación incluye `$recursiveRef` en 2019-09 y `$dynamicRef` en 2020-12.
 
 Se validan los escapes porcentuales antes de decodificar cada puntero. Si un puntero convierte parte de una extensión en un esquema, se comprueba el destino en su propio ámbito, aunque se descubra a través de otras referencias. El resto de los datos de la extensión se conserva intacto.
@@ -180,12 +182,14 @@ El [análisis de condiciones](automation/generated_guards.py) distingue las rama
 
 Las reglas de `dependencies`, `dependentSchemas` y `dependentRequired` se aplican al mismo objeto cuando existe la clave que las activa y el dialecto las admite. La condición `{"properties":{"x":false}}` solo se cumple en un objeto si falta `x`. Si la presencia de la clave activa una referencia al esquema raíz y su ausencia conduce a la misma referencia, el verificador detecta el ciclo antes de invocar herramientas.
 
+El verificador [compara las condiciones](automation/generated_conditions.py) en el ámbito de cada recurso. Si una rama recurre cuando `x` es texto y otra recurre cuando la misma condición falla, detiene el catálogo. Si una condición garantiza que falta `x`, omite el descenso a esa propiedad solo en esa ruta. Cuando se recopilan todos los errores, un fallo anterior todavía puede dejar accesible una referencia posterior.
+
 El verificador prepara `jsonschema==4.23.0` en su imagen de CI antes de aislar la red. Esta dependencia queda fuera de los paquetes de Dot. Con esa versión instalada, ejecuta estas pruebas desde la raíz del repositorio.
 
 ```sh
-python -m unittest test_generated test_generated_schema test_generated_numbers test_generated_dialects test_generated_temporal test_publication_numbers test_numeric_limits test_numeric_dialects test_clock_formats test_wire_examples test_generated_lookups
-python -m unittest test_schema_resources test_schema_counts test_schema_pointers test_output_references test_reference_targets test_dynamic_scope test_resource_identity test_output_cycles test_reference_guards test_reference_paths test_reference_evaluation test_reference_modes test_key_guards test_guard_reachability test_dependency_guards test_property_conditions
-python -m unittest test_persistence test_records test_probe_schemas test_record_link_numbers test_persistence_dialects test_label_variants test_effective_labels test_record_identity test_record_shapes test_record_evidence test_record_paths test_owner_paths test_record_boundaries test_record_ownership test_schema_boundaries test_record_consistency test_parent_boundaries test_record_claims test_record_aliases
+python -m unittest test_generated test_generated_schema test_generated_numbers test_generated_dialects test_generated_temporal test_publication_numbers test_numeric_limits test_numeric_dialects test_clock_formats test_wire_examples test_generated_lookups test_nested_lookups
+python -m unittest test_schema_resources test_schema_counts test_schema_pointers test_output_references test_reference_targets test_dynamic_scope test_resource_identity test_output_cycles test_reference_guards test_reference_paths test_reference_evaluation test_reference_modes test_key_guards test_guard_reachability test_dependency_guards test_property_conditions test_condition_paths test_condition_context
+python -m unittest test_persistence test_records test_probe_schemas test_record_link_numbers test_persistence_dialects test_label_variants test_effective_labels test_record_identity test_record_shapes test_record_evidence test_record_paths test_owner_paths test_record_boundaries test_record_ownership test_schema_boundaries test_record_consistency test_parent_boundaries test_record_claims test_record_aliases test_parent_identities test_directed_ids test_marker_descendants test_parent_layouts test_relation_bindings
 python -m unittest test_compat test_retry_diagnostics
 ```
 
@@ -204,8 +208,8 @@ La prueba selecciona una modalidad según los esquemas y las anotaciones del cat
 
 | Modalidad | Comprobación |
 | --- | --- |
-| `directed` | Crea A → B y B → C. Comprueba los extremos, la dirección y la existencia de los tres nodos. |
-| `parent` | Usa el identificador devuelto por cada escritura como referencia al antecesor del siguiente registro. Comprueba las referencias en los datos recuperados. |
+| `directed` | Crea A → B y B → C. Para `sourceId` y `targetId` usa los identificadores de texto o enteros devueltos por la escritura. Comprueba que los tres nodos sean distintos y que ambos enlaces conserven su dirección. |
+| `parent` | Enlaza cada fila con su antecesora mediante la clave externa correspondiente y exige tres identificadores distintos. La clave de lectura puede ser diferente. |
 | `shared-labels` | A y B comparten una etiqueta, B y C otra. Comprueba la pertenencia exacta de cada registro. Este caso acredita agrupación, sin afirmar que existan enlaces directos. |
 | `unavailable` | Comprueba los registros e informa de cero vínculos verificables. |
 
@@ -213,9 +217,11 @@ La sonda compara las anotaciones con sus tipos JSON originales. Un cambio de `fa
 
 La [verificación de las filas](automation/record_rows.py) distingue el identificador externo de los que forman parte del dato enviado. Por ejemplo, una consulta por `record_id` puede leer un registro cuyo campo `data` contiene su propio `id`. El marcador debe conservarse dentro del valor compuesto. Una colección puede llamarse igual que un campo de cada fila.
 
-Solo el identificador externo permite enlazar un registro con su padre. Añadir títulos o descripciones al esquema de salida o reordenar `required` conserva la distinción entre el registro y el valor enviado. La sonda comprueba los identificadores `id`, `record_id` y `recordId` devueltos por la escritura incluso si el catálogo carece de `get`. Si la fila devuelve varias de estas claves, cada una debe conservar su valor. Para consultar se prefiere la clave solicitada por `get`.
+La sonda [distingue los identificadores externos](automation/record_layout.py) de los que forman parte del valor enviado, incluso cuando el esquema usa referencias, composiciones o metadatos opcionales. Si una envoltura tiene el mismo nombre que un campo enviado, se comprueba que pueda alojar el valor completo. Para `parent_record_id` se prefiere `record_id` a `id`, aunque `id` aparezca primero en el catálogo.
 
-Si se envía el marcador en varios campos, la lectura debe conservarlos todos en una única fila. Una segunda fila que repita uno de esos valores impide acreditar la persistencia, incluso cuando falta el identificador de la fila o la escritura solo confirma la operación. Se admiten metadatos adicionales y colecciones con el mismo nombre que un campo. En las lecturas de texto y de recursos, el marcador debe ser un valor completo. Una clave JSON o una coincidencia parcial no acreditan la persistencia.
+La sonda comprueba los identificadores `id`, `record_id` y `recordId` devueltos por la escritura incluso si el catálogo carece de `get`. Si la fila devuelve varias de estas claves, cada una debe conservar su valor. Para consultar se prefiere la clave solicitada por `get`.
+
+Si se envía el marcador en varios campos, la lectura debe conservarlos todos en una única fila. Una segunda fila que repita uno de esos valores impide acreditar la persistencia, incluso si se oculta en metadatos añadidos o en un campo que se envió sin marcador. La comprobación también se aplica a filas sin identificador y a escrituras que solo confirman la operación. Se admiten metadatos adicionales y colecciones con el mismo nombre que un campo. En las lecturas de texto y de recursos, el marcador debe ser un valor completo. Una clave JSON o una coincidencia parcial no acreditan la persistencia.
 
 La [agrupación](automation/record_labels.py) requiere un array homogéneo de cadenas. En `anyOf` y `oneOf`, una misma variante debe admitir las etiquetas de los tres registros y cada escritura debe cumplir el esquema completo. La sonda sigue las referencias y las condiciones activas de cada dialecto. Si una restricción posicional afecta a uno de los grupos o una referencia impide comprobarlo, prueba el siguiente campo disponible.
 

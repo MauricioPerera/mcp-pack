@@ -3,19 +3,20 @@ from copy import deepcopy
 from decimal import Decimal
 import hashlib
 import json
-import re
 import secrets
 
 if __package__:
     from . import generated
     from .persistence import Probe, checked_call, live_tool, mark, payload
     from .record_labels import tag_field
+    from .record_layout import parent_field
     from .record_rows import RecordEvidence, rows
     from .tool_schemas import literal
 else:
     import generated
     from persistence import Probe, checked_call, live_tool, mark, payload
     from record_labels import tag_field
+    from record_layout import parent_field
     from record_rows import RecordEvidence, rows
     from tool_schemas import literal
 
@@ -54,48 +55,9 @@ def edge_writer(tools, writer):
         for args in safe_examples(tool, False):
             for row in rows(args):
                 for src, dst in (("from", "to"), ("source", "target"), ("sourceId", "targetId")):
-                    if row.get(src) == row.get(dst) == "sample":
+                    numeric = src == "sourceId" and all(type(row.get(k)) is int for k in (src, dst))
+                    if numeric or row.get(src) == row.get(dst) == "sample":
                         return tool, args, src, dst
-
-
-def field_layout(schema):
-    """Compare the paths to fields, independent of annotations and constraints."""
-    if not isinstance(schema, dict):
-        return None
-    fields = {name: field_layout(sub) for name, sub in schema.get("properties", {}).items()}
-    branches = {op: [field_layout(sub) for sub in schema[op]]
-                for op in ("allOf", "oneOf", "anyOf") if op in schema}
-    return fields, field_layout(schema.get("items")), branches
-
-
-def output_fields(schema, supplied, field=None):
-    if not isinstance(schema, dict):
-        return
-    properties = schema.get("properties", {})
-    # A submitted value can have its own id. Only cross that boundary
-    # for a same-named envelope containing an explicit row, e.g. data[].data.
-    if field is None or field in properties:
-        yield from properties
-        for name, child in properties.items():
-            if name in supplied and field_layout(child) == supplied[name]:
-                # The value can repeat the field name inside its own schema.
-                continue
-            yield from output_fields(child, supplied, name if name in supplied else None)
-    for op in ("allOf", "oneOf", "anyOf"):
-        for child in schema.get(op, ()):
-            yield from output_fields(child, supplied, field)
-    yield from output_fields(schema.get("items"), supplied, field)
-
-
-def parent_field(writer, sent):
-    supplied = {key: field_layout(inputs(writer).get(key)) for key in sent}
-    outputs = list(output_fields(writer.get("outputSchema"), supplied))
-    for key in inputs(writer):
-        match = re.fullmatch(r"(parent|previous|predecessor)_?(.*id)", key, re.I)
-        if match:
-            for out in outputs:
-                if out.lower() in (match[2].lower(), "id"):
-                    return key, out
 
 
 class Records(Probe):
@@ -148,24 +110,35 @@ class Records(Probe):
                 self.links.append(args[key])
             item.write(invoke, resources)
             identity = self.parent[1] if self.parent else None
-            lookup = self.lookup[1] if self.lookup and not self.parent else None
+            lookup = self.lookup[1] if self.lookup else None
             evidence = RecordEvidence(item, identity, self.edge, lookup)
-            if self.parent and not evidence.created:
+            if self.parent and identity not in evidence.created:
                 raise ValueError("Missing parent record identity")
             item.created = evidence.created
+            if self.parent:
+                self.distinct(item.created[identity], [prev.created[identity] for prev in self.items[:i]])
             self.evidence.append(evidence)
             self.check_row(i, item.observed)
         if self.edge:
             tool, template, src, dst = self.edge
-            for left, right in zip(self.items, self.items[1:]):
+            endpoints = []
+            for evidence in self.evidence:
+                value = evidence.node_id() if src == "sourceId" else evidence.token
+                self.distinct(value, endpoints)
+                endpoints.append(value)
+            for left, right in zip(endpoints, endpoints[1:]):
                 args = mark(template, "link" + secrets.token_hex(5))
                 row = next(r for r in rows(args) if src in r and dst in r)
-                row[src] = left.created.get("id", left.token) if src.endswith("Id") else left.token
-                row[dst] = right.created.get("id", right.token) if dst.endswith("Id") else right.token
+                row[src], row[dst] = left, right
                 checked_call(tool, args, invoke)
                 # The peer sees the JSON decimal spelling, not the binary float.
                 self.links.append(literal(generated.schema_numbers(row)))
         self.verify_records(invoke, resources, "write")
+
+    @staticmethod
+    def distinct(value, previous):
+        if any(literal(value) == literal(other) for other in previous):
+            raise ValueError("Relations require distinct record identities")
 
     def check_row(self, index, data):
         parent = (self.parent[0], self.links[index - 1]) if self.parent and index else None

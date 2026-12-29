@@ -2,13 +2,13 @@
 from dataclasses import dataclass
 
 FIRST, ALL_ERRORS, ANNOTATIONS = "first", "all", "annotations"
-JSON_TYPES = {"null", "boolean", "object", "array", "number", "string"}
 
-# A term requires its first set of keys and forbids the simultaneous
+# A term requires its first set of keys or predicate tokens and forbids the simultaneous
 # presence of any group in its second set. A set of terms is a disjunction.
 EMPTY = frozenset()
 ANY = frozenset({(EMPTY, EMPTY)})
 MAX_TERMS = 32
+NONEMPTY = ("size", 1)
 
 
 @dataclass(frozen=True)
@@ -62,6 +62,22 @@ def _union(*options):
     return ANY if len(terms) > MAX_TERMS or (EMPTY, EMPTY) in terms else terms
 
 
+def _compatible(present, groups):
+    """n different required names imply that the object has at least n keys."""
+    lower = sum(isinstance(key, str) for key in present)
+    for key in present:
+        if isinstance(key, tuple) and key[0] == "size":
+            lower = max(lower, key[1])
+    for group in groups:
+        if group <= present:
+            return False
+        if len(group) == 1:
+            key = next(iter(group))
+            if isinstance(key, tuple) and key[0] == "size" and key[1] <= lower:
+                return False
+    return True
+
+
 def _intersect(left, right):
     """Bound work on nested alternatives. On overflow any keys may be possible."""
     if left == ANY:
@@ -73,14 +89,14 @@ def _intersect(left, right):
         for keys, groups in right:
             present = required | keys
             absent = forbidden | groups
-            if not any(group <= present for group in absent):
+            if _compatible(present, absent):
                 terms.add((present, absent))
                 if len(terms) > MAX_TERMS:
                     return ANY
     return frozenset(terms)
 
 
-def combine(results, *, stop=False, exhaustive=False):
+def combine(results, *, stop=False, exhaustive=False, excluded=None):
     """Conjoin guards. For disjunction apply De Morgan's law in evaluation order."""
     yes, no, loop = ANY, EMPTY, EMPTY
     for value in results:
@@ -93,6 +109,9 @@ def combine(results, *, stop=False, exhaustive=False):
             no = _intersect(no, _union(p.yes, p.no))
         no = _union(no, _intersect(yes, p.no))
         yes = _intersect(yes, p.yes)
+        # Only a successful prefix can reach the next first-error keyword.
+        if excluded is not None and not exhaustive:
+            excluded.update(missing(yes))
         if not yes and (not exhaustive or not no):
             break
     return _result(no, yes, loop) if stop else _result(yes, no, loop)
@@ -107,11 +126,38 @@ def dependency(name, outcome, *, object_only):
     return combine((negate(trigger), outcome), stop=True)
 
 
+def correlate(value, token, inverse=False):
+    """A repeated test on the same instance has a single truth value."""
+    paths = _paths(value)
+    if not _intersect(paths.yes, paths.no):
+        return value
+    atom = requirement([token])
+    if inverse:
+        atom = negate(atom)
+    return _result(_intersect(paths.yes, atom.yes), _intersect(paths.no, atom.no), paths.loop)
+
+
+def missing(terms):
+    """Only individual keys excluded on every viable path are known absent."""
+    def excluded(term):
+        return frozenset(name for group in term[1] if len(group) == 1
+                         for name in group if isinstance(name, str) or name == NONEMPTY)
+    return frozenset.intersection(*map(excluded, terms)) if terms else EMPTY
+
+
 def alternatives(key, rules, child, mode):
-    if key == "allOf":
-        return combine((child(rule, mode) for rule in rules), exhaustive=mode == ALL_ERRORS)
-    if key == "anyOf":
-        return combine((child(rule, ALL_ERRORS) for rule in rules), stop=True)
+    def sequential():
+        absent = EMPTY
+        for rule in rules:
+            result = child(rule, ALL_ERRORS if key == "anyOf" else mode, absent)
+            yield result
+            if key == "anyOf":
+                absent |= missing(_paths(result).no)
+            elif mode == FIRST:
+                absent |= missing(_paths(result).yes)
+
+    if key in ("allOf", "anyOf"):
+        return combine(sequential(), stop=key == "anyOf", exhaustive=key == "allOf" and mode == ALL_ERRORS)
 
     # oneOf consumes all errors before its first match. Each remaining
     # alternative then runs in first-error mode, even after two matches.
@@ -131,34 +177,11 @@ def alternatives(key, rules, child, mode):
 
 def conditional(node, condition, child):
     gate = _paths(condition)
-    yes = _paths(child(node.get("then", True)) if gate.yes else False)
-    no = _paths(child(node.get("else", True)) if gate.no else False)
+    yes = _paths(child(node.get("then", True), absent=missing(gate.yes)) if gate.yes else False)
+    no = _paths(child(node.get("else", True), absent=missing(gate.no)) if gate.no else False)
 
     def reached(left, right):
         return _union(_intersect(gate.yes, left), _intersect(gate.no, right))
 
     return _result(reached(yes.yes, no.yes), reached(yes.no, no.no),
                    _union(gate.loop, reached(yes.loop, no.loop)))
-
-
-def simple(key, rule, kind):
-    """Infer a constant only when it holds for the known instance type."""
-    if key == "type":
-        types = rule if isinstance(rule, list) else [rule]
-        if kind:
-            if kind == "number" and "integer" in types and "number" not in types:
-                return None
-            return kind in types or (kind == "integer" and "number" in types)
-        if all(isinstance(t, str) for t in types) and JSON_TYPES.issubset(types):
-            return True
-    if key in ("const", "enum") and kind in ("object", "array", "string"):
-        cls = {"object": dict, "array": list, "string": str}[kind]
-        if not any(isinstance(value, cls) for value in ([rule] if key == "const" else rule)):
-            return False
-    if key in ("minProperties", "minItems", "minLength") and rule == 0:
-        return True
-    if key == "required" and isinstance(rule, list):
-        return requirement(rule)
-    if key == "uniqueItems" and rule is False:
-        return True
-    return None
