@@ -66,11 +66,15 @@ def _proofs(check, field, sample):
             required.append(evidence)
 
         if level == 0:
-            if field in rule.get("properties", {}):
+            covered = field in rule.get("properties", {})
+            if covered:
                 required.append(child(rule["properties"][field], field, value[field], 1))
             for pattern, node in rule.get("patternProperties", {}).items():
                 if re.search(pattern, field):
+                    covered = True
                     required.append(child(node, ("pattern", pattern), value[field], 1))
+            if not covered and "additionalProperties" in rule:
+                required.append(child(rule["additionalProperties"], "additionalProperties", value[field], 1))
             for op in ("dependencies", "dependentSchemas"):
                 if op not in dialect.VALIDATORS:
                     continue

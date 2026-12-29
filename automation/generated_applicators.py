@@ -2,17 +2,19 @@
 from jsonschema import SchemaError
 
 if __package__:
-    from .generated_conditions import guard, known_keys, patterns, simple
-    from .generated_guards import (ALL_ERRORS, ANNOTATIONS, CYCLE, EMPTY, FIRST, NONEMPTY,
-                                   alternatives, combine, conditional, dependency, negate,
-                                   no_safe_match, requirement)
-    from .generated_resources import LEGACY, children
+    from .generated_annotations import annotations, covers_items
+    from .generated_conditions import CYCLE, Condition, FieldSelector, across_types, requirement, simple
+    from .generated_guards import (ALL_ERRORS, ANNOTATIONS, FIRST, alternatives, child_outcome,
+                                   combine, conditional, contains_outcome, correlate, dependency,
+                                   has_loop, member_outcome, negate, no_safe_match)
+    from .generated_resources import LEGACY
 else:
-    from generated_conditions import guard, known_keys, patterns, simple
-    from generated_guards import (ALL_ERRORS, ANNOTATIONS, CYCLE, EMPTY, FIRST, NONEMPTY,
-                                  alternatives, combine, conditional, dependency, negate,
-                                  no_safe_match, requirement)
-    from generated_resources import LEGACY, children
+    from generated_annotations import annotations, covers_items
+    from generated_conditions import CYCLE, Condition, FieldSelector, across_types, requirement, simple
+    from generated_guards import (ALL_ERRORS, ANNOTATIONS, FIRST, alternatives, child_outcome,
+                                  combine, conditional, contains_outcome, correlate, dependency,
+                                  has_loop, member_outcome, negate, no_safe_match)
+    from generated_resources import LEGACY
 
 
 OBJECT = {"properties", "patternProperties", "additionalProperties", "propertyNames",
@@ -25,8 +27,6 @@ STRING = {"format", "minLength", "maxLength", "pattern"}
 
 
 def _active(key, kind):
-    if not kind:
-        return True
     if key in OBJECT:
         return kind == "object"
     if key in ARRAY:
@@ -36,39 +36,10 @@ def _active(key, kind):
     return key not in STRING or kind == "string"
 
 
-def annotations(node, resolver, kind, visit):
-    """Find evaluated locations only if validation reaches unevaluated*.
-
-    jsonschema tests each alternative for validity before collecting from
-    that alternative. A failing allOf can stop before any collection at all.
-    """
-    def child(rule, mode=ANNOTATIONS, absent=EMPTY):
-        return visit(rule, resolver.at(rule), kind, mode, absent)
-
-    for key, rule in node.items():
-        if key not in node.dialect.VALIDATORS:
-            continue
-        if key in ("$ref", "$dynamicRef", "$recursiveRef"):
-            target = resolver.lookup(rule, key)
-            if visit(target.contents, target.resolver, kind, ANNOTATIONS) is CYCLE:
-                return CYCLE
-        elif key in ("allOf", "anyOf", "oneOf"):
-            for branch in rule:
-                valid = child(branch, FIRST)
-                if valid is CYCLE or (valid is not False and child(branch) is CYCLE):
-                    return CYCLE
-        elif key == "if":
-            valid = child(rule, FIRST)
-            if (valid is True and child(rule) is CYCLE
-                    or conditional(node, valid, child) is CYCLE):
-                return CYCLE
-    return None
-
-
-def outcomes(node, resolver, kind, mode, visit, descend, missing, names):
+def outcomes(node, resolver, kind, mode, visit, descend):
     """Follow the active dialect and keep data descent separate from same-instance calls."""
-    def child(rule, how=mode, absent=EMPTY):
-        return visit(rule, resolver.at(rule), kind, how, absent)
+    def child(rule, how=mode):
+        return visit(rule, resolver.at(rule), kind, how)
 
     for key, rule in node.items():
         if key not in node.dialect.VALIDATORS:
@@ -76,10 +47,6 @@ def outcomes(node, resolver, kind, mode, visit, descend, missing, names):
         if key != "$ref" and "$ref" in node and node.dialect in LEGACY:
             continue
         if not _active(key, kind):
-            continue
-        if NONEMPTY in missing and key in ("properties", "patternProperties", "propertyNames",
-                                           "additionalProperties", "dependencies", "dependentSchemas",
-                                           "dependentRequired"):
             continue
         if key == "additionalItems" and not isinstance(node.get("items"), list):
             continue
@@ -91,52 +58,66 @@ def outcomes(node, resolver, kind, mode, visit, descend, missing, names):
         elif key == "not":
             yield negate(child(rule, FIRST))
         elif key == "if":
-            yield conditional(node, guard(rule, resolver, child(rule, FIRST)), child)
-        elif key in ("properties", "patternProperties", "dependentSchemas", "dependentRequired", "dependencies"):
-            object_only = kind == "object" or node.get("type") in ("object", ["object"])
-            if key == "patternProperties":
-                yield from patterns(rule, resolver, mode, descend, names, object_only)
-                continue
+            yield conditional(node, child(rule, FIRST), child)
+        elif key in ("properties", "dependentSchemas", "dependentRequired", "dependencies"):
             for name, sub in rule.items():
-                if name in missing:
-                    continue
                 if key == "properties":
-                    # An impossible value forbids its key. Conditions inside
-                    # the value constrain a different instance.
-                    value = descend(sub, resolver, None, mode)
-                    outcome = value if isinstance(value, bool) else None
+                    outcome = descend(sub, resolver, None, mode)
+                    outcome = correlate(outcome, sub, resolver.at(sub), field=name)
                 else:
                     # Dependencies keep the trigger and rule on the same object.
-                    outcome = (requirement(sub) if isinstance(sub, list)
-                               else visit(sub, resolver.at(sub), "object", mode))
-                yield dependency(name, outcome, object_only=object_only)
+                    outcome = requirement(sub) if isinstance(sub, list) else child(sub)
+                yield dependency(name, outcome)
         else:
-            if (key == "unevaluatedProperties" or
-                    key == "unevaluatedItems" and not isinstance(node.get("items"), (dict, bool))):
-                if visit(node, resolver, kind, ANNOTATIONS) is CYCLE:
-                    yield CYCLE
-            if key in ("prefixItems", "propertyNames",
+            if key in ("unevaluatedProperties", "unevaluatedItems"):
+                yield visit(node, resolver, kind, ANNOTATIONS)
+                if key == "unevaluatedItems" and covers_items(node):
+                    continue
+                if key == "unevaluatedProperties" and "additionalProperties" in node:
+                    continue
+            if key in ("patternProperties", "prefixItems", "propertyNames",
                        "items", "additionalItems", "additionalProperties",
                        "unevaluatedProperties", "unevaluatedItems"):
                 # JSON object keys are strings. Field values can be any JSON type.
+                if key == "patternProperties":
+                    for expr, sub in rule.items():
+                        value = descend(sub, resolver, None, mode)
+                        yield member_outcome(value, field=FieldSelector(pattern=expr))
+                    continue
                 rules = rule if isinstance(rule, list) else [rule]
                 shape = "string" if key == "propertyNames" else None
-                how = ALL_ERRORS if key == "unevaluatedProperties" else mode
-                summaries = [descend(sub, resolver, shape, how) for sub in rules]
-                yield True if all(s is True for s in summaries) else None
+                how = mode
+                if key == "unevaluatedItems":
+                    how = FIRST
+                elif key == "unevaluatedProperties":
+                    how = ALL_ERRORS
+                field, start = None, 1
+                if key in ("additionalProperties", "unevaluatedProperties"):
+                    field = FieldSelector(names=frozenset(node.get("properties", ())),
+                                          covered=frozenset(node.get("patternProperties", ())))
+                elif (key == "additionalItems" or
+                      key == "unevaluatedItems" and isinstance(node.get("items"), list)):
+                    start += len(node["items"])
+                elif key in ("items", "unevaluatedItems") and "prefixItems" in node.dialect.VALIDATORS:
+                    start += len(node.get("prefixItems", ()))
+                for index, sub in enumerate(rules, start):
+                    value = descend(sub, resolver, shape, how)
+                    yield member_outcome(value, position=index, field=field,
+                                         partial=key == "unevaluatedProperties")
+            elif key == "contains":
+                minimum, maximum = 1, None
+                if node.dialect not in LEGACY:
+                    minimum, maximum = node.get("minContains", 1), node.get("maxContains")
+                yield contains_outcome(descend(rule, resolver, None, FIRST), minimum, maximum)
             else:
-                for sub in children({key: rule}, node.dialect):
-                    descend(sub, resolver, None, FIRST)
-                yield simple(key, rule, kind, missing)
-                if not kind and key == "type" and isinstance(rule, str):
-                    kind = rule
+                yield simple(key, rule, kind)
 
 
 def check_cycles(schema, resolver):
     """Track the instance type, caller scope and validation mode on each path."""
     pending = [(schema, resolver, "object", FIRST)]
     results = {}
-    names = known_keys(resolver.document)
+    provisional, delayed = [], []
 
     def descend(node, parent, kind, mode):
         if isinstance(node, bool):
@@ -144,30 +125,42 @@ def check_cycles(schema, resolver):
         state = (node, parent.at(node), kind, mode)
         # A nested schema may prove an unconditional match, but a back edge
         # through data is legal. Check it independently after the parent.
-        pending.append(state)
-        return visit(*state)
+        provisional.append(set())
+        summary = visit(*state)
+        # A cycle may cross an in-progress parent. Discard even conditional
+        # loops at this boundary until the child is checked independently.
+        for key in provisional.pop():
+            del results[key]
+        # A child is checked independently only if its entire parent path is viable.
+        delayed.append(state)
+        return child_outcome(summary, len(delayed) - 1)
 
-    def visit(node, resolver, kind, mode, missing=EMPTY):
-        def same(rule, scope, shape, how, absent=EMPTY):
-            return visit(rule, scope, shape, how, frozenset(excluded) | absent)
-
+    def visit(node, resolver, kind, mode):
         if isinstance(node, bool):
-            return node
-        key = id(node), kind, mode, resolver.base, resolver.callers, missing
+            return True if mode == ANNOTATIONS else node
+        key = id(node), kind, mode, resolver.base, resolver.callers
         if key not in results:
             results[key] = CYCLE
-            excluded = set(missing)
-            if mode == ANNOTATIONS:
-                results[key] = annotations(node, resolver, kind, same)
+            if kind is None:
+                results[key] = across_types(lambda shape: visit(node, resolver, shape, mode))
+            elif mode == ANNOTATIONS:
+                results[key] = combine(annotations(node, resolver, kind, visit, descend))
             else:
-                values = outcomes(node, resolver, kind, mode, same, descend, excluded, names)
-                results[key] = combine(values, exhaustive=mode == ALL_ERRORS, excluded=excluded)
-            if results[key] is CYCLE:
-                # An ancestor may still be in progress across a data boundary.
-                del results[key]
-                return CYCLE
+                values = outcomes(node, resolver, kind, mode, visit, descend)
+                value = combine(values, exhaustive=mode == ALL_ERRORS)
+                results[key] = correlate(value, node, resolver)
+            if provisional and has_loop(results[key]):
+                provisional[-1].add(key)
         return results[key]
 
+    seen = set()
     while pending:
-        if no_safe_match(visit(*pending.pop())):
+        result = visit(*pending.pop())
+        if no_safe_match(result):
             raise SchemaError("Circular output references on the same instance")
+        if not isinstance(result, Condition):
+            continue
+        for index, _ in result.children:
+            if index not in seen:
+                pending.append(delayed[index])
+                seen.add(index)

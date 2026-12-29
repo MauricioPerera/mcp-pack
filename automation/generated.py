@@ -109,7 +109,7 @@ def cases(tool):
             not (hints.get("readOnlyHint") is True or
                  (hints.get("destructiveHint") is False and hints.get("openWorldHint") is False))):
         return [], "unsafe or unspecified effects"
-    encoded = json.dumps(tool["inputSchema"], default=str)
+    encoded = json.dumps(schema_numbers(tool["inputSchema"]), default=str)
     if re.search(r'(?i)"(?:password|secret|token|api[_-]?key|authorization)"\s*:', encoded):
         return [], "sensitive field"
     try:
@@ -178,7 +178,11 @@ def exercise(tools, invoke):
                 bindings.setdefault(keys[0], identifiers["id"])
             if bindings:
                 bound = {**examples[0], **bindings}
-                if (wire_arguments(bound) is not None and
+                try:
+                    encoded = wire_arguments(bound)
+                except (ValueError, OverflowError):
+                    encoded = None
+                if (encoded is not None and
                         validator(tool["inputSchema"], exact=True).is_valid(schema_numbers(bound))):
                     examples = [bound]
         if not examples:

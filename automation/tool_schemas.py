@@ -1,6 +1,10 @@
 """Catalog comparison shared by the standalone verifier and the portable builder."""
 from decimal import Decimal, InvalidOperation
 import json
+import sys
+
+
+_MAX_INT_DIGITS = getattr(sys.int_info, "default_max_str_digits", 4300)
 
 
 SCHEMA_MAPS = {"properties", "patternProperties", "definitions", "$defs", "dependentSchemas"}
@@ -18,13 +22,42 @@ TUPLE_DIALECTS = {
 }
 
 
+def _integer(token):
+    # Keep oversized coefficients decimal, even on hosts with no configured
+    # int conversion limit. The JSON decoder has already checked the syntax.
+    if len(token) > _MAX_INT_DIGITS + (token[0] == "-"):
+        return Decimal(token)
+    try:
+        return int(token)
+    except ValueError:  # A host may set a lower limit.
+        return Decimal(token)
+
+
+def compact_number(value, budget):
+    """Keep exact integers representable in validation errors and JSON examples."""
+    limit = getattr(sys, "get_int_max_str_digits", lambda: 0)() or budget
+    limit = min(limit, budget)
+    if type(value) is int:
+        # 2**3 < 10. Avoid converting ordinary integers to Decimal and back.
+        if value.bit_length() <= 3 * limit:
+            return value
+        value = Decimal(value)
+    if not value.is_finite():
+        raise ValueError("non-finite number")
+    if not value:
+        return 0
+    if value.adjusted() < limit and value == value.to_integral_value():
+        return int(value)
+    return value
+
+
 def schema_json(data):
     """Decode numbers exactly for comparison, including fractions and exponents."""
     def invalid_number(value):
         raise ValueError(f"Invalid JSON number: {value}")
 
     try:
-        return json.loads(data, parse_float=Decimal, parse_constant=invalid_number)
+        return json.loads(data, parse_int=_integer, parse_float=Decimal, parse_constant=invalid_number)
     except InvalidOperation as exc:
         raise ValueError("Invalid schema number") from exc
 

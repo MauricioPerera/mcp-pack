@@ -74,7 +74,7 @@ def notices(root, target, name):
             shutil.copyfile(f, folder / f.name)
             found = True
     if not found:
-        print("Review missing notices:", name, file=sys.stderr)
+        diagnostic(f"Review missing notices: {name}\n")
 
 
 def discover_package(src):
@@ -203,7 +203,7 @@ def build(opt, tmp, out):
             if opt.license:
                 shutil.copyfile(opt.license, out / "licenses" / "SERVER-LICENSE")
             else:
-                print("Supply server notices before redistribution", file=sys.stderr)
+                diagnostic("Supply server notices before redistribution\n")
             continue
         env = compile_go(src, meta["package"], arch, server)
         fmt = "{{if .Module}}{{.Module.Path}}|{{.Module.Version}}|{{.Module.Dir}}{{end}}"

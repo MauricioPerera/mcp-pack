@@ -7,10 +7,14 @@ from jsonschema import SchemaError
 from referencing.exceptions import Unresolvable
 
 if __package__:
-    from .generated_resources import LEGACY, Document, SchemaObject, children, dialect_of, local_schema, references
+    from .generated_evaluated import unevaluated
+    from .generated_resources import (LEGACY, Document, SchemaObject, children, dialect_of,
+                                      local_schema, references, uri_fields)
     from .generated_applicators import check_cycles
 else:
-    from generated_resources import LEGACY, Document, SchemaObject, children, dialect_of, local_schema, references
+    from generated_evaluated import unevaluated
+    from generated_resources import (LEGACY, Document, SchemaObject, children, dialect_of,
+                                     local_schema, references, uri_fields)
     from generated_applicators import check_cycles
 
 
@@ -86,18 +90,26 @@ class Scope:
         except (Unresolvable, RecursionError) as exc:
             raise SchemaError("Invalid or excessively deep output reference") from exc
 
+    def check_input_uris(self, schema):
+        """Follow input targets for URI syntax, leaving callability to sampling."""
+        if isinstance(schema, SchemaObject):
+            _resolve_all(self, schema, schema.dialect, inputs=True)
+
 
 def reference_handlers(cls):
     """Keep meta-schema validators on jsonschema's own resolver."""
     def handler(keyword):
-        def validate(check, ref, value, schema):
+        def validate(check, rule, value, schema):
             if not isinstance(check._resolver, Scope):
-                return cls.VALIDATORS[keyword](check, ref, value, schema)
-            target, scope = check._resolver.lookup(ref, keyword)
+                return cls.VALIDATORS[keyword](check, rule, value, schema)
+            if keyword in ("unevaluatedProperties", "unevaluatedItems"):
+                return unevaluated(check, keyword, rule, value, schema)
+            target, scope = check._resolver.lookup(rule, keyword)
             return check.descend(value, target, resolver=scope)
         return validate
 
-    return {key: handler(key) for key in ("$dynamicRef", "$recursiveRef") if key in cls.VALIDATORS}
+    keys = ("$dynamicRef", "$recursiveRef", "unevaluatedProperties", "unevaluatedItems")
+    return {key: handler(key) for key in keys if key in cls.VALIDATORS}
 
 
 def _check_aliases(declarations, aliases):
@@ -111,20 +123,27 @@ def _check_aliases(declarations, aliases):
                 raise SchemaError("Circular chain of output $ref values")
 
 
-def _resolve_all(resolver, schema, dialect):
+def _resolve_all(resolver, schema, dialect, *, inputs=False):
     """Index explicit extension targets in document order, even across multiple hops."""
-    explicit = set()
+    explicit, history, errors = frozenset(), set(), []
     while True:
-        pending, seen, new, missing = [schema], set(), set(), []
+        pending, seen, reachable, missing = [schema], set(), set(), []
         declarations, aliases = set(), {}
         while pending:
             node = pending.pop()
             if not isinstance(node, SchemaObject) or id(node) in seen:
                 continue
             seen.add(id(node))
-            for key, ref in references(node):
-                if key == "$recursiveRef" and ref != "#":
-                    raise SchemaError("Draft 2019-09 recursive references must point to #")
+            try:
+                links = tuple(references(uri_fields(node, inputs), dialect=node.dialect))
+            except SchemaError as exc:
+                # A pointer can activate a dormant legacy reference sibling.
+                errors.append(exc)
+                continue
+            for key, ref in links:
+                if not inputs and key == "$recursiveRef" and ref != "#":
+                    errors.append(SchemaError("Draft 2019-09 recursive references must point to #"))
+                    continue
                 try:
                     target, _, _ = resolver.at(node)._target(ref)
                 except (LookupError, TypeError, ValueError):
@@ -133,24 +152,40 @@ def _resolve_all(resolver, schema, dialect):
                 if key == "$ref":
                     aliases[id(node)] = id(target)
                 if isinstance(target, SchemaObject):
-                    if target.dialect is None:
-                        new.add(id(target))
-                    else:
+                    # Only pointers can promote opaque data. A provisional ID
+                    # or anchor cannot keep its own declaration alive.
+                    if target.dialect is None or (id(target) in explicit and "#/" in ref):
+                        reachable.add(id(target))
+                    if target.dialect is not None:
                         pending.append(target)
             cls = node.dialect
             if cls not in LEGACY or "$ref" not in node:
-                pending.extend(children(node, cls))
+                pending.extend(children(node, cls, lexical=inputs))
                 for name in ("definitions", "$defs"):
                     group = node.get(name)
                     if isinstance(group, dict):
                         declarations.update(id(child) for child in group.values())
-        if not new:
+        if reachable == explicit:
             # Intermediate anchors can move when their resource is discovered.
             # Only the final index can prove uniqueness and resolution.
+            if errors:
+                raise errors[0]
             resolver.document.check_unique()
+            if inputs:
+                # Follow URI syntax even through an unusable optional target.
+                # Only expose fully validated targets to the runtime resolver.
+                if explicit:
+                    errors = resolver.document.reindex(schema, dialect, explicit, optional=True)
+                    if errors:
+                        raise errors[0]
+                    resolver.document.check_unique()
+                return
             if missing:
                 raise SchemaError(f"Unresolvable output reference: {missing[0]!r}")
             _check_aliases(declarations, aliases)
             return
-        explicit.update(new)
-        resolver.document.reindex(schema, dialect, explicit)
+        history.add(explicit)
+        explicit = frozenset(reachable)
+        if explicit in history:
+            raise SchemaError("Inconsistent scopes for explicit schema targets")
+        errors = resolver.document.reindex(schema, dialect, explicit, optional=inputs, lexical=inputs)

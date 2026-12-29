@@ -1,187 +1,140 @@
-"""Static paths through JSON Schema guards, without inventing instance data."""
-from dataclasses import dataclass
+"""Compose JSON Schema predicates in the validator's evaluation order."""
+if __package__:
+    from .generated_conditions import (ANY, EMPTY, Condition, Term, cardinality, intersect,
+                                       paths_of, predicate, reachable, requirement, summarize, union)
+else:
+    from generated_conditions import (ANY, EMPTY, Condition, Term, cardinality, intersect,
+                                      paths_of, predicate, reachable, requirement, summarize, union)
+
 
 FIRST, ALL_ERRORS, ANNOTATIONS = "first", "all", "annotations"
 
-# A term requires its first set of keys or predicate tokens and forbids the simultaneous
-# presence of any group in its second set. A set of terms is a disjunction.
-EMPTY = frozenset()
-ANY = frozenset({(EMPTY, EMPTY)})
-MAX_TERMS = 32
-NONEMPTY = ("size", 1)
+
+def child_outcome(value, index):
+    """Keys inside a property value do not constrain the parent object."""
+    p = paths_of(value)
+    result = summarize(p.yes, p.no, p.loop)
+    valid = paths_of(result if isinstance(result, bool) else None)
+    return Condition(valid.yes, valid.no, EMPTY, ((index, ANY),))
 
 
-@dataclass(frozen=True)
-class Condition:
-    """Paths that can succeed, fail or recurse on the same instance."""
-    yes: frozenset
-    no: frozenset
-    loop: frozenset = EMPTY
+def contains_outcome(value, minimum, maximum):
+    """Only nonempty arrays visit a child. Count matches, not the array length."""
+    child = paths_of(value)
+    enough, short = cardinality("minItems", minimum)
+    within, over = (ANY, EMPTY) if maximum is None else cardinality("maxItems", maximum)
+    if not child.yes:
+        yes, no = (EMPTY, ANY) if minimum else (ANY, EMPTY)
+    elif maximum is not None and maximum < minimum:
+        yes, no = EMPTY, ANY
+    elif child.no:
+        yes, no = enough, ANY if minimum else over
+    else:
+        yes, no = intersect(enough, within), union(short, over)
+    return summarize(yes, no, children=reachable((frozenset({Term(minimum=1)}), child)))
 
 
-CYCLE = Condition(EMPTY, EMPTY, ANY)
-CONSTANTS = {True: Condition(ANY, EMPTY), False: Condition(EMPTY, ANY), None: Condition(ANY, ANY)}
+def member_outcome(value, *, field=None, position=1, partial=False):
+    """A property or item can only be checked if the container is large enough."""
+    paths = paths_of(value)
+    selectors = frozenset({field}) if field is not None else EMPTY
+    active = frozenset({Term(minimum=position, needed=selectors)})
+    yes = ANY
+    if selectors and not paths.yes and not partial:
+        # Other applicators may have already evaluated an unevaluated* slot.
+        yes = frozenset({Term(blocked=selectors)})
+    return summarize(yes, active if paths.no else EMPTY, children=reachable((active, paths)))
 
 
-def _paths(value):
-    return value if isinstance(value, Condition) else CONSTANTS[value]
-
-
-def _result(yes, no, loop=EMPTY):
-    if not yes and not no:
-        return CYCLE
-    if not loop:
-        if not no:
-            return True
-        if not yes:
-            return False
-        if yes == no == ANY:
-            return None
-    return Condition(yes, no, loop)
+def has_loop(value):
+    return isinstance(value, Condition) and bool(value.loop)
 
 
 def no_safe_match(value):
-    return isinstance(value, Condition) and bool(value.loop) and not value.yes
+    return has_loop(value) and not value.yes
 
 
-def requirement(names):
-    group = frozenset(names)
-    if not group:
-        return True
-    return Condition(frozenset({(group, EMPTY)}), frozenset({(EMPTY, frozenset({group}))}))
+def correlate(value, rule, scope, field=None):
+    """Keep overlapping outcomes distinct across repeated same-instance tests."""
+    paths = paths_of(value)
+    if not paths.yes or not paths.no or not intersect(paths.yes, paths.no):
+        return value
+    yes, no = predicate(rule, scope, field)
+    return summarize(intersect(paths.yes, yes), intersect(paths.no, no), paths.loop, paths.children)
 
 
 def negate(value):
     if isinstance(value, Condition):
-        return _result(value.no, value.yes, value.loop)
+        return summarize(value.no, value.yes, value.loop, value.children)
     return not value if isinstance(value, bool) else value
 
 
-def _union(*options):
-    terms = EMPTY.union(*options)
-    return ANY if len(terms) > MAX_TERMS or (EMPTY, EMPTY) in terms else terms
-
-
-def _compatible(present, groups):
-    """n different required names imply that the object has at least n keys."""
-    lower = sum(isinstance(key, str) for key in present)
-    for key in present:
-        if isinstance(key, tuple) and key[0] == "size":
-            lower = max(lower, key[1])
-    for group in groups:
-        if group <= present:
-            return False
-        if len(group) == 1:
-            key = next(iter(group))
-            if isinstance(key, tuple) and key[0] == "size" and key[1] <= lower:
-                return False
-    return True
-
-
-def _intersect(left, right):
-    """Bound work on nested alternatives. On overflow any keys may be possible."""
-    if left == ANY:
-        return right
-    if right == ANY:
-        return left
-    terms = set()
-    for required, forbidden in left:
-        for keys, groups in right:
-            present = required | keys
-            absent = forbidden | groups
-            if _compatible(present, absent):
-                terms.add((present, absent))
-                if len(terms) > MAX_TERMS:
-                    return ANY
-    return frozenset(terms)
-
-
-def combine(results, *, stop=False, exhaustive=False, excluded=None):
+def combine(results, *, stop=False, exhaustive=False):
     """Conjoin guards. For disjunction apply De Morgan's law in evaluation order."""
     yes, no, loop = ANY, EMPTY, EMPTY
+    children = []
     for value in results:
-        p = _paths(negate(value) if stop else value)
+        p = paths_of(negate(value) if stop else value)
         # A first error ends this path. Exhaustive validation keeps running
         # after that error, so the next branch can still recurse.
-        active = _union(yes, no) if exhaustive else yes
-        loop = _union(loop, _intersect(active, p.loop))
+        active = union(yes, no) if exhaustive else yes
+        if p.children:
+            children.append((active, p))
+        loop = union(loop, intersect(active, p.loop))
         if exhaustive:
-            no = _intersect(no, _union(p.yes, p.no))
-        no = _union(no, _intersect(yes, p.no))
-        yes = _intersect(yes, p.yes)
-        # Only a successful prefix can reach the next first-error keyword.
-        if excluded is not None and not exhaustive:
-            excluded.update(missing(yes))
+            no = intersect(no, union(p.yes, p.no))
+        no = union(no, intersect(yes, p.no))
+        yes = intersect(yes, p.yes)
         if not yes and (not exhaustive or not no):
             break
-    return _result(no, yes, loop) if stop else _result(yes, no, loop)
+    value = summarize(yes, no, loop, reachable(*children))
+    return negate(value) if stop else value
 
 
-def dependency(name, outcome, *, object_only):
+def dependency(name, outcome):
     """A missing trigger skips its rule even during exhaustive validation."""
     trigger = requirement([name])
-    if not object_only:
-        # A non-object satisfies 'required' but never triggers a dependency.
-        trigger = combine((None, trigger))
     return combine((negate(trigger), outcome), stop=True)
 
 
-def correlate(value, token, inverse=False):
-    """A repeated test on the same instance has a single truth value."""
-    paths = _paths(value)
-    if not _intersect(paths.yes, paths.no):
-        return value
-    atom = requirement([token])
-    if inverse:
-        atom = negate(atom)
-    return _result(_intersect(paths.yes, atom.yes), _intersect(paths.no, atom.no), paths.loop)
-
-
-def missing(terms):
-    """Only individual keys excluded on every viable path are known absent."""
-    def excluded(term):
-        return frozenset(name for group in term[1] if len(group) == 1
-                         for name in group if isinstance(name, str) or name == NONEMPTY)
-    return frozenset.intersection(*map(excluded, terms)) if terms else EMPTY
-
-
 def alternatives(key, rules, child, mode):
-    def sequential():
-        absent = EMPTY
-        for rule in rules:
-            result = child(rule, ALL_ERRORS if key == "anyOf" else mode, absent)
-            yield result
-            if key == "anyOf":
-                absent |= missing(_paths(result).no)
-            elif mode == FIRST:
-                absent |= missing(_paths(result).yes)
-
-    if key in ("allOf", "anyOf"):
-        return combine(sequential(), stop=key == "anyOf", exhaustive=key == "allOf" and mode == ALL_ERRORS)
+    if key == "allOf":
+        return combine((child(rule, mode) for rule in rules), exhaustive=mode == ALL_ERRORS)
+    if key == "anyOf":
+        return combine((child(rule, ALL_ERRORS) for rule in rules), stop=True)
 
     # oneOf consumes all errors before its first match. Each remaining
     # alternative then runs in first-error mode, even after two matches.
     none, one, many, loop = ANY, EMPTY, EMPTY, EMPTY
+    children = []
     for rule in rules:
-        before = _paths(child(rule, ALL_ERRORS) if none else False)
-        after = _paths(child(rule, FIRST) if one or many else False)
-        loop = _union(loop, _intersect(none, before.loop),
-                      _intersect(_union(one, many), after.loop))
-        many = _union(_intersect(many, _union(after.yes, after.no)), _intersect(one, after.yes))
-        one = _union(_intersect(one, after.no), _intersect(none, before.yes))
-        none = _intersect(none, before.no)
+        before = paths_of(child(rule, ALL_ERRORS) if none else False)
+        after = paths_of(child(rule, FIRST) if one or many else False)
+        children.extend(((none, before), (union(one, many), after)))
+        loop = union(loop, intersect(none, before.loop),
+                     intersect(union(one, many), after.loop))
+        many = union(intersect(many, union(after.yes, after.no)), intersect(one, after.yes))
+        one = union(intersect(one, after.no), intersect(none, before.yes))
+        none = intersect(none, before.no)
         if not (none or one or many):
-            return CYCLE
-    return _result(one, _union(none, many), loop)
+            break
+    return summarize(one, union(none, many), loop, reachable(*children))
 
 
 def conditional(node, condition, child):
-    gate = _paths(condition)
-    yes = _paths(child(node.get("then", True), absent=missing(gate.yes)) if gate.yes else False)
-    no = _paths(child(node.get("else", True), absent=missing(gate.no)) if gate.no else False)
+    return guarded(condition, lambda: child(node.get("then", True)),
+                   lambda: child(node.get("else", True)))
+
+
+def guarded(condition, on_match, otherwise=lambda: True):
+    """Evaluate reachable branches and keep the conditions governing each path."""
+    gate = paths_of(condition)
+    yes = paths_of(on_match() if gate.yes else False)
+    no = paths_of(otherwise() if gate.no else False)
 
     def reached(left, right):
-        return _union(_intersect(gate.yes, left), _intersect(gate.no, right))
+        return union(intersect(gate.yes, left), intersect(gate.no, right))
 
-    return _result(reached(yes.yes, no.yes), reached(yes.no, no.no),
-                   _union(gate.loop, reached(yes.loop, no.loop)))
+    return summarize(reached(yes.yes, no.yes), reached(yes.no, no.no),
+                     union(gate.loop, reached(yes.loop, no.loop)),
+                     reachable((ANY, gate), (gate.yes, yes), (gate.no, no)))
