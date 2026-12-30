@@ -10,12 +10,12 @@ if __package__:
     from . import generated
     from .generated_evaluated import _locations
     from .generated_resources import LEGACY
-    from .persistence import arguments_for
+    from .persistence import arguments_for, has_marker
 else:
     import generated
     from generated_evaluated import _locations
     from generated_resources import LEGACY
-    from persistence import arguments_for
+    from persistence import arguments_for, has_marker
 
 
 # An unresolved optional field or alternative cannot serve as positive evidence.
@@ -145,16 +145,25 @@ def _uniform(check, field, samples):
     return visit(check.schema, check._resolver, dialect, samples)
 
 
-def tag_field(writer, examples):
+def tag_field(writer, examples, *, markers=()):
     schema = writer["inputSchema"]
     check = generated.validator(schema, exact=True)
     names = ("tags", "labels", "categories")
     keys = dict.fromkeys(key for key in schema.get("properties", {}) if key in names)
-    if any(op in schema for op in ("$ref", "if", "allOf", "anyOf", "oneOf", "dependencies", "dependentSchemas")):
+    patterns = schema.get("patternProperties", {})
+    for name in names:
+        if any(re.search(pattern, name) for pattern in patterns):
+            keys.setdefault(name)
+    if schema.keys() & {"$ref", "$dynamicRef", "$recursiveRef", "if", "allOf", "anyOf", "oneOf",
+                        "dependencies", "dependentSchemas"}:
         keys.update(dict.fromkeys(names))
-    for key in keys:
+    # Prefer an unoccupied field. Replacing a required value is safe only
+    # when every final request still carries its own persistence marker.
+    for key in sorted(keys, key=lambda name: any(name in args for args, _ in examples)):
         try:
             samples = [arguments_for(writer, {**args, key: group}) for args, group in examples]
+            if any(not has_marker(sample, token) for sample, token in zip(samples, markers)):
+                continue
             if None not in samples and _uniform(check, key, generated.schema_numbers(samples)):
                 return key
         except _UNUSABLE:

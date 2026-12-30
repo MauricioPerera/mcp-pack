@@ -105,18 +105,24 @@ def _declarations(schema, sent, observed=None):
                     nested = value[name] if value is not None else None
                     yield from visit(children, nested, name if name in sent else None)
             return
-        # A typed ID can stand alone even if the schema allows extra metadata.
+        # Defer a receipt requiring metadata until the first reply proves
+        # that it is distinct from the submitted value and selects a branch.
         ids = {key for key, children in fields.items()
                if is_identifier(key) and any(typed(*rule) for rule in children)}
-        if not ids or not required <= ids:
+        if not ids or (value is None and not required <= ids):
             return
         original = sent[field]
         if value is None:
             samples = original if isinstance(original, list) else [original]
             if not any(accepts(v, rules) for v in samples):
                 yield ids, None
-        elif (field not in value and value.keys() <= fields.keys() and ids.intersection(value)
+        elif (field not in value and ids.intersection(value)
               and distinct_receipt(value, original) and accepts(value, rules)):
+            extra = value.keys() - fields.keys()
+            if extra and isinstance(original, (dict, list)):
+                return
+            if any(map(is_identifier, extra)):
+                raise ValueError("Ambiguous receipt identity")
             yield ids, value
 
     def visit(rules, value, field=None):

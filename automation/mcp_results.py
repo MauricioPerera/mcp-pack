@@ -8,6 +8,9 @@ def message(reply):
     """Check IDs before dispatch, including server pings and negative controls."""
     if not isinstance(reply, dict) or reply.get("jsonrpc") != "2.0":
         raise ValueError("Invalid JSON-RPC version")
+    if "method" in reply:
+        if not isinstance(reply["method"], str) or "result" in reply or "error" in reply:
+            raise ValueError("Invalid JSON-RPC request or notification")
     if "id" in reply:
         value = reply["id"]
         # schema_json decodes JSON numbers as int or Decimal, never float.
@@ -37,6 +40,19 @@ def response(reply, seq, method, negative):
     if negative:
         check_content(reply["result"], expected_error=True)
     return reply["result"]
+
+
+def reference_text(reply, *, implicit_text=False):
+    """Validate the entire reference result before decoding its leading text."""
+    blocks = reply.get("content")
+    # Direct, uncatalogued sessions also support the original text-only format.
+    if (implicit_text and isinstance(blocks, list) and len(blocks) == 1
+            and isinstance(blocks[0], dict) and blocks[0].keys() == {"text"}):
+        reply = dict(reply, content=[dict(blocks[0], type="text")])
+    check_content(reply)
+    if not reply["content"] or reply["content"][0]["type"] != "text":
+        raise ValueError("Expected leading MCP text")
+    return reply["content"][0]["text"]
 
 
 def _strings(obj, *keys):

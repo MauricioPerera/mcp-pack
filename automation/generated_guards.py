@@ -1,12 +1,14 @@
 """Compose JSON Schema predicates in the validator's evaluation order."""
 if __package__:
-    from .generated_conditions import (ANY, EMPTY, KINDS, MATCH_ALL, Condition, FieldSelector,
+    from .generated_conditions import (ANY, EMPTY, KINDS, Condition, FieldSelector,
                                        Term, cardinality, intersect, paths_of, predicate, reachable,
                                        requirement, summarize, union)
+    from .generated_coverage import MATCH_ALL
 else:
-    from generated_conditions import (ANY, EMPTY, KINDS, MATCH_ALL, Condition, FieldSelector,
+    from generated_conditions import (ANY, EMPTY, KINDS, Condition, FieldSelector,
                                       Term, cardinality, intersect, paths_of, predicate, reachable,
                                       requirement, summarize, union)
+    from generated_coverage import MATCH_ALL
 
 
 FIRST, ALL_ERRORS, ANNOTATIONS = "first", "all", "annotations"
@@ -53,7 +55,8 @@ def member_outcome(value, *, field=None, position=1):
     paths = paths_of(value)
     selectors = frozenset({field}) if field is not None else EMPTY
     active = frozenset({Term(minimum=position, needed=selectors)})
-    yes = ANY
+    # Success constrains every selected value. Failure may concern some other key.
+    yes = paths.yes if field is not None else ANY
     if not paths.yes:
         if field is None or field == FieldSelector() or field.pattern in MATCH_ALL:
             yes = frozenset({Term(maximum=position - 1)})

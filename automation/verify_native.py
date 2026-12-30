@@ -52,7 +52,8 @@ def check_target(root, arch, manifest):
 
 
 def session(proc, protocol, profile="generic", restart=False, expected=None, probe=None):
-    if profile == "generated":
+    verified = profile in ("generated", "persistence", "node", "time", "legacy")
+    if verified:
         if __package__:
             from . import generated
         else:
@@ -73,7 +74,8 @@ def session(proc, protocol, profile="generic", restart=False, expected=None, pro
                     continue
                 raise ValueError("Unsupported server request")
             result = mcp_results.response(reply, seq, method, negative)
-            if method == "tools/call" and profile == "persistence":
+            # A custom probe bypasses both exercise() and the reference call().
+            if method == "tools/call" and verified and probe is not None:
                 mcp_results.check_content(result)
             if method == "tools/list":
                 page = result
@@ -85,7 +87,7 @@ def session(proc, protocol, profile="generic", restart=False, expected=None, pro
                     definitions = schemas(page["tools"])
                     if actual.keys() & definitions.keys():
                         raise ValueError("Invalid or duplicate tool name")
-                    if profile == "generated":
+                    if verified:
                         generated.check_schemas(page["tools"])
                     actual.update(definitions)
             # Generic callbacks use native JSON only after the exact ID check.
@@ -119,7 +121,9 @@ def session(proc, protocol, profile="generic", restart=False, expected=None, pro
                 reply = request(seq, "tools/call", {"name": name, "arguments": arguments})
                 if reply.get("isError", False) is not False:
                     raise ValueError(f"Tool error: {reply}")
-                data = json.loads(reply["content"][0]["text"])
+                data = schema_json(mcp_results.reference_text(reply, implicit_text=expected is None))
+                if not isinstance(data, dict):
+                    raise ValueError("Expected a reference result object")
                 print("tools/call", name, arguments, data, flush=True)
                 return data
 

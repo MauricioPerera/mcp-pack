@@ -7,17 +7,19 @@ from referencing.exceptions import Unresolvable
 
 if __package__:
     from .generated_numbers import output_validator, sample_number, schema_numbers, validator, wire_arguments
-    from .generated_resources import dialect_of, local_schema
+    from .generated_resources import SchemaObject, dialect_of, local_schema
     from .mcp_results import check_content
     from .record_ids import is_identifier, returned_ids
-    from .record_lookups import bindings_for, call_schema, conjunctive_fields, is_lookup, required_fields
+    from .record_lookups import (SAMPLE_ERRORS, bindings_for, call_schema, conjunctive_fields,
+                                 hints_for, is_lookup, required_fields, sensitive_fields)
     from .tool_schemas import literal
 else:
     from generated_numbers import output_validator, sample_number, schema_numbers, validator, wire_arguments
-    from generated_resources import dialect_of, local_schema
+    from generated_resources import SchemaObject, dialect_of, local_schema
     from mcp_results import check_content
     from record_ids import is_identifier, returned_ids
-    from record_lookups import bindings_for, call_schema, conjunctive_fields, is_lookup, required_fields
+    from record_lookups import (SAMPLE_ERRORS, bindings_for, call_schema, conjunctive_fields,
+                                hints_for, is_lookup, required_fields, sensitive_fields)
     from tool_schemas import literal
 
 FORMATS = {"date": "2024-01-15", "time": "12:00:00Z", "date-time": "2024-01-15T12:00:00Z",
@@ -49,6 +51,8 @@ def sample(schema, root, name="", full=False, depth=0, budget=None):
         raise ValueError("recursive or impossible schema")
     if schema is True:
         return "sample"
+    if isinstance(schema, SchemaObject) and schema.dialect is None:
+        raise ValueError("Unvalidated optional schema target")
     dialect = dialect_of(schema, dialect_of(root, Draft202012Validator))
     if dialect.ID_OF(schema):
         root = schema
@@ -109,17 +113,12 @@ def sample(schema, root, name="", full=False, depth=0, budget=None):
     return text.ljust(length, "x")[:limit]
 
 
-# Only sampled candidates can be skipped. Catalog validation and replies remain strict.
-_SAMPLE_ERRORS = (LookupError, ValueError, TypeError, ArithmeticError, RecursionError,
-                  SchemaError, Unresolvable)
-
-
 def _candidate(check, args):
     try:
         native = wire_arguments(args)
-        if isinstance(native, dict) and check.is_valid(schema_numbers(native)):
+        if isinstance(native, dict) and not sensitive_fields(native) and check.is_valid(schema_numbers(native)):
             return native
-    except _SAMPLE_ERRORS:
+    except SAMPLE_ERRORS:
         return None
 
 
@@ -132,12 +131,12 @@ def cases(tool, *, identifiers=None):
         return [bound], ""
 
     found = []
-    read = (tool.get("annotations") or {}).get("readOnlyHint") is True
+    read = hints_for(tool).get("readOnlyHint") is True
     for full in ((False, True) if read else (False,)):
         budget = [SAMPLE_WORK]
         try:
             args = sample(check.schema, check.schema, full=full, budget=budget)
-        except _SAMPLE_ERRORS:
+        except SAMPLE_ERRORS:
             continue
         if bindings and isinstance(args, dict):
             bound = _candidate(check, {**args, **bindings})
@@ -146,16 +145,13 @@ def cases(tool, *, identifiers=None):
         native = _candidate(check, args)
         if native is not None and literal(native) not in map(literal, found):
             found.append(native)
-    # A writer's first conjunct may declare only an optional parent. Use the
-    # remaining sample budget to combine required fields, then validate as usual.
-    if not read and not found and isinstance(check.schema, dict):
+    # A conjunction can split the payload or the arguments accompanying a bound ID.
+    if (bindings or not found) and isinstance(check.schema, dict):
         try:
-            fields = conjunctive_fields(check, budget, SAMPLE_DEPTH, SAMPLE_FIELDS)
-            args = {key: sample(rule, root, key, depth=depth, budget=budget)
-                    for key, rule, root, depth in fields}
+            args = dict(conjunctive_fields(check, budget, SAMPLE_DEPTH, SAMPLE_FIELDS, sample, bindings))
             if args and (native := _candidate(check, {**args, **bindings})) is not None:
                 return [native], ""
-        except _SAMPLE_ERRORS:
+        except SAMPLE_ERRORS:
             pass
     return found, "no valid bounded example"
 
@@ -193,10 +189,10 @@ def exercise(tools, invoke):
             result = invoke(name, args)
             check_result(tool, result)
             data = result.get("structuredContent")
-            if ((tool.get("annotations") or {}).get("readOnlyHint") is False
-                    and isinstance(data, dict)):
+            if hints_for(tool).get("readOnlyHint") is False and isinstance(data, dict):
                 # Compare the same JSON numbers the peer saw on the wire.
-                for key, value in returned_ids(schema_numbers(data), schema_numbers(args)).items():
+                receipt = returned_ids(schema_numbers(data), schema_numbers(args), tool.get("outputSchema"))
+                for key, value in receipt.items():
                     if type(value) in (int, str):
                         identifiers[key] = value
             count += 1

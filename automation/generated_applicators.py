@@ -2,17 +2,19 @@
 from jsonschema import SchemaError
 
 if __package__:
-    from .generated_annotations import annotations, prefix_size, remaining_names
+    from .generated_annotations import annotations, prefix_size, remaining_names, uncovered_properties
     from .generated_conditions import (CYCLE, KINDS, Condition, FieldSelector, across_types,
-                                       field_kinds, paths_of, requirement, simple)
+                                       paths_of, requirement, simple)
+    from .generated_coverage import field_kinds
     from .generated_guards import (ALL_ERRORS, ANNOTATIONS, FIRST, alternatives, child_outcome,
                                    combine, conditional, contains_outcome, correlate, dependency,
                                    guarded, has_loop, member_outcome, negate, no_safe_match)
     from .generated_resources import LEGACY
 else:
-    from generated_annotations import annotations, prefix_size, remaining_names
+    from generated_annotations import annotations, prefix_size, remaining_names, uncovered_properties
     from generated_conditions import (CYCLE, KINDS, Condition, FieldSelector, across_types,
-                                      field_kinds, paths_of, requirement, simple)
+                                      paths_of, requirement, simple)
+    from generated_coverage import field_kinds
     from generated_guards import (ALL_ERRORS, ANNOTATIONS, FIRST, alternatives, child_outcome,
                                   combine, conditional, contains_outcome, correlate, dependency,
                                   guarded, has_loop, member_outcome, negate, no_safe_match)
@@ -71,18 +73,16 @@ def outcomes(node, resolver, kind, mode, visit, descend):
                     outcome = requirement(sub) if isinstance(sub, list) else child(sub)
                 yield dependency(name, outcome)
         elif key in ("unevaluatedProperties", "unevaluatedItems"):
-            def remaining():
-                if kind == "array":
-                    return member_outcome(descend(rule, resolver, None, FIRST),
-                                          position=prefix_size(node) + 1)
-                return member_outcome(descend(rule, resolver, None, ALL_ERRORS),
-                                      field=remaining_names(node))
-
-            yield guarded(visit(node, resolver, kind, ANNOTATIONS), remaining)
+            coverage = visit(node, resolver, kind, ANNOTATIONS)
+            if kind == "array":
+                yield guarded(coverage, lambda: member_outcome(descend(rule, resolver, None, FIRST),
+                                                               position=prefix_size(node) + 1))
+            else:
+                yield uncovered_properties(node, coverage, lambda: descend(rule, resolver, None, ALL_ERRORS))
         elif key == "patternProperties":
             for expr, sub in rule.items():
-                value = descend(sub, resolver, None, mode)
-                yield member_outcome(value, field=FieldSelector(pattern=expr))
+                field = FieldSelector(pattern=expr)
+                yield member_outcome(descend(sub, resolver, None, mode, field=field), field=field)
         elif key in ("prefixItems", "propertyNames", "items", "additionalItems", "additionalProperties"):
             # JSON object keys are strings. Field values can be any JSON type.
             rules = rule if isinstance(rule, list) else [rule]
@@ -91,7 +91,8 @@ def outcomes(node, resolver, kind, mode, visit, descend):
             tail = key in ("items", "additionalItems") and not isinstance(rule, list)
             offset = prefix_size(node) if tail else 0
             for index, sub in enumerate(rules, 1 + offset):
-                yield member_outcome(descend(sub, resolver, shape, mode), position=index, field=field)
+                value = descend(sub, resolver, shape, mode, field=field)
+                yield member_outcome(value, position=index, field=field)
         elif key == "contains":
             minimum, maximum = 1, None
             if node.dialect not in LEGACY:
@@ -157,6 +158,8 @@ def check_cycles(schema, resolver):
             field, (node, scope, kind, mode) = delayed[index]
             if field is not None:
                 kind = field_kinds(paths, field)
+                if not kind:
+                    continue
             marker = id(node), scope, kind, mode
             if marker not in seen:
                 pending.append((node, scope, kind, mode))

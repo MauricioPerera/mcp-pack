@@ -1,13 +1,17 @@
 """Follow evaluation and track whether a location can still be uncovered."""
+from dataclasses import replace
+
 if __package__:
-    from .generated_conditions import (ANY, MATCH_ALL, Condition, FieldSelector, Term, paths_of,
-                                       requirement, summarize)
-    from .generated_guards import ANNOTATIONS, FIRST, combine, contains_outcome, guarded
+    from .generated_conditions import (ANY, EMPTY, Condition, FieldSelector, Term, intersect, paths_of,
+                                       reachable, requirement, summarize, union)
+    from .generated_coverage import MATCH_ALL
+    from .generated_guards import ANNOTATIONS, FIRST, combine, contains_outcome, guarded, member_outcome
     from .generated_resources import LEGACY, references
 else:
-    from generated_conditions import (ANY, MATCH_ALL, Condition, FieldSelector, Term, paths_of,
-                                      requirement, summarize)
-    from generated_guards import ANNOTATIONS, FIRST, combine, contains_outcome, guarded
+    from generated_conditions import (ANY, EMPTY, Condition, FieldSelector, Term, intersect, paths_of,
+                                      reachable, requirement, summarize, union)
+    from generated_coverage import MATCH_ALL
+    from generated_guards import ANNOTATIONS, FIRST, combine, contains_outcome, guarded, member_outcome
     from generated_resources import LEGACY, references
 
 
@@ -40,8 +44,31 @@ def _partial(node, kind):
         field = remaining_names(node)
         if field.covered & MATCH_ALL:
             return False
-        return Condition(frozenset({Term(needed=frozenset({field}))}), ANY)
+        return Condition(frozenset({Term(coverage=frozenset({field}))}), EMPTY)
     return True
+
+
+def uncovered_properties(node, coverage, descend):
+    """Apply the rule once to the keys left by all successful branches on each path."""
+    def clear(terms):
+        return frozenset(replace(term, coverage=EMPTY) for term in terms)
+
+    paths = paths_of(coverage)
+    yes, no = clear(paths.no), EMPTY
+    children = [(ANY, paths)]
+    if paths.yes:
+        value = descend()
+        own = remaining_names(node)
+        for term in paths.yes:
+            active = clear((term,))
+            if None in term.coverage:  # Term limit reached. Full coverage is also possible.
+                yes = union(yes, active)
+            field = own.remaining(term.coverage - {None})
+            result = paths_of(member_outcome(value, field=field))
+            yes = union(yes, intersect(active, result.yes))
+            no = union(no, intersect(active, result.no))
+            children.append((active, result))
+    return summarize(yes, no, clear(paths.loop), reachable(*children))
 
 
 def annotations(node, resolver, kind, visit, descend):

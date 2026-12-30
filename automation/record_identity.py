@@ -1,18 +1,68 @@
 """Match partial marker claims and bind marker-free write receipts."""
+from copy import deepcopy
+
 if __package__:
     from .persistence import has_marker
-    from .record_ids import returned_ids
+    from .record_ids import retains, returned_ids
     from .record_layout import receipt_rows
+    from .tool_schemas import literal
 else:
     from persistence import has_marker
-    from record_ids import returned_ids
+    from record_ids import retains, returned_ids
     from record_layout import receipt_rows
+    from tool_schemas import literal
 
 
 def direct_claim(row, fields, sent, token):
     """Another identified row can wrap a retained marker in added keys."""
     return token in row.values() or any(
         not isinstance(sent[k], list) and has_marker(row[k], token) for k in fields)
+
+
+def containers(value, owners=None, path=()):
+    """Visit objects and arrays with exact paths, excluding stored input values."""
+    if not isinstance(value, (dict, list)):
+        return
+    yield path, value
+    owner = owners.get(id(value)) if owners else None
+    for key, child in value.items() if isinstance(value, dict) else enumerate(value):
+        if owner is None or key not in owner.args:
+            yield from containers(child, owners, (*path, key))
+
+
+def _owner_path(data, owner):
+    """An index can move within a listing, but a history is a different collection."""
+    path = next(path for path, row in containers(data) if row is owner)
+    return tuple(None if isinstance(key, int) else key for key in path)
+
+
+class InitialRow:
+    """The first listing can supply evidence missing from a bare acknowledgement."""
+    def __init__(self, data, owner):
+        self.path = _owner_path(data, owner)
+        self.value = deepcopy(owner)
+
+    def verify(self, data, owner):
+        if not retains(owner, self.value) or _owner_path(data, owner) != self.path:
+            raise ValueError("Record identity or content changed since the first read")
+
+
+def check_relations(owner, created, parent, labels):
+    for key, expected in created.items():
+        if not owner or key not in owner or literal(owner[key]) != literal(expected):
+            raise ValueError("Record identity mismatch")
+    if parent:
+        key, expected = parent
+        if not owner or key not in owner or literal(owner[key]) != literal(expected):
+            raise ValueError("Incorrect parent reference")
+    if labels:
+        key, expected = labels
+        if not owner:
+            raise ValueError("Missing label membership")
+        actual = owner.get(key)
+        if (not isinstance(actual, list) or not all(isinstance(v, str) for v in actual)
+                or sorted(actual) != sorted(expected)):
+            raise ValueError("Incorrect label membership")
 
 
 def claims_marker(value, sent, token):

@@ -1,32 +1,16 @@
 """Bounded type, key, predicate and size constraints on one JSON instance."""
 from dataclasses import dataclass
-import re
 from sys import maxsize
 
 if __package__:
+    from .generated_coverage import EMPTY, JSON_TYPES, KINDS, FieldSelector, allowed
     from .generated_predicates import identity
 else:
+    from generated_coverage import EMPTY, JSON_TYPES, KINDS, FieldSelector, allowed
     from generated_predicates import identity
 
 
-JSON_TYPES = {"null", "boolean", "object", "array", "number", "string"}
-KINDS = frozenset(JSON_TYPES | {"integer"})
-MATCH_ALL = frozenset({"", "^", "$", ".*"})
 MAX_TERMS = 32
-EMPTY = frozenset()
-
-
-@dataclass(frozen=True)
-class FieldSelector:
-    """Match an explicit pattern or the keys left to an additional property rule."""
-    pattern: str | None = None
-    names: frozenset = EMPTY
-    covered: frozenset = EMPTY
-
-    def accepts(self, name):
-        if self.pattern is not None:
-            return re.search(self.pattern, name) is not None
-        return name not in self.names and not any(re.search(p, name) for p in self.covered)
 
 
 @dataclass(frozen=True)
@@ -41,6 +25,7 @@ class Term:
     matches: frozenset = EMPTY
     misses: frozenset = EMPTY
     fields: frozenset = EMPTY
+    coverage: frozenset = EMPTY
 
     def meet(self, other):
         required = self.required | other.required
@@ -52,10 +37,14 @@ class Term:
         blocked = self.blocked | other.blocked
         needed = self.needed | other.needed
         fields = dict(self.fields)
-        for name, allowed in other.fields:
-            fields[name] = fields.get(name, KINDS) & allowed
+        for name, kinds in other.fields:
+            fields[name] = fields.get(name, KINDS) & kinds
             if not fields[name]:
-                return None
+                if not isinstance(name, FieldSelector):
+                    return None
+                blocked = blocked | {name}
+        if fields and any(not allowed(fields, name) for name in required):
+            return None
         # A closed object has only the named slots left once all patterns
         # are also forbidden. Count only names that could actually occur.
         for selector in blocked:
@@ -72,15 +61,15 @@ class Term:
                 and not any(group <= required for group in forbidden)
                 and not any(f.accepts(k) for f in blocked for k in required)):
             return Term(required, forbidden, low, high, blocked, needed, matches, misses,
-                        frozenset(fields.items()))
+                        frozenset(fields.items()), self.coverage | other.coverage)
 
 
 ANY = frozenset({Term()})
 
 
-def field_kinds(terms, name):
-    """Combine only the types of this field allowed by a reachable parent path."""
-    return EMPTY.union(*(dict(term.fields).get(name, KINDS) for term in terms))
+def _widen(terms):
+    # Discarding partial annotations must allow both a covered and an uncovered key.
+    return frozenset({Term(coverage=frozenset({None}))}) if any(t.coverage for t in terms) else ANY
 
 
 def predicate(rule, scope, field=None):
@@ -105,7 +94,9 @@ def cardinality(key, count):
 
 def union(*options):
     terms = EMPTY.union(*options)
-    return ANY if len(terms) > MAX_TERMS or ANY <= terms else terms
+    if len(terms) > MAX_TERMS:
+        return _widen(terms)
+    return ANY if ANY <= terms and not any(t.coverage for t in terms) else terms
 
 
 def intersect(left, right):
@@ -121,7 +112,7 @@ def intersect(left, right):
             if term is not None:
                 terms.add(term)
                 if len(terms) > MAX_TERMS:
-                    return ANY
+                    return _widen(left | right)
     return frozenset(terms)
 
 
@@ -157,7 +148,7 @@ def summarize(yes, no, loop=EMPTY, children=()):
     if not yes and not no and not children:
         return CYCLE
     if not loop and not children:
-        if not no:
+        if not no and not any(t.coverage for t in yes):
             return True
         if not yes:
             return False

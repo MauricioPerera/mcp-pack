@@ -189,6 +189,8 @@ def sample_number(schema, kind, full):
     high = _sample_bound(schema["maximum"]) if "maximum" in schema else math.inf
     lower = _sample_bound(schema.get("exclusiveMinimum"))
     upper = _sample_bound(schema.get("exclusiveMaximum"))
+    # Draft 4 switches exclude the corresponding bound, before step rounding.
+    lower, upper = low if lower is True else lower, high if upper is True else upper
     if type(lower) in (int, Fraction):
         low = max(low, (math.floor(lower / step) + 1) * step)
     if type(upper) in (int, Fraction):
