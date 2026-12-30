@@ -1,8 +1,6 @@
 """Index local resources and check each schema in its declared dialect."""
 from collections import ChainMap
 from copy import copy, deepcopy
-import re
-from urllib.parse import unquote
 
 from jsonschema import Draft4Validator, Draft6Validator, Draft7Validator, SchemaError
 from jsonschema.validators import validator_for
@@ -10,8 +8,10 @@ from referencing.jsonschema import specification_with
 
 if __package__:
     from .generated_uris import InvalidURI, resolve_uri, uri_reference as _uri
+    from .schema_paths import pointer
 else:
     from generated_uris import InvalidURI, resolve_uri, uri_reference as _uri
+    from schema_paths import pointer
 
 
 LEGACY = (Draft4Validator, Draft6Validator, Draft7Validator)
@@ -77,6 +77,9 @@ class Document:
     def check_unique(self):
         if self.duplicate is not None:
             raise SchemaError(f"Ambiguous schema identifier: {self.duplicate!r}")
+        # An explicit child may itself identify the parent supplying its scheme.
+        for uri in self.resources:
+            _uri(uri)
 
     def reindex(self, schema, cls, explicit, *, optional=False, lexical=False):
         """An explicit ancestor can change the scope of an earlier target."""
@@ -84,26 +87,29 @@ class Document:
             node.dialect = node.base = None
         self._reset()
         self.add(schema, cls, "/")
-        errors, pending = [], [(schema, schema)]
-        while pending:
-            node, owner = pending.pop()
+        errors, pending, skipped = [], [(schema, schema)], []
+        # Index valid children before following syntax through invalid ancestors.
+        while pending or skipped:
+            fallback = not pending
+            node, owner = (pending or skipped).pop()
             if isinstance(node, SchemaObject):
                 if node.dialect is None and id(node) in explicit:
                     try:
-                        target = dialect_of(uri_fields(node, lexical), owner.dialect)
-                        self.add(node, target, owner.base, lexical=lexical)
+                        target = dialect_of(uri_fields(node, fallback), owner.dialect)
+                        self.add(node, target, owner.base, lexical=fallback)
                     except SchemaError as exc:
                         if not optional or isinstance(exc, InvalidURI):
                             errors.append(exc)
-                if node.dialect is not None:
-                    owner = node
-                pending.extend((child, owner) for child in node.values())
+                        elif lexical and not fallback:
+                            skipped.append((node, owner))
+                if not fallback:
+                    owner = node if node.dialect is not None else owner
+                    pending.extend((child, owner) for child in node.values())
             elif isinstance(node, list):
                 pending.extend((child, owner) for child in node)
         return errors
 
     def add(self, schema, cls, base, *, lexical=False, strict=False):
-        # Publish scopes only after every nested resource has passed validation.
         batch = copy(self)
         batch.nodes, batch.resources, batch.anchors = [], ChainMap({}, self.resources), ChainMap({}, self.anchors)
         batch._index(schema, cls, base, lexical)
@@ -124,7 +130,6 @@ class Document:
                 self.validate_view(dialect, root)
                 continue
             boundaries, nested, nodes = {}, [], [(root, active)]
-            # Split at resource boundaries, keeping parent constraints on the container.
             for node, enabled in nodes:
                 for keyword, _ in references(uri_fields(node, lexical), validate=enabled, dialect=dialect):
                     self.dynamic |= keyword != "$ref"
@@ -132,6 +137,8 @@ class Document:
                 # their own references run only when explicitly targeted.
                 follow = enabled and not (dialect in LEGACY and "$ref" in node)
                 for child in children(node, dialect, lexical=lexical):
+                    if lexical and child.dialect is not None:
+                        continue
                     target = dialect_of(uri_fields(child, lexical), dialect)
                     identifier = "id" if target is Draft4Validator else "$id"
                     if "$schema" in child or identifier in child:
@@ -162,7 +169,6 @@ class Document:
 
 def validate_resources(schema, cls, validate_view):
     document = Document(validate_view)
-    # A path root normalizes relative identifiers even for an anonymous document.
     document.add(schema, cls, "/", strict=True)
     return document
 
@@ -176,25 +182,19 @@ def local_schema(root, ref, *, with_root=False):
     if not isinstance(ref, str) or not ref.startswith("#/"):
         raise ValueError("unsupported reference")
     _uri(ref)
-    target = root
-    for part in unquote(ref[2:], errors="strict").split("/"):
-        if re.search(r"~(?![01])", part):
-            raise ValueError("invalid JSON Pointer escape")
-        key = part.replace("~1", "/").replace("~0", "~")
-        if isinstance(target, list):
-            if len(key) > len(str(len(target))) or not re.fullmatch(r"0|[1-9][0-9]*", key):
-                raise ValueError("invalid JSON Pointer index")
-            index = int(key)
-            if index >= len(target):
-                raise ValueError("JSON Pointer index out of range")
-            target = target[index]
-        elif isinstance(target, dict):
-            target = target[key]
-        else:
-            raise ValueError("reference traverses a scalar")
-        if (with_root and isinstance(target, SchemaObject) and target.dialect is not None
-                and target.dialect.ID_OF(uri_fields(target, True))):
-            root = target
+    try:
+        path, target = pointer(root, ref[1:])
+    except IndexError as exc:
+        raise ValueError("JSON Pointer index out of range") from exc
     if not isinstance(target, (dict, bool)):
         raise ValueError("reference does not name a schema")
-    return (target, root) if with_root else target
+    if not with_root:
+        return target
+    owner = current = root
+    for key in path:
+        current = current[key]
+        if isinstance(current, SchemaObject) and current.dialect is not None:
+            owner = current
+            if current.dialect.ID_OF(uri_fields(current, True)):
+                root = current
+    return target, owner if isinstance(target, bool) else root

@@ -22,13 +22,11 @@ class FieldSelector:
         return name not in self.names and not any(re.search(p, name) for p in self.covered)
 
     def covers(self, field):
-        """Only propagate to a whole selector when containment is certain."""
+        """Selectors here concern unnamed keys. Concrete names keep every exception."""
         if isinstance(field, str):
             return self.accepts(field)
-        if self == field or self.pattern in MATCH_ALL or self == FieldSelector():
-            return True
-        return (self.pattern is None and field.pattern is None
-                and self.names <= field.names and self.covered <= field.covered)
+        return (self == field or self.pattern in MATCH_ALL
+                or self.pattern is None and self.covered <= field.covered)
 
     def remaining(self, annotations):
         """A single remaining key must escape every successful annotation."""
@@ -44,6 +42,56 @@ def allowed(fields, name):
     return result
 
 
+class FieldOptions:
+    """Split a path's keys into named exceptions and the remaining selectors."""
+
+    def __init__(self, fields, blocked, required, forbidden):
+        self.fields, self.blocked = fields, blocked
+        names = set(required)
+        for field in fields.keys() | blocked:
+            if isinstance(field, FieldSelector):
+                names.update(field.names)
+            else:
+                names.add(field)
+        self.named = {}
+        for name in names:
+            if any(group <= required | {name} for group in forbidden):
+                continue
+            if not any(f.accepts(name) for f in blocked) and (types := allowed(fields, name)):
+                self.named[name] = types
+
+    def remaining(self, field):
+        """A key outside the finite set must satisfy every applicable closure."""
+        if any(rule.covers(field) for rule in self.blocked):
+            return EMPTY
+        kinds = allowed(self.fields, field)
+        for rule in self.blocked:
+            if rule.pattern is not None:
+                continue
+            # A closed object still admits the union of its surviving patterns.
+            possible = EMPTY
+            for expr in rule.covered - field.covered:
+                pattern = FieldSelector(pattern=expr)
+                if not any(f.covers(pattern) for f in self.blocked):
+                    possible |= allowed(self.fields, pattern)
+            kinds &= possible
+        return kinds
+
+    def kinds(self, field, fixed=None):
+        keys = self.named if fixed is None else self.named.keys() & fixed
+        named = EMPTY.union(*(self.named[key] for key in keys if field.accepts(key)))
+        return named | self.remaining(field) if fixed is None else named
+
+
+def _reachable_kinds(term, field):
+    fields = dict(term.fields)
+    if isinstance(field, str):
+        return allowed(fields, field)
+    options = FieldOptions(fields, term.blocked, term.required, term.forbidden)
+    fixed = term.required if term.maximum == len(term.required) else None
+    return options.kinds(field, fixed)
+
+
 def field_kinds(terms, name):
     """Combine only this field's types on reachable parent paths."""
-    return EMPTY.union(*(allowed(dict(term.fields), name) for term in terms))
+    return EMPTY.union(*(_reachable_kinds(term, name) for term in terms))

@@ -78,7 +78,8 @@ def outcomes(node, resolver, kind, mode, visit, descend):
                 yield guarded(coverage, lambda: member_outcome(descend(rule, resolver, None, FIRST),
                                                                position=prefix_size(node) + 1))
             else:
-                yield uncovered_properties(node, coverage, lambda: descend(rule, resolver, None, ALL_ERRORS))
+                yield uncovered_properties(node, coverage,
+                                           lambda field: descend(rule, resolver, None, ALL_ERRORS, field=field))
         elif key == "patternProperties":
             for expr, sub in rule.items():
                 field = FieldSelector(pattern=expr)
@@ -100,6 +101,17 @@ def outcomes(node, resolver, kind, mode, visit, descend):
             yield contains_outcome(descend(rule, resolver, None, FIRST), minimum, maximum)
         else:
             yield simple(key, rule, kind)
+
+
+def check_aliases(declarations, aliases):
+    """Named definitions must terminate even when the current output omits them."""
+    for start in declarations:
+        path = set()
+        while start in aliases:
+            path.add(start)
+            start = aliases.pop(start)
+            if start in path:
+                raise SchemaError("Circular chain of output $ref values")
 
 
 def check_cycles(schema, resolver):

@@ -105,8 +105,15 @@ def _uniform(check, field, samples):
             if ("prefixItems" in dialect.VALIDATORS and "prefixItems" in rule
                     or isinstance(rule.get("items"), list)):
                 return None
+            labels = [label for group in values for label in group]
             if "items" in rule:
-                required.append(child(rule["items"], [label for group in values for label in group], 2))
+                required.append(child(rule["items"], labels, 2))
+            # The same rule must cover every position of every group.
+            # Successful siblings (including contains) may have consumed some.
+            extra = "unevaluatedItems"
+            if (extra in dialect.VALIDATORS and extra in rule
+                    and not any(set(_locations(check, scope, rule, group, extra)) for group in values)):
+                required.append(child(rule[extra], labels, 2))
         elif level == 2 and rule.get("type") in ("string", ["string"]):
             required.append(True)
 

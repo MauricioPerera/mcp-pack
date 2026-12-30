@@ -7,12 +7,12 @@ from referencing.exceptions import Unresolvable
 if __package__:
     from .generated_numbers import output_validator, schema_numbers, validator
     from .generated_resources import LEGACY, references
-    from .record_ids import distinct_receipt, is_identifier, wraps
+    from .record_ids import distinct_receipt, is_identifier, retains, rows, wraps
     from .record_variants import VariantLimit, allows, positions, variants
 else:
     from generated_numbers import output_validator, schema_numbers, validator
     from generated_resources import LEGACY, references
-    from record_ids import distinct_receipt, is_identifier, wraps
+    from record_ids import distinct_receipt, is_identifier, retains, rows, wraps
     from record_variants import VariantLimit, allows, positions, variants
 
 
@@ -119,10 +119,13 @@ def _declarations(schema, sent, observed=None):
         elif (field not in value and ids.intersection(value)
               and distinct_receipt(value, original) and accepts(value, rules)):
             extra = value.keys() - fields.keys()
-            if extra and isinstance(original, (dict, list)):
-                return
             if any(map(is_identifier, extra)):
                 raise ValueError("Ambiguous receipt identity")
+            # Permitted server metadata can accompany a typed ID. Fields
+            # from an input object or list element may instead be an echo.
+            samples = original if isinstance(original, list) else [original]
+            if any(isinstance(v, dict) and (value.keys() - ids).intersection(v) for v in samples):
+                return
             yield ids, value
 
     def visit(rules, value, field=None):
@@ -148,6 +151,31 @@ def output_fields(schema, sent, observed=None):
             yield from props
         elif isinstance(row, dict):
             yield from (name for name in props if name in row)
+
+
+def row_collections(data, sent):
+    """An input name can also hold a group of complete submitted records."""
+    return {k for k in sent.keys() & data.keys()
+            if isinstance(data[k], list) and any(retains(row, sent) for row in data[k])}
+
+
+def marked_receipt(item, sent, identifiers, available, owner):
+    """Only the marker owner supplies IDs. Its declared ancestors can contradict them."""
+    source = owner or {}
+    if identifiers.isdisjoint(source) and any(not identifiers.isdisjoint(row) for row in available):
+        raise ValueError("Write identity separate from marker")
+    data, writer = item.created, item.plan[0][0]
+    confirmations = [data] if isinstance(data, dict) else []
+    if owner and owner is not data and writer and "outputSchema" in writer:
+        for props, row in _declarations(writer["outputSchema"], sent, data):
+            if not isinstance(row, dict) or row is owner or row is data:
+                continue
+            # An audit beside the receipt has a different path, even if it
+            # also declares the same identifier.
+            shared = identifiers.intersection(props, row, owner)
+            if shared and any(child is owner for child in rows(row)):
+                confirmations.append({k: row[k] for k in shared})
+    return source, confirmations
 
 
 def receipt_rows(writer, sent, data, identifiers):

@@ -57,14 +57,16 @@ def uncovered_properties(node, coverage, descend):
     yes, no = clear(paths.no), EMPTY
     children = [(ANY, paths)]
     if paths.yes:
-        value = descend()
+        outcomes = {}
         own = remaining_names(node)
         for term in paths.yes:
             active = clear((term,))
             if None in term.coverage:  # Term limit reached. Full coverage is also possible.
                 yes = union(yes, active)
             field = own.remaining(term.coverage - {None})
-            result = paths_of(member_outcome(value, field=field))
+            if field not in outcomes:
+                outcomes[field] = paths_of(member_outcome(descend(field), field=field))
+            result = outcomes[field]
             yes = union(yes, intersect(active, result.yes))
             no = union(no, intersect(active, result.no))
             children.append((active, result))

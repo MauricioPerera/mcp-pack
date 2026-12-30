@@ -1,4 +1,5 @@
 """Run the staged Linux bundle on its actual target CPU, without invoking arbitrary tools."""
+from copy import deepcopy
 import json
 from time import monotonic
 import os
@@ -74,24 +75,20 @@ def session(proc, protocol, profile="generic", restart=False, expected=None, pro
                     continue
                 raise ValueError("Unsupported server request")
             result = mcp_results.response(reply, seq, method, negative)
-            # A custom probe bypasses both exercise() and the reference call().
-            if method == "tools/call" and verified and probe is not None:
-                mcp_results.check_content(result)
             if method == "tools/list":
-                page = result
-                if not isinstance(page, dict) or not isinstance(page.get("tools"), list):
+                if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
                     raise ValueError("Expected a tools array in every tools/list page")
-                if "nextCursor" in page and not isinstance(page["nextCursor"], str):
+                if "nextCursor" in result and not isinstance(result["nextCursor"], str):
                     raise ValueError("Invalid tools/list cursor")
-                if page["tools"]:
-                    definitions = schemas(page["tools"])
+                if result["tools"]:
+                    definitions = schemas(result["tools"])
                     if actual.keys() & definitions.keys():
                         raise ValueError("Invalid or duplicate tool name")
                     if verified:
-                        generated.check_schemas(page["tools"])
+                        generated.check_schemas(result["tools"])
                     actual.update(definitions)
             # Generic callbacks use native JSON only after the exact ID check.
-            if probe is not None and profile != "persistence" and method in ("tools/list", "tools/call"):
+            if probe is not None and not verified and method in ("tools/list", "tools/call"):
                 return json.loads(line)["result"]
             return result
         raise RuntimeError(f"Server exited during {method}")
@@ -112,29 +109,36 @@ def session(proc, protocol, profile="generic", restart=False, expected=None, pro
             if expected is not None and actual != expected:
                 raise ValueError("Live stdio tool names or schemas differ from catalog.json")
             seq = i + 2
+            catalog = {tool["name"]: tool for tool in found}
+
+            def invoke(name, arguments):
+                nonlocal seq
+                if (tool := catalog.get(name)) is None:
+                    raise ValueError("Tool missing after restart")
+                if verified:
+                    hints = generated.hints_for(tool)
+                    if (hints != tool.get("annotations", {}) or hints.get("destructiveHint")
+                            or hints.get("openWorldHint")):
+                        raise ValueError(f"Invalid or prohibited effects for {name}")
+                    if probe is not None and (arguments := generated.wire_arguments(arguments)) is None:
+                        raise ValueError(f"Arguments exceed the call budget for {name}")
+                seq += 1
+                result = request(seq, "tools/call", {"name": name, "arguments": arguments})
+                if verified and probe is not None:
+                    generated.check_result(tool, result)
+                return result
 
             def call(name, **arguments):
-                nonlocal seq
-                if name not in actual:
-                    raise ValueError(f"Missing tool {name}")
-                seq += 1
-                reply = request(seq, "tools/call", {"name": name, "arguments": arguments})
-                if reply.get("isError", False) is not False:
-                    raise ValueError(f"Tool error: {reply}")
-                data = schema_json(mcp_results.reference_text(reply, implicit_text=expected is None))
+                reply = invoke(name, arguments)
+                text = mcp_results.reference_text(reply, implicit_text=expected is None,
+                                                  validate=lambda r: generated.check_result(catalog[name], r))
+                data = schema_json(text)
                 if not isinstance(data, dict):
                     raise ValueError("Expected a reference result object")
                 print("tools/call", name, arguments, data, flush=True)
                 return data
 
-            def invoke(name, arguments):
-                nonlocal seq
-                if name not in actual:
-                    raise ValueError("Tool missing after restart")
-                seq += 1
-                return request(seq, "tools/call", {"name": name, "arguments": arguments})
-
-            if probe:
+            if probe is not None:
                 def resources(uri=None):
                     nonlocal seq
                     if uri is not None:
@@ -152,7 +156,7 @@ def session(proc, protocol, profile="generic", restart=False, expected=None, pro
                         params = {"cursor": result["nextCursor"]}
                     raise ValueError("Too many resource pages")
 
-                probe(invoke, found, resources if "resources" in hello["capabilities"] else None)
+                probe(invoke, deepcopy(found), resources if "resources" in hello["capabilities"] else None)
             elif profile == "generated":
                 generated.exercise(found, invoke)
                 missing = "mcp_pack_missing_tool"

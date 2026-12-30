@@ -3,10 +3,10 @@ from dataclasses import dataclass
 from sys import maxsize
 
 if __package__:
-    from .generated_coverage import EMPTY, JSON_TYPES, KINDS, FieldSelector, allowed
+    from .generated_coverage import EMPTY, JSON_TYPES, KINDS, FieldOptions, FieldSelector
     from .generated_predicates import identity
 else:
-    from generated_coverage import EMPTY, JSON_TYPES, KINDS, FieldSelector, allowed
+    from generated_coverage import EMPTY, JSON_TYPES, KINDS, FieldOptions, FieldSelector
     from generated_predicates import identity
 
 
@@ -39,21 +39,14 @@ class Term:
         fields = dict(self.fields)
         for name, kinds in other.fields:
             fields[name] = fields.get(name, KINDS) & kinds
-            if not fields[name]:
-                if not isinstance(name, FieldSelector):
-                    return None
-                blocked = blocked | {name}
-        if fields and any(not allowed(fields, name) for name in required):
-            return None
-        # A closed object has only the named slots left once all patterns
-        # are also forbidden. Count only names that could actually occur.
-        for selector in blocked:
-            if selector.pattern is not None or any(
-                    FieldSelector(pattern=p) not in blocked for p in selector.covered):
-                continue
-            slots = sum(frozenset({name}) not in forbidden and not any(f.accepts(name) for f in blocked)
-                        for name in selector.names)
-            high = min(high, slots)
+            if not fields[name] and not isinstance(name, FieldSelector):
+                return None
+        if fields or blocked:
+            options = FieldOptions(fields, blocked, required, forbidden)
+            if not required <= options.named.keys() or any(not options.kinds(f) for f in needed):
+                return None
+            if not options.remaining(FieldSelector()):
+                high = min(high, len(options.named))
         # With no free slot, each active rule has to match a known key.
         if high == len(required) and any(not any(f.accepts(k) for k in required) for f in needed):
             return None

@@ -1,17 +1,14 @@
 """Compare directed writes only against observations outside the supplied node values."""
 from collections import Counter, namedtuple
-from decimal import Decimal
 
 if __package__:
-    from .record_identity import containers
+    from .record_identity import containers, group_key
     from .tool_schemas import literal
 else:
-    from record_identity import containers
+    from record_identity import containers, group_key
     from tool_schemas import literal
 
 _Location = namedtuple("_Location", "distance path container peers")
-_GROUP_KEYS = ("id", "recordId", "record_id", "uuid", "collectionId", "collection_id",
-               "graphId", "graph_id", "groupId", "group_id")
 
 
 def endpoint_rows(args):
@@ -51,25 +48,24 @@ def _distance(left, right):
 
 
 def _group(value, prefix, anchors):
-    """A generic ID may be shared by distinct named graphs."""
-    if isinstance(value, dict):
-        keys = tuple((k, value[k]) for k in _GROUP_KEYS if type(value.get(k)) in (str, int, Decimal))
-        if keys:
-            return keys
-        if type(value.get("name")) in (str, int, Decimal):
-            return "name", value["name"]
-    return frozenset(token for owner, token in anchors.items() if owner[:len(prefix)] == prefix)
+    """Sibling graphs can share every key and still own different nodes."""
+    nodes = frozenset(token for owner, token in anchors.items() if owner[:len(prefix)] == prefix)
+    return group_key(value), nodes
 
 
 def _location(data, path, anchors, counts=None):
     # Stable IDs survive reordering. Concrete paths distinguish anonymous siblings.
     distance = min((_distance(path, owner) for owner in anchors), default=0)
-    stable = []
+    stable = [group_key(data)]
     for i, key in enumerate(path):
         data = data[key]
         if isinstance(key, int):
             key = _group(data, path[:i + 1], anchors) if i + 1 < len(path) else None
         stable.append(key)
+        # An object reached through a wrapper key can also identify the graph.
+        # The leaf is the edge itself and may acquire its own metadata.
+        if isinstance(key, str) and i + 1 < len(path) and (identity := group_key(data)):
+            stable.append(identity)
     stable = tuple(stable)
     return _Location(distance, stable, path[:-1], counts.get(stable, 1) if counts else 1)
 
@@ -119,20 +115,20 @@ def confirmed_links(previous, observed):
     """Bind both writes to the original collection, independent of row order."""
     confirmed, original = [], None
     for index, locations in enumerate(observed):
-        candidates = [p for p in locations if _primary(p.path)]
+        # Distance breaks ties only on discovery. A later, closer mirror
+        # cannot replace a confirmed path or attract the second write.
+        before = previous[index] if index < len(previous) else {}
+        candidates = [p for p in locations if _primary(p.path)
+                      and (not before or (p.distance, p.path) in before)
+                      and (original is None or p.container in original)]
         nearest = min((p.distance for p in candidates), default=None)
         selected = {p: (p.distance, p.path) for p in candidates if p.distance == nearest}
         if not selected or not all(locations[p] for p in selected):
             raise ValueError("Directed link missing or reversed in its original collection")
-        before = previous[index] if index < len(previous) else {}
-        if before:
-            selected = {p: key for p, key in selected.items() if key in before}
         if original is None:
             original = {p.container for p in selected}
-        else:
-            selected = {p: key for p, key in selected.items() if p.container in original}
-            if {p.container for p in selected} != original:
-                raise ValueError("Directed links missing from a common collection")
+        elif {p.container for p in selected} != original:
+            raise ValueError("Directed links missing from a common collection")
         # Existing empty siblings can reorder. A new indistinguishable sibling
         # missing the link could be the original, even if a late copy is complete.
         used = Counter(selected.values())

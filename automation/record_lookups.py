@@ -1,25 +1,20 @@
 """Plan calls from mandatory fields on the input object, never from a sample ID."""
-from copy import copy
-from itertools import islice
 import re
 
-from jsonschema import SchemaError
-from referencing.exceptions import Unresolvable
-
 if __package__:
+    from .generated_fields import SAMPLE_ERRORS
     from .generated_numbers import output_validator, schema_numbers, validator, wire_arguments
-    from .generated_resources import LEGACY, references
+    from .record_companions import companion_sets
     from .record_ids import is_identifier
     from .record_requirements import mandatory_fields
 else:
+    from generated_fields import SAMPLE_ERRORS
     from generated_numbers import output_validator, schema_numbers, validator, wire_arguments
-    from generated_resources import LEGACY, references
+    from record_companions import companion_sets
     from record_ids import is_identifier
     from record_requirements import mandatory_fields
 
 
-SAMPLE_ERRORS = (LookupError, ValueError, TypeError, ArithmeticError, RecursionError,
-                 SchemaError, Unresolvable)
 _EFFECTS = ("readOnlyHint", "destructiveHint", "openWorldHint", "idempotentHint")
 _SENSITIVE = re.compile(r"password|secret|token|api[_-]?key|authorization", re.I)
 
@@ -67,84 +62,40 @@ def required_fields(tool):
     return mandatory_fields(validator(root, exact=True))
 
 
-def _options(rules):
-    # A numeric bound can be declared separately from the field's type.
-    kind = next((r["type"] for r, _, _ in rules if isinstance(r, dict) and "type" in r), None)
-    for rule, scope, depth in rules:
-        if kind and isinstance(rule, dict) and "type" not in rule:
-            rule = copy(rule)
-            rule["type"] = kind
-        yield rule, scope, depth
-    for rule, scope, depth in rules:
-        if isinstance(rule, dict):
-            for value in islice(rule.get("enum", ()), 1, None):
-                yield {"const": value}, scope, depth
-
-
 def conjunctive_fields(check, budget, max_depth, max_fields, sample, bindings):
-    """Try each declaration in its own resource, validating against all the others."""
-    required, parts = {}, []
-
-    def visit(node, scope, depth):
-        budget[0] -= 1
-        if depth > max_depth or budget[0] < 0 or node is False:
-            raise ValueError("Impossible or excessive input conjunction")
-        if node is True:
-            return
-        scope = scope.at(node)
-        for keyword, ref in references(node):
-            visit(*scope.lookup(ref, keyword), depth + 1)
-        if node.dialect in LEGACY and "$ref" in node:
-            return
-        for name in node.get("required", ()):
-            required.setdefault(name, depth + 1)
-        if len(required) > max_fields:
-            raise ValueError("too many fields")
-        parts.append((node, scope, depth + 1))
-        for child in node.get("allOf", ()):
-            visit(child, scope, depth + 1)
-
-    visit(check.schema, check._resolver, 0)
-    if bindings:
-        required = {**dict.fromkeys(mandatory_fields(check), 1), **required}
-        if len(required) > max_fields:
-            raise ValueError("too many fields")
-    elif not any("allOf" in node for node, _, _ in parts):
-        return
-    for name in sorted(required.keys() - bindings.keys()):
-        rules = []
-        for node, scope, depth in parts:
-            props = node.get("properties", {})
-            if name in props:
-                rules.append((props[name], scope, depth))
-            for pattern, rule in node.get("patternProperties", {}).items():
-                if re.search(pattern, name):
-                    rules.append((rule, scope, depth))
-        if not rules:
-            rules.append(({}, check._resolver, required[name]))
-        for rule, scope, depth in _options(rules):
-            if budget[0] <= 0:
-                raise ValueError("example too complex")
-            try:
-                root = scope.document.resources[scope.base]
-                value = sample(rule, root, name, depth=depth, budget=budget)
-                candidate = wire_arguments({name: value})
-                if candidate is None:
-                    continue
-                value = schema_numbers(candidate[name])
-                if all(next(check.descend(value, part, resolver=local.at(part)), None) is None
-                       for part, local, _ in rules):
-                    yield name, candidate[name]
-                    break
-            except SAMPLE_ERRORS:
+    """Choose a complete, safe call before committing to one alternative."""
+    for args in companion_sets(check, budget, max_depth, max_fields, sample, bindings):
+        try:
+            native = wire_arguments(args)
+            if native is None or sensitive_fields(native) or not check.is_valid(schema_numbers(native)):
                 continue
-        else:
-            raise ValueError("No compatible field example")
+        except SAMPLE_ERRORS:
+            continue
+        for name in sorted(native.keys() - bindings.keys()):
+            yield name, native[name]
+        return
 
 
 def is_lookup(tool):
     return (hints_for(tool).get("readOnlyHint") is True
             and any(is_identifier(k) for k in required_fields(tool)))
+
+
+def lookup_for(tools):
+    """Prefer a single required ID, then allow mandatory non-ID companions."""
+    fallback = None
+    for tool in tools:
+        if hints_for(tool).get("readOnlyHint") is not True:
+            continue
+        required = required_fields(tool)
+        keys = [k for k in required if is_identifier(k)]
+        if len(keys) != 1 or call_schema(tool)[0] is None:
+            continue
+        if len(required) == 1:
+            return tool, keys[0]
+        if fallback is None:
+            fallback = tool, keys[0]
+    return fallback
 
 
 def bindings_for(tool, identifiers):
