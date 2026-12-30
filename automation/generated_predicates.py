@@ -1,4 +1,6 @@
 """Canonical identities for assertions, with explicit schema and data positions."""
+from jsonschema import Draft4Validator
+
 if __package__:
     from .generated_resources import LEGACY
     from .tool_schemas import SCHEMA_LISTS, SCHEMA_MAPS, SUBSCHEMAS
@@ -27,6 +29,11 @@ def _keywords(rule):
         active.update(rule.keys() & {"then", "else"})
     if "contains" in active and rule.dialect not in LEGACY:
         active.update(rule.keys() & {"minContains", "maxContains"})
+    if rule.dialect is Draft4Validator:
+        # Draft 4 reads these switches inside the minimum/maximum validators.
+        for bound, flag in (("minimum", "exclusiveMinimum"), ("maximum", "exclusiveMaximum")):
+            if bound in active and rule.get(flag) is True:
+                active.add(flag)
     return active
 
 
@@ -50,6 +57,9 @@ def _assertion(key, value, scope, cache):
         # A map is not a schema, even if a pointer independently targets it.
         return key, frozenset((name, frozenset(rule) if isinstance(rule, list) else child(rule))
                               for name, rule in value.items())
+    if key == "allOf":
+        # Only the predicate identity is unordered. Validation keeps its original traversal.
+        return key, frozenset(map(child, value))
     if key in SCHEMA_LISTS or (key == "items" and isinstance(value, list)):
         return key, tuple(map(child, value))
     if key in SUBSCHEMAS:

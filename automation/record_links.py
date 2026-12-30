@@ -1,8 +1,12 @@
 """Compare directed writes only against observations outside the supplied node values."""
+from collections import namedtuple
+
 if __package__:
     from .tool_schemas import literal
 else:
     from tool_schemas import literal
+
+_Location = namedtuple("_Location", "distance path container")
 
 
 def _candidates(value, owners, path=()):
@@ -12,7 +16,8 @@ def _candidates(value, owners, path=()):
             yield from _candidates(child, owners, (*path, index))
     elif isinstance(value, dict):
         yield path, value
-        supplied = owners.get(id(value), ())
+        owner = owners.get(id(value))
+        supplied = owner.args if owner else ()
         for key, child in value.items():
             if key not in supplied:
                 yield from _candidates(child, owners, (*path, key))
@@ -61,11 +66,26 @@ def _distance(left, right):
     return distance
 
 
-def _location(path, anchors):
-    # Two sibling graphs in an array may have identical key names. Keep the
-    # distance to the owners before discarding order-dependent array indices.
+def _group(value, prefix, anchors):
+    """Track an enclosing array element by its ID or by the nodes it owns."""
+    if isinstance(value, dict):
+        for key in ("id", "collectionId", "collection_id", "graphId", "graph_id", "groupId", "group_id", "name"):
+            if type(value.get(key)) in (str, int):
+                return key, value[key]
+    return frozenset(token for owner, token in anchors.items() if owner[:len(prefix)] == prefix)
+
+
+def _location(data, path, anchors):
+    # Stable identities survive reordering. Concrete parent paths also keep
+    # anonymous siblings distinct within this particular observation.
     distance = min((_distance(path, owner) for owner in anchors), default=0)
-    return distance, tuple(None if isinstance(k, int) else k for k in path)
+    stable = []
+    for i, key in enumerate(path):
+        data = data[key]
+        if isinstance(key, int):
+            key = _group(data, path[:i + 1], anchors) if i + 1 < len(path) else None
+        stable.append(key)
+    return _Location(distance, tuple(stable), path[:-1])
 
 
 def _locations(candidates, link, endpoints):
@@ -85,14 +105,14 @@ def _locations(candidates, link, endpoints):
 
 def observed_links(data, evidence, links):
     """Locate complete connections outside the submitted values of their owners."""
-    owners = {id(row): item.args for item in evidence for row, marked in item._records(data) if marked}
-    candidates, anchors = [], set()
+    owners = {id(row): item for item in evidence for row, marked in item._records(data) if marked}
+    candidates, anchors = [], {}
     for path, row in _candidates(data, owners):
         if id(row) in owners:
-            anchors.add(path)
+            anchors[path] = owners[id(row)].token
         else:
             candidates.append((path, row))
-    located = [(_location(path, anchors), row) for path, row in candidates]
+    located = [(_location(data, path, anchors), row) for path, row in candidates]
     return [_locations(located, link, evidence[0].endpoints) for link in links]
 
 
@@ -101,7 +121,7 @@ def _primary(path):
     # containing copies of operations is not primary evidence.
     audit = {"audit", "auditlog", "audittrail", "journal"}
     for i, key in enumerate(path):
-        if key is not None:
+        if isinstance(key, str):
             name = key.casefold().replace("_", "").replace("-", "")
             if name in audit or (name in {"meta", "metadata"} and any(path[i + 1:])):
                 return False
@@ -110,19 +130,21 @@ def _primary(path):
 
 def confirmed_links(previous, observed):
     """Bind both writes to the original collection, independent of row order."""
-    paths = list(previous)
+    groups = []
     for index, locations in enumerate(observed):
-        candidates = [p for p in locations if _primary(p[1])]
-        nearest = min((distance for distance, _ in candidates), default=None)
-        current = frozenset(p for p in candidates if p[0] == nearest)
-        if not current or not all(locations[p] for p in current):
+        candidates = [p for p in locations if _primary(p.path)]
+        nearest = min((p.distance for p in candidates), default=None)
+        selected = {p: (p.distance, p.path) for p in candidates if p.distance == nearest}
+        if not selected or not all(locations[p] for p in selected):
             raise ValueError("Directed link missing or reversed in its original collection")
-        if index == len(paths):
-            paths.append(current)
-        elif not paths[index].issubset(current):
-            raise ValueError("Directed link moved from its original collection")
-    if len(paths) > 1:
-        containers = [{(d, path[:-1]) for d, path in group} for group in paths]
-        if not set.intersection(*containers):
-            raise ValueError("Directed links missing from a common collection")
-    return paths
+        if index < len(previous):
+            if not previous[index].issubset(selected.values()):
+                raise ValueError("Directed link moved from its original collection")
+            selected = {p: key for p, key in selected.items() if key in previous[index]}
+        groups.append(selected)
+    # A late copy cannot establish a common collection or become required on restart.
+    containers = [{p.container for p in group} for group in groups]
+    common = containers and set.intersection(*containers)
+    if groups and not common:
+        raise ValueError("Directed links missing from a common collection")
+    return [frozenset(key for p, key in group.items() if p.container in common) for group in groups]

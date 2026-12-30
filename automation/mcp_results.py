@@ -28,11 +28,14 @@ def response(reply, seq, method, negative):
         raise ValueError(f"Unexpected response to {method}")
     if negative and "error" in reply and "result" not in reply:
         error = reply["error"]
-        if not isinstance(error, dict) or error.get("code") not in (-32601, -32602):
+        if (not isinstance(error, dict) or error.get("code") not in (-32601, -32602)
+                or not isinstance(error.get("message"), str)):
             raise ValueError("Unexpected unknown-tool error")
         return {"isError": True}
     if "error" in reply or not isinstance(reply.get("result"), dict):
         raise ValueError(f"Unexpected response to {method}")
+    if negative:
+        check_content(reply["result"], expected_error=True)
     return reply["result"]
 
 
@@ -63,11 +66,13 @@ def _resource(resource):
         _binary(resource["blob"])
 
 
-def check_content(reply, *, require_link_name=True):
+def check_content(reply, *, require_link_name=True, expected_error=False):
     """Check the protocol envelope independently of the tool's output schema."""
     if not isinstance(reply, dict):
         raise ValueError("Expected an MCP result object")
-    if reply.get("isError", False) is not False:
+    if reply.get("isError", False) is not expected_error:
+        if expected_error:
+            raise ValueError("Server accepted an unknown tool")
         raise ValueError("tools/call returned isError")
     if "structuredContent" in reply and not isinstance(reply["structuredContent"], dict):
         raise ValueError("Expected an object in structuredContent")

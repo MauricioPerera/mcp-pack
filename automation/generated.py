@@ -10,19 +10,22 @@ if __package__:
     from .generated_resources import dialect_of, local_schema
     from .mcp_results import check_content
     from .record_ids import is_identifier, returned_ids
-    from .record_lookups import bindings_for, call_schema, is_lookup, required_fields
+    from .record_lookups import bindings_for, call_schema, conjunctive_fields, is_lookup, required_fields
+    from .tool_schemas import literal
 else:
     from generated_numbers import output_validator, sample_number, schema_numbers, validator, wire_arguments
     from generated_resources import dialect_of, local_schema
     from mcp_results import check_content
     from record_ids import is_identifier, returned_ids
-    from record_lookups import bindings_for, call_schema, is_lookup, required_fields
+    from record_lookups import bindings_for, call_schema, conjunctive_fields, is_lookup, required_fields
+    from tool_schemas import literal
 
 FORMATS = {"date": "2024-01-15", "time": "12:00:00Z", "date-time": "2024-01-15T12:00:00Z",
            "email": "test@example.invalid", "uri": "https://example.invalid/",
            "uuid": "00000000-0000-4000-8000-000000000001", "ipv4": "192.0.2.1",
            "hostname": "example.invalid", "duration": "PT1H"}
 LIMIT = 32
+SAMPLE_WORK, SAMPLE_DEPTH, SAMPLE_FIELDS = 128, 7, 40
 
 
 def check_schemas(tools):
@@ -38,11 +41,11 @@ def check_schemas(tools):
 
 def sample(schema, root, name="", full=False, depth=0, budget=None):
     if budget is None:
-        budget = [128]
+        budget = [SAMPLE_WORK]
     budget[0] -= 1
     if budget[0] < 0:
         raise ValueError('example too complex')
-    if depth > 7 or schema is False:
+    if depth > SAMPLE_DEPTH or schema is False:
         raise ValueError("recursive or impossible schema")
     if schema is True:
         return "sample"
@@ -69,7 +72,7 @@ def sample(schema, root, name="", full=False, depth=0, budget=None):
         props = dict(schema.get("properties", {}))
         required = set(schema.get("required", []))
         keys = sorted(required | (set(props) if full else set()))
-        if len(keys) > 40:
+        if len(keys) > SAMPLE_FIELDS:
             raise ValueError("too many fields")
         return {k: sample(props.get(k, {}), root, k, full, depth + 1, budget) for k in keys}
     if kind == "array":
@@ -131,8 +134,9 @@ def cases(tool, *, identifiers=None):
     found = []
     read = (tool.get("annotations") or {}).get("readOnlyHint") is True
     for full in ((False, True) if read else (False,)):
+        budget = [SAMPLE_WORK]
         try:
-            args = sample(check.schema, check.schema, full=full)
+            args = sample(check.schema, check.schema, full=full, budget=budget)
         except _SAMPLE_ERRORS:
             continue
         if bindings and isinstance(args, dict):
@@ -140,8 +144,19 @@ def cases(tool, *, identifiers=None):
             if bound is not None:
                 return [bound], ""
         native = _candidate(check, args)
-        if native is not None and native not in found:
+        if native is not None and literal(native) not in map(literal, found):
             found.append(native)
+    # A writer's first conjunct may declare only an optional parent. Use the
+    # remaining sample budget to combine required fields, then validate as usual.
+    if not read and not found and isinstance(check.schema, dict):
+        try:
+            fields = conjunctive_fields(check, budget, SAMPLE_DEPTH, SAMPLE_FIELDS)
+            args = {key: sample(rule, root, key, depth=depth, budget=budget)
+                    for key, rule, root, depth in fields}
+            if args and (native := _candidate(check, {**args, **bindings})) is not None:
+                return [native], ""
+        except _SAMPLE_ERRORS:
+            pass
     return found, "no valid bounded example"
 
 

@@ -24,7 +24,7 @@ def exercise(prop, output="{}", reply="0", *, hints=True):
             if msg["method"] != "tools/call" or msg["id"] != seq:
                 raise AssertionError(msg)
             if msg["params"]["name"] == "mcp_pack_missing_tool":
-                yield json.dumps({"jsonrpc": "2.0", "id": seq, "error": {"code": -32602}})
+                yield json.dumps({"jsonrpc": "2.0", "id": seq, "error": {"code": -32602, "message": "Unknown tool"}})
                 return
             args.append(msg["params"]["arguments"]["n"])
             yield ('{"jsonrpc":"2.0","id":%d,"result":{"content":[],"structuredContent":{"n":%s}}}'

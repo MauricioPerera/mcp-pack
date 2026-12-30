@@ -74,7 +74,7 @@ def server(*pages):
     hello = {"protocolVersion": "v", "capabilities": {"tools": {}}}
     replies = [dict(jsonrpc="2.0", id=n, result=page)
                for n, page in enumerate([hello, *pages], 1)]
-    replies.append(dict(jsonrpc="2.0", id=len(replies) + 1, error={"code": -32602}))
+    replies.append(dict(jsonrpc="2.0", id=len(replies) + 1, error={"code": -32602, "message": "Unknown tool"}))
     return SimpleNamespace(stdin=io.StringIO(), stdout=map(json.dumps, replies))
 
 

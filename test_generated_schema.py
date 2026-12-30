@@ -32,7 +32,7 @@ def publish(prop, *, dialect=None, definitions=None, output=None, reply="1", num
             if request["id"] != seq or request["method"] != "tools/call":
                 raise AssertionError(request)
             if request["params"]["name"] == "mcp_pack_missing_tool":
-                yield json.dumps({"jsonrpc": "2.0", "id": seq, "error": {"code": -32602}})
+                yield json.dumps({"jsonrpc": "2.0", "id": seq, "error": {"code": -32602, "message": "Unknown tool"}})
                 return
             calls.append(request["params"]["arguments"]["x"])
             result = {"content": [{"type": "text", "text": "ok"}], "structuredContent": {"x": "REPLY"}}

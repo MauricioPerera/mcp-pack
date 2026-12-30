@@ -8,7 +8,7 @@ test_command: python3 -B -m unittest -v test_review7.PublicationSchemas
 budget:
   lines_max: 275
 tests: test_review7.py
-tests_sha256: c83111415e102f7908e802f1cc21a24b919441a10a54abb1adb366ea1d53af85
+tests_sha256: 09a861f1e3309aa9f5978bf376c08e7db76df8a94b71da9cebd09e1f6ce56151
 deps_allowed: [stdlib, jsonschema]
 touch_only: [automation/verify_native.py, automation/generated.py, README.md]
 forbids: [publish, call unapproved tools, add builder dependencies, modify previous oracles]

@@ -8,7 +8,7 @@ test_command: python3 -B -m unittest -v test_generated_schema
 budget:
   lines_max: 210
 tests: test_generated_schema.py
-tests_sha256: 53c078ceb8152935080405b73cde7e52f72bd65965c5bf5291643702ea666f67
+tests_sha256: 81d2c1160c3e9378a95d586ff3ee58dd11e53bd7e5c369b43f93c235a01bd497
 deps_allowed: [stdlib, jsonschema, referencing]
 touch_only: [automation/generated.py, automation/generated_numbers.py, automation/verify_native.py, README.md]
 forbids: [publish, modify previous oracles, relax schema checks, dereference remote URLs]

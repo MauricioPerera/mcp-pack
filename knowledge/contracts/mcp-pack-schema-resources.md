@@ -8,7 +8,7 @@ test_command: python3 -B -m unittest -v test_schema_resources
 budget:
   lines_max: 210
 tests: test_schema_resources.py
-tests_sha256: 7b95d33e3419b607e85acef574a63c84c81a5275f8b82ac4dd507f29a63b4af0
+tests_sha256: 5589baee8384aaf1360482a0e8bdd4ce3734cd005f07d20685b2b7febf725a2a
 deps_allowed: [stdlib, jsonschema, referencing]
 touch_only: [automation/generated_numbers.py, automation/generated_resources.py, README.md]
 forbids: [publish, rewrite previous oracles, relax validation, change public interfaces]

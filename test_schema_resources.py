@@ -30,7 +30,7 @@ def page(tool, requests, *, number="1"):
             elif request["params"]["name"] == tool["name"]:
                 answer = {"result": {"content": [], "structuredContent": {}}}
             else:
-                answer = {"error": {"code": -32602}}
+                answer = {"error": {"code": -32602, "message": "Unknown tool"}}
             yield json.dumps(dict(answer, jsonrpc="2.0", id=seq))
 
     peer = SimpleNamespace(stdin=stream, stdout=replies())

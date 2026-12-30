@@ -1,11 +1,16 @@
 """Index local resources and check each schema in its declared dialect."""
 from copy import deepcopy
 import re
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import unquote, urljoin
 
 from jsonschema import Draft4Validator, Draft6Validator, Draft7Validator, SchemaError
 from jsonschema.validators import validator_for
 from referencing.jsonschema import specification_with
+
+if __package__:
+    from .generated_uris import InvalidURI, uri_reference as _uri
+else:
+    from generated_uris import InvalidURI, uri_reference as _uri
 
 
 LEGACY = (Draft4Validator, Draft6Validator, Draft7Validator)
@@ -51,22 +56,6 @@ def references(node, *, validate=True, dialect=None):
     for key in ("$ref", "$dynamicRef", "$recursiveRef"):
         if key in node and key in (dialect or node.dialect).VALIDATORS:
             yield key, _uri(node[key]) if validate else node[key]
-
-
-class InvalidURI(SchemaError):
-    """Lexical URI errors must be reported even in optional input targets."""
-
-
-def _uri(value):
-    if not isinstance(value, str):
-        raise SchemaError("Expected a URI string")
-    if re.search(r"[\s\x00-\x1f\x7f-\x9f]|%(?![0-9a-fA-F]{2})", value):
-        raise InvalidURI(f"Invalid URI reference: {value!r}")
-    try:
-        urlsplit(value)
-    except ValueError as exc:
-        raise InvalidURI(f"Invalid URI reference: {value!r}") from exc
-    return value
 
 
 class Document:

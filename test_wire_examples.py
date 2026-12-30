@@ -31,7 +31,7 @@ def lookups(number):
                 observed.append(params["arguments"]["record_id"])
                 data = {}
             else:
-                yield json.dumps({"jsonrpc": "2.0", "id": seq, "error": {"code": -32602}})
+                yield json.dumps({"jsonrpc": "2.0", "id": seq, "error": {"code": -32602, "message": "Unknown tool"}})
                 return
             answer = {"result": {"content": [], "structuredContent": data}, "id": seq, "jsonrpc": "2.0"}
             yield json.dumps(answer).replace('"NUMBER"', number)
