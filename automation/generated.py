@@ -7,7 +7,8 @@ from referencing.exceptions import Unresolvable
 
 if __package__:
     from .generated_numbers import output_validator, sample_number, schema_numbers, validator, wire_arguments
-    from .generated_resources import SchemaObject, dialect_of, local_schema
+    from .generated_references import Scope
+    from .generated_resources import SchemaObject, dialect_of, local_schema, references
     from .mcp_results import check_content
     from .record_ids import is_identifier, returned_ids
     from .record_lookups import (SAMPLE_ERRORS, bindings_for, call_schema, conjunctive_fields,
@@ -15,7 +16,8 @@ if __package__:
     from .tool_schemas import literal
 else:
     from generated_numbers import output_validator, sample_number, schema_numbers, validator, wire_arguments
-    from generated_resources import SchemaObject, dialect_of, local_schema
+    from generated_references import Scope
+    from generated_resources import SchemaObject, dialect_of, local_schema, references
     from mcp_results import check_content
     from record_ids import is_identifier, returned_ids
     from record_lookups import (SAMPLE_ERRORS, bindings_for, call_schema, conjunctive_fields,
@@ -53,12 +55,16 @@ def sample(schema, root, name="", full=False, depth=0, budget=None):
         return "sample"
     if isinstance(schema, SchemaObject) and schema.dialect is None:
         raise ValueError("Unvalidated optional schema target")
-    dialect = dialect_of(schema, dialect_of(root, Draft202012Validator))
-    if dialect.ID_OF(schema):
-        root = schema
-    if "$ref" in schema:
-        target, root = local_schema(root, schema["$ref"], with_root=True)
-        return sample(target, root, name, full, depth + 1, budget)
+    if isinstance(root, Scope):
+        root = root.at(schema)
+        dialect = dialect_of(schema, root.document.resources[root.base].dialect)
+    else:
+        dialect = dialect_of(schema, dialect_of(root, Draft202012Validator))
+        if dialect.ID_OF(schema):
+            root = schema
+    for key, ref in references(schema, dialect=dialect):
+        scope = root if isinstance(root, Scope) else validator(root, exact=True)._resolver
+        return sample(*scope.lookup(ref, key), name, full, depth + 1, budget)
     for key in ("const", "default"):
         if key in schema:
             return schema[key]
@@ -66,8 +72,9 @@ def sample(schema, root, name="", full=False, depth=0, budget=None):
         if schema.get(key):
             return schema[key][int(full and len(schema[key]) > 1)]
     for key in ("oneOf", "anyOf", "allOf"):
-        if schema.get(key):
-            choices = schema[key]
+        if choices := schema.get(key):
+            if key == "allOf":  # Every conjunct applies, even on the first sample.
+                budget[0] -= len(choices) - 1
             return sample(choices[int(full and len(choices) > 1)], root, name, full, depth + 1, budget)
     kind = schema.get("type", "object" if "properties" in schema or not depth else "string")
     if isinstance(kind, list):
@@ -115,8 +122,10 @@ def sample(schema, root, name="", full=False, depth=0, budget=None):
 
 def _candidate(check, args):
     try:
+        if not isinstance(args, dict) or len(args) > SAMPLE_FIELDS:
+            return None
         native = wire_arguments(args)
-        if isinstance(native, dict) and not sensitive_fields(native) and check.is_valid(schema_numbers(native)):
+        if native is not None and not sensitive_fields(native) and check.is_valid(schema_numbers(native)):
             return native
     except SAMPLE_ERRORS:
         return None
@@ -130,12 +139,12 @@ def cases(tool, *, identifiers=None):
     if bindings and (bound := _candidate(check, bindings)) is not None:
         return [bound], ""
 
-    found = []
+    found, minimum_budget = [], [SAMPLE_WORK]
     read = hints_for(tool).get("readOnlyHint") is True
     for full in ((False, True) if read else (False,)):
-        budget = [SAMPLE_WORK]
+        budget = [SAMPLE_WORK] if full else minimum_budget
         try:
-            args = sample(check.schema, check.schema, full=full, budget=budget)
+            args = sample(check.schema, check._resolver, full=full, budget=budget)
         except SAMPLE_ERRORS:
             continue
         if bindings and isinstance(args, dict):
@@ -148,7 +157,7 @@ def cases(tool, *, identifiers=None):
     # A conjunction can split the payload or the arguments accompanying a bound ID.
     if (bindings or not found) and isinstance(check.schema, dict):
         try:
-            args = dict(conjunctive_fields(check, budget, SAMPLE_DEPTH, SAMPLE_FIELDS, sample, bindings))
+            args = dict(conjunctive_fields(check, minimum_budget, SAMPLE_DEPTH, SAMPLE_FIELDS, sample, bindings))
             if args and (native := _candidate(check, {**args, **bindings})) is not None:
                 return [native], ""
         except SAMPLE_ERRORS:

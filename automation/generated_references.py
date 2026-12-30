@@ -10,14 +10,19 @@ if __package__:
     from .generated_evaluated import unevaluated
     from .generated_resources import (LEGACY, Document, SchemaObject, children, dialect_of,
                                       local_schema, references, uri_fields)
-    from .generated_applicators import check_cycles
-    from .generated_uris import resolve_uri
+    from .generated_applicators import check_aliases, check_cycles
+    from .generated_uris import resource_uri
 else:
     from generated_evaluated import unevaluated
     from generated_resources import (LEGACY, Document, SchemaObject, children, dialect_of,
                                      local_schema, references, uri_fields)
-    from generated_applicators import check_cycles
-    from generated_uris import resolve_uri
+    from generated_applicators import check_aliases, check_cycles
+    from generated_uris import resource_uri
+
+
+def _anchor(node, kind):
+    if isinstance(node, SchemaObject) and f"${kind}Ref" in node.dialect.VALIDATORS:
+        return node.get(f"${kind}Anchor")
 
 
 class Resolved(NamedTuple):
@@ -62,7 +67,7 @@ class Scope:
         names = {}
         ranks = {uri: index for index, uri in enumerate(self.callers.dynamic)}
         for (base, name), node in self.document.anchors.items():
-            if base in ranks and node.get("$dynamicAnchor") == name:
+            if base in ranks and _anchor(node, "dynamic") == name:
                 rank = ranks[base]
                 if name not in names or rank < names[name][0]:
                     names[name] = rank, id(node)
@@ -72,7 +77,7 @@ class Scope:
         if ref.startswith("#"):
             base, fragment = self.base, ref[1:]
         else:
-            base, _, fragment = resolve_uri(self.base, ref).partition("#")
+            base, _, fragment = resource_uri(self.base, ref).partition("#")
         root = self.document.resources[base]
         if not fragment:
             return root, root, ""
@@ -94,18 +99,15 @@ class Scope:
         if self.document.dynamic:
             if self.base not in dynamic:
                 dynamic += (self.base,)
-            if self.document.resources[self.base].get("$recursiveAnchor") is True:
-                recursive = recursive or self.base
-            else:
-                recursive = None
-        if keyword == "$dynamicRef" and anchor and target.get("$dynamicAnchor") == anchor:
+            root = self.document.resources[self.base]
+            recursive = (recursive or self.base) if _anchor(root, "recursive") is True else None
+        if keyword == "$dynamicRef" and anchor and _anchor(target, "dynamic") == anchor:
             for base in dynamic:
                 other = self.document.anchors.get((base, anchor))
-                if other is not None and other.get("$dynamicAnchor") == anchor:
+                if _anchor(other, "dynamic") == anchor:
                     target = other
                     break
-        if (keyword == "$recursiveRef" and recursive is not None
-                and isinstance(target, dict) and target.get("$recursiveAnchor") is True):
+        if keyword == "$recursiveRef" and recursive is not None and _anchor(target, "recursive") is True:
             target = self.document.resources[recursive]
         base = getattr(target, "base", owner.base)
         return Resolved(target, Scope(self.document, base, Callers(dynamic, recursive)))
@@ -139,30 +141,20 @@ def reference_handlers(cls):
     return {key: handler(key) for key in keys if key in cls.VALIDATORS}
 
 
-def _check_aliases(declarations, aliases):
-    """Named definitions must terminate even when the current output omits them."""
-    for start in declarations:
-        path = set()
-        while start in aliases:
-            path.add(start)
-            start = aliases.pop(start)
-            if start in path:
-                raise SchemaError("Circular chain of output $ref values")
-
-
 def _resolve_all(resolver, schema, dialect, *, inputs=False):
     """Index explicit extension targets in document order, even across multiple hops."""
     explicit, history, errors = frozenset(), set(), []
+    lexical = inputs
     while True:
         pending, seen, reachable, missing = [schema], set(), set(), []
-        declarations, aliases = set(), {}
+        declarations, aliases, booleans = set(), {}, set()
         while pending:
             node = pending.pop()
             if not isinstance(node, SchemaObject) or id(node) in seen:
                 continue
             seen.add(id(node))
             try:
-                links = tuple(references(uri_fields(node, inputs), dialect=node.dialect))
+                links = tuple(references(uri_fields(node, lexical), dialect=node.dialect))
             except SchemaError as exc:
                 # A pointer can activate a dormant legacy reference sibling.
                 errors.append(exc)
@@ -172,13 +164,19 @@ def _resolve_all(resolver, schema, dialect, *, inputs=False):
                     errors.append(SchemaError("Draft 2019-09 recursive references must point to #"))
                     continue
                 try:
-                    target, _, _ = resolver.at(node)._target(ref)
+                    target, owner, _ = resolver.at(node)._target(ref)
+                except SchemaError as exc:
+                    # A later pointer can change the scheme inherited by // references.
+                    errors.append(exc)
+                    continue
                 except (LookupError, TypeError, ValueError):
                     missing.append(ref)
                     continue
                 if key == "$ref":
                     aliases[id(node)] = id(target)
-                if isinstance(target, SchemaObject):
+                if isinstance(target, bool):
+                    booleans.add((owner.dialect, target))
+                else:
                     # Only pointers can promote opaque data. A provisional ID
                     # or anchor cannot keep its own declaration alive.
                     if target.dialect is None or (id(target) in explicit and "#/" in ref):
@@ -187,32 +185,32 @@ def _resolve_all(resolver, schema, dialect, *, inputs=False):
                         pending.append(target)
             cls = node.dialect
             if cls not in LEGACY or "$ref" not in node:
-                pending.extend(children(node, cls, lexical=inputs))
+                pending.extend(children(node, cls, lexical=lexical))
                 for name in ("definitions", "$defs"):
                     group = node.get(name)
                     if isinstance(group, dict):
                         declarations.update(id(child) for child in group.values())
         if reachable == explicit:
-            # Intermediate anchors can move when their resource is discovered.
-            # Only the final index can prove uniqueness and resolution.
             if errors:
                 raise errors[0]
             resolver.document.check_unique()
+            if lexical and explicit:
+                # Follow raw URI syntax even through unusable input targets.
+                # Then resolve again with only the scopes available at runtime.
+                lexical = False
+                history.clear()
+                errors = resolver.document.reindex(schema, dialect, explicit, optional=True)
+                continue
             if inputs:
-                # Follow URI syntax even through an unusable optional target.
-                # Only expose fully validated targets to the runtime resolver.
-                if explicit:
-                    errors = resolver.document.reindex(schema, dialect, explicit, optional=True)
-                    if errors:
-                        raise errors[0]
-                    resolver.document.check_unique()
                 return
             if missing:
                 raise SchemaError(f"Unresolvable output reference: {missing[0]!r}")
-            _check_aliases(declarations, aliases)
+            for cls, target in booleans:
+                resolver.document.validate_view(cls, target)
+            check_aliases(declarations, aliases)
             return
         history.add(explicit)
         explicit = frozenset(reachable)
         if explicit in history:
             raise SchemaError("Inconsistent scopes for explicit schema targets")
-        errors = resolver.document.reindex(schema, dialect, explicit, optional=inputs, lexical=inputs)
+        errors = resolver.document.reindex(schema, dialect, explicit, optional=inputs, lexical=lexical)

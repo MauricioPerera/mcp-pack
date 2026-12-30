@@ -7,18 +7,22 @@ import secrets
 
 if __package__:
     from . import generated
-    from .persistence import Probe, checked_call, live_tool, mark, payload
+    from .persistence import Probe, checked_call, has_marker, live_tool, lookup_call, mark, payload
+    from .record_identity import RowCollection, listing_snapshot
     from .record_labels import tag_field
     from .record_layout import parent_field
     from .record_links import confirmed_links, endpoint_rows, observed_links
+    from .record_lookups import lookup_for
     from .record_rows import RecordEvidence
     from .tool_schemas import literal, signature
 else:
     import generated
-    from persistence import Probe, checked_call, live_tool, mark, payload
+    from persistence import Probe, checked_call, has_marker, live_tool, lookup_call, mark, payload
+    from record_identity import RowCollection, listing_snapshot
     from record_labels import tag_field
     from record_layout import parent_field
     from record_links import confirmed_links, endpoint_rows, observed_links
+    from record_lookups import lookup_for
     from record_rows import RecordEvidence
     from tool_schemas import literal, signature
 
@@ -29,7 +33,8 @@ def fingerprint(value):
         if isinstance(item, dict):
             return {k: canonical(v) for k, v in sorted(item.items())}
         if isinstance(item, list):
-            return [canonical(v) for v in item]
+            values = [canonical(v) for v in item]
+            return sorted(values, key=repr) if isinstance(item, RowCollection) else values
         if type(item) is int or isinstance(item, Decimal):
             number = Decimal(item) if item else Decimal(0)
             digits = "".join(map(str, number.as_tuple().digits)).rstrip("0")
@@ -64,8 +69,9 @@ def edge_writer(tools, writer):
 
 class Records(Probe):
     def __init__(self, tools):
-        self.items = [Probe(tools) for _ in range(3)]
-        self.plan = self.items[0].plan
+        markers = ["probe" + secrets.token_hex(10) for _ in range(3)]
+        self.items = [Probe(tools, token=token, markers=markers) for token in markers]
+        self.plan = self.items[0].plan if all(item.plan for item in self.items) else None
         if not self.plan:
             return
         writer = self.plan[0][0]
@@ -81,15 +87,7 @@ class Records(Probe):
         self.links = []
         self.link_paths = []
         self.snapshots = []
-        self.lookup = None
-        for tool in tools:
-            if generated.hints_for(tool).get("readOnlyHint") is not True:
-                continue
-            required = generated.required_fields(tool)
-            if (len(required) == 1 and generated.is_identifier(required[0])
-                    and generated.call_schema(tool)[0] is not None):
-                self.lookup = deepcopy(tool), required[0]
-                break
+        self.lookup = deepcopy(lookup_for(tools))
 
     def labels_for(self, index):
         return self.labels[max(index - 1, 0):index + 1]
@@ -116,6 +114,10 @@ class Records(Probe):
                 args[key] = self.items[i-1].created[out]
                 self.links.append(args[key])
             item.write(invoke, resources)
+            # Check earlier rows visible in this view before writing another.
+            for j, previous in enumerate(self.items[:i]):
+                if item.same_reader(previous) and has_marker(item.observed, previous.token):
+                    self.check_row(j, item.observed)
             # The first reply may identify an ID receipt or prove that an
             # ambiguous same-named field really wraps the submitted value.
             if not i and not self.edge and not self.tag:
@@ -170,26 +172,28 @@ class Records(Probe):
         if any(literal(value) == literal(other) for other in previous):
             raise ValueError("Relations require distinct record identities")
 
-    def check_row(self, index, data, *, initial=False):
+    def check_row(self, index, data, *, initial=False, lookup=False):
         parent = (self.parent[0], self.links[index - 1]) if self.parent and index else None
         labels = (self.tag, self.labels_for(index)) if self.tag else None
-        return self.evidence[index].verify(data, parent, labels, initial=initial)
+        return self.evidence[index].verify(data, parent, labels, initial=initial, lookup=lookup)
 
     def verify_records(self, invoke, resources, phase):
-        current = []
+        readings = []
         for i, item in enumerate(self.items):
             if not item.present(invoke, resources):
                 raise ValueError(f"Record {i+1} missing or changed at {phase}")
-            observations = [item.uri, self.check_row(i, item.observed)]
-            if self.edge and i == 0:
+            if self.edge and item.same_reader(self.items[0]):
                 seen = observed_links(item.observed, self.evidence, self.links)
                 self.link_paths = confirmed_links(self.link_paths, seen)
+            observations = [item.uri, self.check_row(i, item.observed)]
             if self.lookup and item.created:
                 tool, key = self.lookup
                 identity = self.evidence[i].key
-                reply = checked_call(tool, {key: item.created[identity]}, invoke)
-                observations.append(self.check_row(i, payload(reply)))
-            current.append(fingerprint(observations))
+                reply = lookup_call(tool, key, item.created[identity], invoke)
+                observations.append(self.check_row(i, payload(reply), lookup=True))
+            readings.append(observations)
+        # All three lookups can contribute collection paths to the same reply.
+        current = [fingerprint(row if self.edge else listing_snapshot(row, self.evidence)) for row in readings]
         if phase == "write":
             self.snapshots = current
         elif current != self.snapshots:

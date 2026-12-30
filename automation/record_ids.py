@@ -35,10 +35,8 @@ def retains(value, sent):
 
 def distinct_receipt(row, sent):
     """Added metadata cannot turn a projection of an input ID into a receipt."""
-    if isinstance(sent, list):
-        return all(distinct_receipt(row, item) for item in sent)
-    return not isinstance(sent, dict) or not any(
-        is_identifier(key) and literal(row[key]) == literal(sent[key]) for key in row.keys() & sent.keys())
+    return not any(is_identifier(key) and literal(row[key]) == literal(original[key])
+                   for original in rows(sent) for key in row.keys() & original.keys())
 
 
 def wraps(row, field, sent):
@@ -47,12 +45,12 @@ def wraps(row, field, sent):
             and distinct_receipt(row, sent))
 
 
-def _declared_ids(schema, data, sent, receipts):
+def _declared_ids(schema, data, sent, receipts, typed):
     # The layout walker itself uses the echo and receipt predicates above.
     if __package__:
-        from .record_layout import VariantLimit, _declarations
+        from .record_layout import _declarations
     else:
-        from record_layout import VariantLimit, _declarations
+        from record_layout import _declarations
 
     selected = {}
     try:
@@ -60,16 +58,17 @@ def _declared_ids(schema, data, sent, receipts):
             keys = receipts.get(id(row), {})
             for key in keys.keys() & props:
                 selected.setdefault(id(row), {})[key] = keys[key]
-    except VariantLimit:
+    except ValueError:
         return {}
-    if selected:
-        return next(iter(selected.values())) if len(selected) == 1 else {}
+    if typed - selected.keys() or len(selected) > 1:
+        return {}
+    return next(iter(selected.values()), None)
 
 
 def returned_ids(data, sent, output_schema=None):
     """Prefer a unique echoing row. Otherwise accept an unambiguous ID receipt."""
     candidates, matches, receipts = [], [], {}
-    incomplete = False
+    incomplete, typed = False, set()
     fields = {key for key in sent if not is_identifier(key)}
 
     def visit(value, allow_receipt=True):
@@ -90,15 +89,22 @@ def returned_ids(data, sent, output_schema=None):
                         visit(row)
                 elif any(isinstance(row, dict) and key in row and any(map(is_identifier, row))
                          and distinct_receipt(row, original) for row in group):
-                    # A repeated projection cannot hide a changed payload
-                    # next to the returned row's own identifier.
+                    # An ID next to a changed projection is not a receipt.
                     incomplete = True
                 elif retains(child, original):
                     echoed.add(key)
-                elif (allow_receipt and len(group) == 1 and isinstance(group[0], dict) and group[0]
-                      and all(map(is_identifier, group[0])) and distinct_receipt(group[0], original)):
-                    receipts[id(group[0])] = group[0]
-                    candidates.append(group[0])
+                elif (allow_receipt and len(group) == 1 and isinstance(group[0], dict)
+                      and any(map(is_identifier, group[0])) and distinct_receipt(group[0], original)):
+                    row = group[0]
+                    ids = {k: v for k, v in row.items() if is_identifier(k)}
+                    receipts[id(row)] = ids
+                    extra = row.keys() - ids.keys()
+                    if not extra:
+                        candidates.append(row)
+                    elif any(extra.intersection(item) for item in rows(original)):
+                        incomplete = True
+                    else:  # Metadata requires a typed claim at this exact path.
+                        typed.add(id(row))
                 else:
                     incomplete = True
             if shared and echoed == shared:
@@ -112,20 +118,16 @@ def returned_ids(data, sent, output_schema=None):
                     visit(child, allow_receipt and not shared)
             if allow_receipt and keys and not shared:
                 receipts[id(value)] = keys
-            # A specific receipt below a generic envelope is still one row.
-            # Two siblings or competing specific IDs remain ambiguous.
-            if (keys.keys() == {"id"} and len(candidates) == start + 1
-                    and candidates[start].keys() & {"recordId", "record_id"}):
-                return
-            # A changed payload is not a bare acknowledgement. Never fall
-            # back to its envelope when no nested row reproduced the input.
-            if allow_receipt and keys and not shared:
+                # A specific receipt below a generic envelope is still one row.
+                if (keys.keys() == {"id"} and len(candidates) == start + 1
+                        and candidates[start].keys() & {"recordId", "record_id"}):
+                    return
                 candidates.append(keys)
 
     visit(data)
     if output_schema is not None and receipts and not matches and not incomplete:
-        declared = _declared_ids(output_schema, data, sent, receipts)
+        declared = _declared_ids(output_schema, data, sent, receipts, typed)
         if declared is not None:
             return declared
-    choices = matches or ([] if incomplete else candidates)
+    choices = matches or ([] if incomplete or typed else candidates)
     return choices[0] if len(choices) == 1 else {}

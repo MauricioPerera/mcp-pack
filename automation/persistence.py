@@ -84,6 +84,15 @@ def checked_call(tool, args, invoke):
     return generated.schema_numbers(reply)
 
 
+def lookup_call(tool, key, value, invoke):
+    """A generated fallback example cannot stand in for the observed identifier."""
+    choices, _ = generated.cases(tool, identifiers={key: value})
+    for args in choices:
+        if key in args and literal(generated.schema_numbers(args[key])) == literal(value):
+            return checked_call(tool, args, invoke)
+    raise ValueError(f"Invalid persistence arguments for {tool['name']}")
+
+
 def live_tool(live, tool):
     current = live.get(tool["name"])
     if current is None or literal(current.get("annotations")) != literal(tool.get("annotations")):
@@ -118,7 +127,7 @@ def mentions_marker(value, token):
     return token in json.dumps(value, default=str)
 
 
-def plan(tools, token):
+def plan(tools, token, *, markers=()):
     writer = None
     readers = []
     for tool in tools:
@@ -135,7 +144,9 @@ def plan(tools, token):
             if not generated.is_lookup(tool):
                 readers.append((tool, marked))
         elif (writer is None and hints.get("readOnlyHint") is False and marked != args
-              and hints.get("destructiveHint") is False and hints.get("openWorldHint") is False):
+              and hints.get("destructiveHint") is False and hints.get("openWorldHint") is False
+              and all(arguments_for(tool, mark(args, other)) is not None
+                      for other in markers if other != token)):
             writer = (tool, marked)
     if writer and readers:
         return writer, sorted(readers, key=lambda pair: len(pair[1]))[:6]
@@ -143,9 +154,9 @@ def plan(tools, token):
 
 
 class Probe:
-    def __init__(self, tools):
-        self.token = "probe" + secrets.token_hex(10)
-        self.plan = deepcopy(plan(tools, self.token))
+    def __init__(self, tools, *, token=None, markers=()):
+        self.token = token or "probe" + secrets.token_hex(10)
+        self.plan = deepcopy(plan(tools, self.token, markers=markers))
         self.reader = None
         self.uri = None
 
@@ -181,6 +192,13 @@ class Probe:
 
     def read_method(self):
         return "resources/read" if self.uri else self.reader[0]["name"]
+
+    def same_reader(self, other):
+        """Only identical resources or identical tool requests share a view."""
+        if self.uri is not None or other.uri is not None:
+            return self.uri == other.uri
+        return (self.read_method() == other.read_method()
+                and literal(self.reader[1]) == literal(other.reader[1]))
 
     def present(self, invoke, resources):
         if self.uri is None:

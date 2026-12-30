@@ -42,14 +42,16 @@ def response(reply, seq, method, negative):
     return reply["result"]
 
 
-def reference_text(reply, *, implicit_text=False):
+def reference_text(reply, *, implicit_text=False, validate=None):
     """Validate the entire reference result before decoding its leading text."""
+    if reply.get("isError", False) is not False:
+        raise ValueError(f"Tool error: {reply}")
     blocks = reply.get("content")
     # Direct, uncatalogued sessions also support the original text-only format.
     if (implicit_text and isinstance(blocks, list) and len(blocks) == 1
             and isinstance(blocks[0], dict) and blocks[0].keys() == {"text"}):
         reply = dict(reply, content=[dict(blocks[0], type="text")])
-    check_content(reply)
+    (validate or check_content)(reply)
     if not reply["content"] or reply["content"][0]["type"] != "text":
         raise ValueError("Expected leading MCP text")
     return reply["content"][0]["text"]

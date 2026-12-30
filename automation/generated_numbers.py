@@ -12,16 +12,17 @@ from jsonschema.validators import extend
 from referencing import Registry
 
 if __package__:
+    from .generated_bounds import MAX_DIGITS, _sample_bound, interval_candidates
     from .generated_resources import SchemaObject, check_references, dialect_of, validate_resources
     from .generated_references import Scope, reference_handlers
     from .tool_schemas import compact_number
 else:
+    from generated_bounds import MAX_DIGITS, _sample_bound, interval_candidates
     from generated_resources import SchemaObject, check_references, dialect_of, validate_resources
     from generated_references import Scope, reference_handlers
     from tool_schemas import compact_number
 
 MAX_ARGUMENT_SIZE = 4096
-MAX_DIGITS = 4096
 
 
 def _full_time(value):
@@ -172,25 +173,23 @@ def wire_arguments(args):
     return json.loads(wire) if len(wire) <= MAX_ARGUMENT_SIZE else None
 
 
-def _sample_bound(value):
-    value = schema_numbers(value)
-    if isinstance(value, Decimal):
-        if value.adjusted() >= MAX_DIGITS or value.as_tuple().exponent < -MAX_DIGITS:
-            raise ValueError("number outside sampling budget")
-        return Fraction(value)
-    return value
-
-
 def sample_number(schema, kind, full):
-    step = Fraction(_sample_bound(schema.get("multipleOf", 1)))
-    if kind == "integer":
-        step = Fraction(step.numerator)
     low = _sample_bound(schema["minimum"]) if "minimum" in schema else -math.inf
     high = _sample_bound(schema["maximum"]) if "maximum" in schema else math.inf
     lower = _sample_bound(schema.get("exclusiveMinimum"))
     upper = _sample_bound(schema.get("exclusiveMaximum"))
     # Draft 4 switches exclude the corresponding bound, before step rounding.
     lower, upper = low if lower is True else lower, high if upper is True else upper
+    if kind == "number" and "multipleOf" not in schema:
+        for candidate in interval_candidates(low, high, lower, upper, full):
+            try:
+                return _wire_number(candidate)
+            except (ValueError, OverflowError):
+                continue
+        raise ValueError("no exact argument in interval")
+    step = Fraction(_sample_bound(schema.get("multipleOf", 1)))
+    if kind == "integer":
+        step = Fraction(step.numerator)
     if type(lower) in (int, Fraction):
         low = max(low, (math.floor(lower / step) + 1) * step)
     if type(upper) in (int, Fraction):
