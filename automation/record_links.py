@@ -1,37 +1,23 @@
 """Compare directed writes only against observations outside the supplied node values."""
-from collections import namedtuple
+from collections import Counter, namedtuple
+from decimal import Decimal
 
 if __package__:
+    from .record_identity import containers
     from .tool_schemas import literal
 else:
+    from record_identity import containers
     from tool_schemas import literal
 
-_Location = namedtuple("_Location", "distance path container")
+_Location = namedtuple("_Location", "distance path container peers")
+_GROUP_KEYS = ("id", "recordId", "record_id", "uuid", "collectionId", "collection_id",
+               "graphId", "graph_id", "groupId", "group_id")
 
 
-def _candidates(value, owners, path=()):
-    """Keep actual positions until we know which rows share a graph."""
-    if isinstance(value, list):
-        for index, child in enumerate(value):
-            yield from _candidates(child, owners, (*path, index))
-    elif isinstance(value, dict):
-        yield path, value
-        owner = owners.get(id(value))
-        supplied = owner.args if owner else ()
-        for key, child in value.items():
-            if key not in supplied:
-                yield from _candidates(child, owners, (*path, key))
-
-
-def _endpoint_path(value, endpoints):
-    """Inside a single request, array positions are part of the message."""
-    if isinstance(value, dict) and all(k in value for k in endpoints):
-        return ()
-    if isinstance(value, (dict, list)):
-        for key, child in value.items() if isinstance(value, dict) else enumerate(value):
-            tail = _endpoint_path(child, endpoints)
-            if tail is not None:
-                return (key, *tail)
+def endpoint_rows(args):
+    """Keep indices within one request, preferring actual pairs over audit metadata."""
+    rows = ((path, row) for path, row in containers(args) if isinstance(row, dict))
+    return sorted(rows, key=lambda entry: not _primary(entry[0], request=True))
 
 
 def _pair(value, path, endpoints):
@@ -58,26 +44,25 @@ def _matches(value, sent, path):
 
 
 def _distance(left, right):
-    distance = len(left) + len(right)
-    for a, b in zip(left, right):
+    for i, (a, b) in enumerate(zip(left, right)):
         if a != b:
-            break
-        distance -= 2
-    return distance
+            return len(left) + len(right) - 2 * i
+    return abs(len(left) - len(right))
 
 
 def _group(value, prefix, anchors):
-    """Track an enclosing array element by its ID or by the nodes it owns."""
+    """A generic ID may be shared by distinct named graphs."""
     if isinstance(value, dict):
-        for key in ("id", "collectionId", "collection_id", "graphId", "graph_id", "groupId", "group_id", "name"):
-            if type(value.get(key)) in (str, int):
-                return key, value[key]
+        keys = tuple((k, value[k]) for k in _GROUP_KEYS if type(value.get(k)) in (str, int, Decimal))
+        if keys:
+            return keys
+        if type(value.get("name")) in (str, int, Decimal):
+            return "name", value["name"]
     return frozenset(token for owner, token in anchors.items() if owner[:len(prefix)] == prefix)
 
 
-def _location(data, path, anchors):
-    # Stable identities survive reordering. Concrete parent paths also keep
-    # anonymous siblings distinct within this particular observation.
+def _location(data, path, anchors, counts=None):
+    # Stable IDs survive reordering. Concrete paths distinguish anonymous siblings.
     distance = min((_distance(path, owner) for owner in anchors), default=0)
     stable = []
     for i, key in enumerate(path):
@@ -85,11 +70,11 @@ def _location(data, path, anchors):
         if isinstance(key, int):
             key = _group(data, path[:i + 1], anchors) if i + 1 < len(path) else None
         stable.append(key)
-    return _Location(distance, tuple(stable), path[:-1])
+    stable = tuple(stable)
+    return _Location(distance, stable, path[:-1], counts.get(stable, 1) if counts else 1)
 
 
-def _locations(candidates, link, endpoints):
-    path = _endpoint_path(link, endpoints)
+def _locations(candidates, link, endpoints, path):
     wanted = _pair(link, path, endpoints)
     # Preserve contrary evidence from the same graph. The exact request
     # may also appear in a more distant history of operations.
@@ -106,45 +91,53 @@ def _locations(candidates, link, endpoints):
 def observed_links(data, evidence, links):
     """Locate complete connections outside the submitted values of their owners."""
     owners = {id(row): item for item in evidence for row, marked in item._records(data) if marked}
-    candidates, anchors = [], {}
-    for path, row in _candidates(data, owners):
-        if id(row) in owners:
+    candidates, arrays, anchors = [], [], {}
+    for path, row in containers(data, owners):
+        if isinstance(row, list):
+            arrays.append(path)
+        elif id(row) in owners:
             anchors[path] = owners[id(row)].token
         else:
             candidates.append((path, row))
-    located = [(_location(data, path, anchors), row) for path, row in candidates]
-    return [_locations(located, link, evidence[0].endpoints) for link in links]
+    counts = Counter((*_location(data, path, anchors).path, None) for path in arrays)
+    located = [(_location(data, path, anchors, counts), row) for path, row in candidates]
+    return [_locations(located, link, evidence[0].endpoints, evidence[0].edge_path) for link in links]
 
 
-def _primary(path):
-    # A collection may itself be called "metadata". An audit envelope
-    # containing copies of operations is not primary evidence.
+def _primary(path, *, request=False):
+    # A collection may be called "metadata", unlike a nested audit copy.
     audit = {"audit", "auditlog", "audittrail", "journal"}
     for i, key in enumerate(path):
         if isinstance(key, str):
             name = key.casefold().replace("_", "").replace("-", "")
-            if name in audit or (name in {"meta", "metadata"} and any(path[i + 1:])):
+            if name in audit or (name in {"meta", "metadata"} and (request or any(path[i + 1:]))):
                 return False
     return True
 
 
 def confirmed_links(previous, observed):
     """Bind both writes to the original collection, independent of row order."""
-    groups = []
+    confirmed, original = [], None
     for index, locations in enumerate(observed):
         candidates = [p for p in locations if _primary(p.path)]
         nearest = min((p.distance for p in candidates), default=None)
         selected = {p: (p.distance, p.path) for p in candidates if p.distance == nearest}
         if not selected or not all(locations[p] for p in selected):
             raise ValueError("Directed link missing or reversed in its original collection")
-        if index < len(previous):
-            if not previous[index].issubset(selected.values()):
-                raise ValueError("Directed link moved from its original collection")
-            selected = {p: key for p, key in selected.items() if key in previous[index]}
-        groups.append(selected)
-    # A late copy cannot establish a common collection or become required on restart.
-    containers = [{p.container for p in group} for group in groups]
-    common = containers and set.intersection(*containers)
-    if groups and not common:
-        raise ValueError("Directed links missing from a common collection")
-    return [frozenset(key for p, key in group.items() if p.container in common) for group in groups]
+        before = previous[index] if index < len(previous) else {}
+        if before:
+            selected = {p: key for p, key in selected.items() if key in before}
+        if original is None:
+            original = {p.container for p in selected}
+        else:
+            selected = {p: key for p, key in selected.items() if p.container in original}
+            if {p.container for p in selected} != original:
+                raise ValueError("Directed links missing from a common collection")
+        # Existing empty siblings can reorder. A new indistinguishable sibling
+        # missing the link could be the original, even if a late copy is complete.
+        used = Counter(selected.values())
+        missing = {key: p.peers - used[key] for p, key in selected.items()}
+        if any(key not in missing or missing[key] > n for key, n in before.items()):
+            raise ValueError("Directed link moved from its original collection")
+        confirmed.append(missing)
+    return confirmed

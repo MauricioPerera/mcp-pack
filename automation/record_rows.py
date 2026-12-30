@@ -2,14 +2,14 @@
 if __package__:
     from .generated_numbers import schema_numbers
     from .persistence import has_marker, mentions_marker
-    from .record_identity import claims_marker, direct_claim, receipt_identity
-    from .record_ids import RECORD_KEYS, rows
+    from .record_identity import InitialRow, check_relations, claims_marker, direct_claim, receipt_identity
+    from .record_ids import RECORD_KEYS, retains, rows
     from .tool_schemas import literal
 else:
     from generated_numbers import schema_numbers
     from persistence import has_marker, mentions_marker
-    from record_identity import claims_marker, direct_claim, receipt_identity
-    from record_ids import RECORD_KEYS, rows
+    from record_identity import InitialRow, check_relations, claims_marker, direct_claim, receipt_identity
+    from record_ids import RECORD_KEYS, retains, rows
     from tool_schemas import literal
 
 
@@ -20,8 +20,12 @@ class RecordEvidence:
         keys = tuple(dict.fromkeys(k for k in (lookup, identity, *RECORD_KEYS) if k))
         self.identifiers = set(keys)
         self.endpoints = edge[-2:] if edge else ()
+        self.edge_path = edge[2] if edge else ()
+        self.lookup = lookup
+        self.first = None
         self.args = schema_numbers(item.plan[0][1])
         self.fields = {k for k, v in self.args.items() if has_marker(v, self.token)}
+        self.sequences = [self.args[k] for k in self.fields if isinstance(self.args[k], list)]
         self.scalar = len(self.fields) == 1 and self.token in self.args.values()
         self.created = self._created(item, keys)
 
@@ -51,11 +55,14 @@ class RecordEvidence:
             return True
         return literal(value) == literal(sent)
 
-    def _records(self, data, *, rename=True):
+    def _records(self, data, *, rename=True, claimed=False):
         """Visit all rows, excluding edge rows and the caller's input values."""
         if isinstance(data, list):
+            # A projection of a marked sequence is not the whole submission.
+            if claimed and any(retains(data, sequence) for sequence in self.sequences):
+                raise ValueError("Ambiguous record identity in a nested array")
             for child in data:
-                yield from self._records(child, rename=rename)
+                yield from self._records(child, rename=rename, claimed=claimed)
         elif isinstance(data, dict):
             if self.endpoints and all(key in data for key in self.endpoints):
                 if any(has_marker(v, self.token) for k, v in data.items()
@@ -66,16 +73,15 @@ class RecordEvidence:
             matches = {k for k in retained if self._payload(data[k], self.args[k])}
             matched = bool(matches) and matches == self.fields
             renamed = rename and not retained and self.scalar and self.token in data.values()
-            # A wrapper may contain rows under the submitted field name.
-            if not matched and not renamed:
-                if matches or (not self.identifiers.isdisjoint(data)
-                               and direct_claim(data, retained, self.args, self.token)):
-                    raise ValueError("Incomplete record identity for the submitted marker")
+            # An identified wrapper can lead to an owner. Until then, track
+            # marker claims under unrelated keys and through nested arrays.
+            claimed = not (matched or renamed) and (claimed or not self.identifiers.isdisjoint(data))
+            if (matches and not matched) or (claimed and direct_claim(data, retained, self.args, self.token)):
+                raise ValueError("Incomplete record identity for the submitted marker")
             yield data, matched or renamed
             for key, child in data.items():
                 if key not in self.args:
-                    # Never let a sibling rename a retained field.
-                    yield from self._records(child, rename=rename and not retained)
+                    yield from self._records(child, rename=rename and not retained, claimed=claimed)
                 elif key not in retained:
                     # An unmarked argument may acquire rows during storage.
                     self._check_extra(child)
@@ -90,6 +96,8 @@ class RecordEvidence:
                             raise ValueError("Displaced marker in record identity")
                         else:
                             self._check_extra(row)
+        elif claimed and not self.sequences and data == self.token:
+            raise ValueError("Ambiguous record identity in nested metadata")
 
     def _owner(self, data, records=None):
         if records is None:
@@ -140,21 +148,11 @@ class RecordEvidence:
         owner = self._owner(data)
         if not owner and (not self.scalar or not has_marker(data, self.token)):
             raise ValueError("Record identity missing the submitted value")
-        for key, expected in self.created.items():
-            if not owner or key not in owner or literal(owner[key]) != literal(expected):
-                raise ValueError("Record identity mismatch")
-        if parent:
-            key, expected = parent
-            if not owner or key not in owner or literal(owner[key]) != literal(expected):
-                raise ValueError("Incorrect parent reference")
-        if labels:
-            key, expected = labels
-            if not owner:
-                raise ValueError("Missing label membership")
-            actual = owner.get(key)
-            if (not isinstance(actual, list) or not all(isinstance(v, str) for v in actual)
-                    or sorted(actual) != sorted(expected)):
-                raise ValueError("Incorrect label membership")
+        check_relations(owner, self.created, parent, labels)
         if self.endpoints and not owner:
             raise ValueError("Expected one distinct record outside the edges")
+        if initial and not self.lookup and owner:
+            self.first = InitialRow(data, owner)
+        elif self.first:
+            self.first.verify(data, owner)
         return owner if initial or self.endpoints else data

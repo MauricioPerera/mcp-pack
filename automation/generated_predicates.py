@@ -1,4 +1,6 @@
 """Canonical identities for assertions, with explicit schema and data positions."""
+from collections import Counter
+
 from jsonschema import Draft4Validator
 
 if __package__:
@@ -42,8 +44,7 @@ def _assertion(key, value, scope, cache):
         return _identity(rule, scope.at(rule), cache)
 
     if key in LINKS:
-        # A sibling assertion keeps the reference in the conjunction. Its
-        # own identity depends on the selected destination, not the caller.
+        # The selected destination determines identity.
         return "$ref", _identity(*scope.lookup(value, key), cache)
     if key in ("const", "enum"):
         values = [value] if key == "const" else value
@@ -57,9 +58,10 @@ def _assertion(key, value, scope, cache):
         # A map is not a schema, even if a pointer independently targets it.
         return key, frozenset((name, frozenset(rule) if isinstance(rule, list) else child(rule))
                               for name, rule in value.items())
-    if key == "allOf":
-        # Only the predicate identity is unordered. Validation keeps its original traversal.
+    if key in ("allOf", "anyOf"):
         return key, frozenset(map(child, value))
+    if key == "oneOf":
+        return key, frozenset(Counter(map(child, value)).items())
     if key in SCHEMA_LISTS or (key == "items" and isinstance(value, list)):
         return key, tuple(map(child, value))
     if key in SUBSCHEMAS:
@@ -70,6 +72,18 @@ def _assertion(key, value, scope, cache):
 def identity(rule, scope):
     """Follow pure aliases and negations using the selected resource at each hop."""
     return _identity(rule, scope, {})
+
+
+def _conjunction(dialect, fields):
+    """Flatten only independent assertions. Sibling-sensitive rules keep their scope."""
+    terms = {(key, value) for key, value in fields if key != "allOf"}
+    for test, inverse in dict(fields)["allOf"]:
+        if inverse or not isinstance(test, tuple) or test[0] is not dialect:
+            return fields
+        terms.update(test[1])
+    coupled = {"additionalProperties", "additionalItems", "items", "exclusiveMinimum", "exclusiveMaximum",
+               "unevaluatedProperties", "unevaluatedItems", "if", "then", "else", "minContains", "maxContains"}
+    return fields if any(k in coupled for k, _ in terms) else frozenset(terms)
 
 
 def _identity(rule, scope, cache):
@@ -94,6 +108,8 @@ def _identity(rule, scope, cache):
             # recursive edges. Neither case should expand a reference graph.
             cache[state] = None
             fields = frozenset(_assertion(k, rule[k], scope, cache) for k in keys)
+            if "allOf" in keys:
+                fields = _conjunction(rule.dialect, fields)
             cache[state] = rule.dialect, fields
             return cache[state], inverse
     return rule, inverse

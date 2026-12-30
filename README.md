@@ -158,7 +158,13 @@ En cada arquitectura, [el generador](automation/generated.py) usa el catálogo v
 3. Aplaza consultas que requieren un identificador (`id`, `*_id` o `*Id`). Intenta reutilizar las claves del registro devuelto en `structuredContent` cuando la consulta las admite. Ejecuta `tools/call` por stdio. Un error, una respuesta mal formada o un `structuredContent` que incumple el `outputSchema` declarado bloquean la publicación. Además comprueba que el servidor rechace una herramienta inexistente.
 4. Revisa `GENERATED`, `SKIP` y `Generated functional coverage` en el registro de cada ejecutor. Si ninguna herramienta admite un ejemplo seguro, se ejecutan las comprobaciones de protocolo y la prueba negativa. En ese caso, la cobertura funcional positiva es cero.
 
+El filtro comprueba también las claves de los argumentos finales, incluso dentro de listas. Por ejemplo, si `required` exige `token` sin declararlo en `properties`, el generador descarta esa llamada. Lo mismo ocurre con `password`, `secret`, `authorization` y las variantes `apiKey`, `api_key` y `api-key`. Las comparaciones ignoran las mayúsculas y exigen el nombre completo. Un campo `token_count` sigue disponible.
+
+Los indicadores de efectos de `annotations` deben ser booleanos cuando aparecen. Por ejemplo, `destructiveHint` con el número `1` descarta la llamada aunque el servidor anuncie una lectura.
+
 El [verificador de respuestas](automation/mcp_results.py) compara el identificador JSON-RPC con el de la petición pendiente. Por ejemplo, ni `true` ni `"1"` corresponden a la petición `1`. Si la respuesta incluye `structuredContent`, debe ser un objeto incluso cuando la herramienta omite `outputSchema`. Cada bloque de `content` debe incluir los campos de su tipo (`text`, `image`, `audio`, `resource` o `resource_link`). Los enlaces recibidos por stdio deben incluir `uri` y `name`.
+
+Un mensaje con `method` debe usar un nombre de texto y carecer de `result` y `error`. El verificador rechaza una trama mixta antes de contestar a `ping`. En cada [sesión de publicación](automation/verify_native.py) valida los esquemas de la página antes de seguir su cursor. Los perfiles de referencia comprueban todos los bloques antes de interpretar el texto JSON del primero.
 
 Para la herramienta inexistente se acepta un error JSON-RPC con código `-32601` o `-32602` y un `message` de texto. Si el servidor responde con un resultado MCP, debe incluir `isError: true` y superar las mismas comprobaciones de contenido que las demás llamadas.
 
@@ -172,13 +178,21 @@ El [lector de esquemas](automation/tool_schemas.py) conserva los enteros muy lar
 
 El [verificador de recursos](automation/generated_resources.py) comprueba por separado cada esquema integrado en el documento. Una tupla de Draft 7 puede convivir con un esquema de 2020-12. El dialecto del destino determina si se aplican restricciones junto a `$ref`. Al generar ejemplos, las tuplas heredan el dialecto de su recurso y los punteros locales se resuelven desde la raíz de ese recurso. El verificador conserva como datos los objetos de `const`, `enum`, `default` y `examples`.
 
+En Draft 4, `exclusiveMinimum: true` y `exclusiveMaximum: true` excluyen el límite correspondiente antes de elegir un múltiplo válido. Por ejemplo, un entero con mínimo exclusivo de 5 admite la muestra 6. En los dialectos posteriores, el propio límite exclusivo es un número.
+
 El generador reutiliza los identificadores de texto y los enteros que caben en la llamada. Si una escritura devuelve `9007199254740993.0` o `1e2`, la consulta recibe respectivamente `9007199254740993` o `100`. Los booleanos y los números con parte fraccionaria quedan fuera de esa sustitución.
 
 Las [consultas](automation/record_lookups.py) que requieren `id` o un campo terminado en `_id` o `Id` se posponen hasta después de las escrituras, incluso si la obligación viene de `allOf`, de una referencia local o de todas las ramas de `anyOf` o `oneOf`. Una consulta que exige esa clave queda fuera de la prueba de ausencia inicial. El generador prefiere el campo del mismo nombre. Si la consulta requiere un solo identificador, también puede usar el `id` devuelto por la escritura. Por ejemplo, si `put` devuelve `{"id":37}`, se llama a `get` con `{"recordId":37}` cuando el esquema lo admite.
 
+El [análisis de requisitos](automation/record_requirements.py) reconoce las claves comunes a `then` y `else`, las condiciones simples demostrables y las dependencias activadas por campos obligatorios. Si `flag` exige `inner` y este exige `recordId`, la consulta se aplaza hasta obtener el identificador. Una dependencia opcional o circular por sí sola no demuestra que haga falta una clave.
+
+Si dos fragmentos de `allOf` describen el mismo campo, el generador prueba valores de sus declaraciones dentro del presupuesto disponible y valida el conjunto completo. Por ejemplo, una declaración sin restricciones y otra con `const` igual a `42` permiten enviar `42` en ambos órdenes.
+
 Si el esquema exige una clave como `rec-101`, el generador prueba el valor recibido aunque la cadena de ejemplo `sample` incumpla el patrón. Los filtros de efectos y los límites de envío se aplican a la llamada. Un error al construir o validar una muestra opcional deja disponibles las demás muestras válidas. Una URI activa mal formada detiene la comprobación del catálogo antes de pedir la página siguiente.
 
 Si la escritura devuelve una fila anidada con los datos enviados, el [selector de identificadores](automation/record_ids.py) toma las claves de esa fila. Por ejemplo, ante `{"id":47,"record":{"data":"sample","recordId":101}}`, una consulta por `recordId` usa `101`. También se admite un recibo con una sola clave de registro. Si la fila reproduce los datos sin devolver una clave, el identificador de la envoltura queda fuera de la consulta. Si hay varias filas candidatas, el generador conserva los ejemplos de la consulta.
+
+Cuando la escritura devuelve un acuse sin los datos enviados, las claves declaradas en la rama activa de `outputSchema` tienen prioridad sobre los identificadores incidentales. Por ejemplo, si el esquema declara `id` y llega `{"id":101,"audit":{"recordId":999}}`, la consulta usa `101`.
 
 La fila puede añadir metadatos a los objetos enviados. Si se guarda `{"data":{"text":"sample"}}` y la respuesta es `{"id":47,"data":{"recordId":101,"data":{"text":"sample","version":2}}}`, la consulta también usa `101`. Se comprueban los campos originales y el orden de los elementos de cada lista.
 
@@ -186,7 +200,11 @@ Antes de invocar herramientas, el perfil de publicación [resuelve las referenci
 
 El [verificador de URI](automation/generated_uris.py) rechaza caracteres sin escapar, secuencias porcentuales mal formadas y puertos con caracteres no numéricos. Admite `%20`, rutas relativas y direcciones IPv6 entre corchetes. Antes de pedir otra página, comprueba también las referencias activas de entrada que apuntan a extensiones, aunque un esquema intermedio no sirva para generar ejemplos. El ámbito y el dialecto definitivos determinan qué destinos se comprueban. El resto de la extensión conserva sus datos literales.
 
+El registro y la consulta de recursos conservan los segmentos vacíos de las rutas. Así, `a//b` y `a/b` pueden identificar esquemas distintos, mientras que `./a/b` y `a/b` identifican el mismo recurso bajo la misma base. Las URI HTTP y HTTPS requieren un servidor. Las direcciones IPv6 e IPvFuture se comprueban sin consultar la red.
+
 Para `unevaluatedProperties` y `unevaluatedItems`, el [cálculo de propiedades e índices evaluados](automation/generated_evaluated.py) sigue el destino estático de `$ref`. Solo `$dynamicRef` y `$recursiveRef` pueden cambiar de destino según las anclas del recorrido y el dialecto.
+
+Un destino opcional inválido queda fuera del índice de recursos, incluso si el generador lo vuelve a consultar. Si la entrada mínima sigue siendo válida, puede usarse. En Draft 2019-09, una referencia recursiva sigue las anclas consecutivas del recorrido actual, incluso al volver a un recurso ya visitado.
 
 En `unevaluatedItems` la validación de cada elemento termina al encontrar su primer error, incluso dentro de una alternativa que recopila todos los errores. En `unevaluatedProperties` se recopilan todos los errores de la propiedad.
 
@@ -200,7 +218,11 @@ El verificador [compara las condiciones](automation/generated_conditions.py) en 
 
 El verificador [compara los predicados](automation/generated_predicates.py) por su significado en la posición de esquema. `type` admite una cadena o una lista equivalente. Reordenar o repetir términos de `allOf` conserva la condición. Las posiciones de una tupla mantienen su orden. En Draft 4 se tienen en cuenta los indicadores booleanos `exclusiveMinimum` y `exclusiveMaximum`. Las anotaciones `title` y `description` no cambian una condición. Los nombres de propiedades y los datos de `const` o `enum` conservan sus claves, incluso cuando un puntero también los utiliza como esquema.
 
+Al comparar condiciones, el orden de las alternativas de `anyOf` y `oneOf` es indiferente. En `oneOf` se cuenta cada repetición porque debe coincidir exactamente una alternativa. Una conjunción de restricciones independientes como `type` y `minLength` puede escribirse en un objeto o en fragmentos de `allOf`. Las reglas que dependen de palabras vecinas conservan su ámbito. La validación recorre las ramas en el orden original.
+
 El [análisis de anotaciones](automation/generated_annotations.py) tiene en cuenta los campos y las posiciones que ya cubren las ramas activas. Por ejemplo, si `contains` acepta todos los elementos, `unevaluatedItems` carece de posiciones que comprobar. Cuando `if` exige que un campo presente sea texto, la rama `then` puede descartar el descenso a las propiedades de un objeto en ese campo. Una condición que prohíbe todos los nombres de propiedad solo se cumple en un objeto vacío.
+
+La [comprobación de cobertura](automation/generated_coverage.py) combina los nombres evaluados en las ramas de `allOf`. Si se exigen dos propiedades, ambas están cubiertas y el máximo es dos, `unevaluatedProperties` carece de claves adicionales que comprobar. Los patrones y las reglas de propiedades adicionales restringen solo los campos a los que se aplican.
 
 El verificador prepara `jsonschema==4.23.0` en su imagen de CI antes de aislar la red. Esta dependencia queda fuera de los paquetes de Dot. Con esa versión instalada, ejecuta estas pruebas desde la raíz del repositorio.
 
@@ -215,6 +237,10 @@ python -m unittest test_parent_payloads test_parent_composition test_parent_frag
 python -m unittest test_review_predicates test_review_reachability test_review_candidates
 python -m unittest test_review_edges test_review_receipts test_review_lookups test_review_collections
 python -m unittest test_schema_predicates test_envelope_fallback test_parent_alternatives test_edge_collections test_label_alternatives test_mcp_results test_response_ids
+python -m unittest test_condition_equivalence test_example_literals test_link_containers test_link_continuity test_lookup_alternatives test_negative_results test_parent_conditions test_parent_inputs test_resource_uris
+python -m unittest test_resource_segments test_predicate_choices test_nested_claims test_collection_keys test_conditional_lookups test_sensitive_arguments test_uri_authorities test_exclusive_samples test_label_discovery
+python -m unittest test_reference_retries test_predicate_sets test_condition_coverage test_conjunctive_examples test_declared_receipts test_effective_arguments test_lookup_obligations
+python -m unittest test_graph_continuity test_group_markers test_owner_evidence test_publication_frames
 ```
 
 #### Persistencia entre reinicios
@@ -251,17 +277,25 @@ Una [confirmación de escritura](automation/record_identity.py) puede usar el mi
 
 La sonda comprueba los identificadores `id`, `record_id` y `recordId` devueltos por la escritura incluso si el catálogo carece de `get`. Si la fila devuelve varias de estas claves, cada una debe conservar su valor. Si `put` devuelve `id` igual a `1` y la primera lectura de esa fila añade `recordId` igual a `101`, la consulta por `recordId` usa `101`. Al reabrir se conserva esa identidad. Las descripciones y el orden de `required` pueden variar entre sesiones. Los cambios de restricciones o efectos invalidan la comprobación.
 
+Si la escritura solo confirma el éxito, la primera lectura puede identificar la fila. La sonda comprueba que la fila y su contenido se conserven en la colección original aunque se reordene la lista. Una copia en el historial no acredita esa persistencia. Un acuse con una clave tipada puede incluir una versión obligatoria si se distingue del dato enviado.
+
 Si se envía el marcador en varios campos, la lectura debe conservarlos todos en una única fila. Una segunda fila que repita uno de esos valores impide acreditar la persistencia, incluso si se oculta en metadatos añadidos o en un campo que se envió sin marcador. La comprobación también se aplica a filas sin identificador y a escrituras que solo confirman la operación. Se admiten metadatos adicionales y colecciones con el mismo nombre que un campo. En las lecturas de texto y de recursos, el marcador debe ser un valor completo. Una clave JSON o una coincidencia parcial no acreditan la persistencia.
 
 La [agrupación](automation/record_labels.py) requiere un array homogéneo de cadenas. En `anyOf` y `oneOf`, una misma variante debe admitir las etiquetas de los tres registros y cada escritura debe cumplir el esquema completo. La sonda sigue las referencias y las condiciones activas de cada dialecto. En cada rama, `additionalProperties` afecta a la etiqueta solo si su nombre queda fuera de `properties` y de los patrones de `patternProperties`. La sonda aplica `unevaluatedProperties` a los campos restantes en el ámbito de la regla. Si una restricción posicional afecta a uno de los grupos o una referencia impide comprobarlo, prueba el siguiente campo disponible.
 
-Por ejemplo, si una alternativa de `tags` solo admite una etiqueta y la otra exige dos, la sonda prueba `categories` cuando está disponible. La regla se aplica incluso si ambas alternativas comparten la misma declaración de tipo.
+La sonda busca `tags`, `labels` y `categories` también cuando solo están declarados mediante un patrón o una referencia dinámica activa. Si una alternativa de `tags` solo admite una etiqueta y la otra exige dos, la sonda prueba `categories` cuando está disponible. La regla se aplica incluso si ambas alternativas comparten la misma declaración de tipo.
+
+La agrupación debe conservar el marcador de cada registro. Si `tags` ya lo contiene, la sonda busca otro campo compatible. Cuando no encuentra ninguno, verifica los registros sin atribuirles vínculos.
 
 Antes de cada `connect`, la sonda realiza una lectura para comprobar que el [vínculo dirigido](automation/record_links.py) es nuevo. Los pares de extremos enviados dentro de una plantilla del nodo no acreditan un enlace. Tras escribir, la sonda exige las dos relaciones y compara también los atributos situados fuera del objeto que contiene los extremos. Un peso de `0.1` coincide con `1e-1`. Si el servidor devuelve `0.10000000000000001`, la sonda detecta el cambio, incluso dentro de un array.
+
+La escritura y la lectura siguen la misma ruta de los extremos, incluidos los índices de las listas. Un par de campos homónimos en la auditoría no sustituye ese par. Ambos vínculos deben persistir en la colección inicial aunque el servidor devuelva después otra copia.
 
 Los dos enlaces deben permanecer juntos en su colección original. La sonda distingue grupos hermanos aunque tengan los mismos nombres de campo y cambien de orden. Si un grupo aparece al crear el segundo enlace, su copia del primero no demuestra que ambos se hayan guardado juntos. Ese grupo puede desaparecer si la cadena original permanece intacta. Un extremo escalar puede repetir el marcador de su nodo. Un objeto o una lista dentro de `sourceId` o `targetId` que contenga otra copia del marcador invalida la comprobación.
 
 Si aparecen varias copias de la misma operación, la sonda compara su ubicación con la de los nodos que contienen los marcadores. Da prioridad a la colección más cercana dentro de la respuesta y exige que ambas conexiones compartan una colección. Distingue así dos grupos con las mismas claves aunque se intercambien en un array. Cuando una respuesta solo muestra una copia sin información que identifique su función, la prueba puede verificar su contenido y estabilidad, pero no determinar si el servidor la obtuvo de un diario o de un grafo.
+
+Si dos grupos comparten `id`, las claves adicionales como `graphId` y `collectionId` permiten distinguirlos. La copia de los enlaces en el otro grupo no sustituye la colección original. La sonda también rechaza que una segunda fila identificada contenga el marcador en un campo renombrado dentro de sus metadatos, aunque la copia persista entre sesiones.
 
 Los registros de Actions muestran `Records write`, `Records restart`, `Records control` y `Records recovery`. Las huellas se comparan completas y se muestran abreviadas. El número `1e4096` y su expansión entera producen la misma huella. Un cambio de valor o de tipo JSON, como pasar de `1` a `true`, sí altera la huella.
 

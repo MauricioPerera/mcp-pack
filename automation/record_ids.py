@@ -47,9 +47,28 @@ def wraps(row, field, sent):
             and distinct_receipt(row, sent))
 
 
-def returned_ids(data, sent):
+def _declared_ids(schema, data, sent, receipts):
+    # The layout walker itself uses the echo and receipt predicates above.
+    if __package__:
+        from .record_layout import VariantLimit, _declarations
+    else:
+        from record_layout import VariantLimit, _declarations
+
+    selected = {}
+    try:
+        for props, row in _declarations(schema, sent, data):
+            keys = receipts.get(id(row), {})
+            for key in keys.keys() & props:
+                selected.setdefault(id(row), {})[key] = keys[key]
+    except VariantLimit:
+        return {}
+    if selected:
+        return next(iter(selected.values())) if len(selected) == 1 else {}
+
+
+def returned_ids(data, sent, output_schema=None):
     """Prefer a unique echoing row. Otherwise accept an unambiguous ID receipt."""
-    candidates, matches = [], []
+    candidates, matches, receipts = [], [], {}
     incomplete = False
     fields = {key for key in sent if not is_identifier(key)}
 
@@ -78,6 +97,7 @@ def returned_ids(data, sent):
                     echoed.add(key)
                 elif (allow_receipt and len(group) == 1 and isinstance(group[0], dict) and group[0]
                       and all(map(is_identifier, group[0])) and distinct_receipt(group[0], original)):
+                    receipts[id(group[0])] = group[0]
                     candidates.append(group[0])
                 else:
                     incomplete = True
@@ -90,6 +110,8 @@ def returned_ids(data, sent):
                     # A sibling of submitted data may contain a complete
                     # row, but its bare ID cannot repair a changed value.
                     visit(child, allow_receipt and not shared)
+            if allow_receipt and keys and not shared:
+                receipts[id(value)] = keys
             # A specific receipt below a generic envelope is still one row.
             # Two siblings or competing specific IDs remain ambiguous.
             if (keys.keys() == {"id"} and len(candidates) == start + 1
@@ -101,5 +123,9 @@ def returned_ids(data, sent):
                 candidates.append(keys)
 
     visit(data)
+    if output_schema is not None and receipts and not matches and not incomplete:
+        declared = _declared_ids(output_schema, data, sent, receipts)
+        if declared is not None:
+            return declared
     choices = matches or ([] if incomplete else candidates)
     return choices[0] if len(choices) == 1 else {}

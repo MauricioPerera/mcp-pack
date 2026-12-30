@@ -1,16 +1,17 @@
 """Index local resources and check each schema in its declared dialect."""
-from copy import deepcopy
+from collections import ChainMap
+from copy import copy, deepcopy
 import re
-from urllib.parse import unquote, urljoin
+from urllib.parse import unquote
 
 from jsonschema import Draft4Validator, Draft6Validator, Draft7Validator, SchemaError
 from jsonschema.validators import validator_for
 from referencing.jsonschema import specification_with
 
 if __package__:
-    from .generated_uris import InvalidURI, uri_reference as _uri
+    from .generated_uris import InvalidURI, resolve_uri, uri_reference as _uri
 else:
-    from generated_uris import InvalidURI, uri_reference as _uri
+    from generated_uris import InvalidURI, resolve_uri, uri_reference as _uri
 
 
 LEGACY = (Draft4Validator, Draft6Validator, Draft7Validator)
@@ -90,8 +91,6 @@ class Document:
                 if node.dialect is None and id(node) in explicit:
                     try:
                         target = dialect_of(uri_fields(node, lexical), owner.dialect)
-                        # A provisional target must leave no partial index on failure.
-                        Document(self.validate_view).add(deepcopy(node), target, owner.base, lexical=lexical)
                         self.add(node, target, owner.base, lexical=lexical)
                     except SchemaError as exc:
                         if not optional or isinstance(exc, InvalidURI):
@@ -103,7 +102,21 @@ class Document:
                 pending.extend((child, owner) for child in node)
         return errors
 
-    def add(self, schema, cls, base, *, lexical=False):
+    def add(self, schema, cls, base, *, lexical=False, strict=False):
+        # Publish scopes only after every nested resource has passed validation.
+        batch = copy(self)
+        batch.nodes, batch.resources, batch.anchors = [], ChainMap({}, self.resources), ChainMap({}, self.anchors)
+        batch._index(schema, cls, base, lexical)
+        if strict:
+            batch.check_unique()
+        self.dynamic, self.duplicate = batch.dynamic, batch.duplicate
+        self.resources.update(batch.resources.maps[0])
+        self.anchors.update(batch.anchors.maps[0])
+        for node, dialect, current in batch.nodes:
+            node.dialect, node.base = dialect, current
+            self.nodes.append(node)
+
+    def _index(self, schema, cls, base, lexical):
         pending = [(schema, cls, base, True)]
         while pending:
             root, dialect, inherited, active = pending.pop()
@@ -135,14 +148,13 @@ class Document:
                 self.validate_view(dialect, deepcopy(root, boundaries) if boundaries else root)
             try:
                 identifier = spec.create_resource(header).id()
-                current = urljoin(inherited, identifier) if identifier is not None else inherited
+                current = resolve_uri(inherited, identifier) if identifier is not None else inherited
             except (AttributeError, TypeError, ValueError) as exc:
                 raise SchemaError("Invalid resource identifier") from exc
             if identifier is not None or not self.resources:
                 self._register(self.resources, current, root)
             for node, _ in nodes:
-                self.nodes.append(node)
-                node.dialect, node.base = dialect, current
+                self.nodes.append((node, dialect, current))
                 for anchor in spec.create_resource(uri_fields(node, lexical)).anchors():
                     self._register(self.anchors, (current, anchor.name), node)
             pending.extend((child, target, current, follow) for child, target, follow in nested)
@@ -151,8 +163,7 @@ class Document:
 def validate_resources(schema, cls, validate_view):
     document = Document(validate_view)
     # A path root normalizes relative identifiers even for an anonymous document.
-    document.add(schema, cls, "/")
-    document.check_unique()
+    document.add(schema, cls, "/", strict=True)
     return document
 
 

@@ -10,16 +10,16 @@ if __package__:
     from .persistence import Probe, checked_call, live_tool, mark, payload
     from .record_labels import tag_field
     from .record_layout import parent_field
-    from .record_links import confirmed_links, observed_links
-    from .record_rows import RecordEvidence, rows
+    from .record_links import confirmed_links, endpoint_rows, observed_links
+    from .record_rows import RecordEvidence
     from .tool_schemas import literal, signature
 else:
     import generated
     from persistence import Probe, checked_call, live_tool, mark, payload
     from record_labels import tag_field
     from record_layout import parent_field
-    from record_links import confirmed_links, observed_links
-    from record_rows import RecordEvidence, rows
+    from record_links import confirmed_links, endpoint_rows, observed_links
+    from record_rows import RecordEvidence
     from tool_schemas import literal, signature
 
 
@@ -44,7 +44,7 @@ def inputs(tool):
 
 
 def safe_examples(tool, read):
-    hints = tool.get("annotations") or {}
+    hints = generated.hints_for(tool)
     if hints.get("readOnlyHint") is not read:
         return []
     return generated.cases(tool)[0]
@@ -55,11 +55,11 @@ def edge_writer(tools, writer):
         if tool["name"] == writer["name"]:
             continue
         for args in safe_examples(tool, False):
-            for row in rows(args):
+            for path, row in endpoint_rows(args):
                 for src, dst in (("from", "to"), ("source", "target"), ("sourceId", "targetId")):
                     numeric = src == "sourceId" and all(type(row.get(k)) is int for k in (src, dst))
                     if numeric or row.get(src) == row.get(dst) == "sample":
-                        return tool, args, src, dst
+                        return tool, args, path, src, dst
 
 
 class Records(Probe):
@@ -73,7 +73,8 @@ class Records(Probe):
         self.parent = None if self.edge else parent_field(writer, self.plan[0][1])
         self.labels = ["group" + secrets.token_hex(6) for _ in range(2)]
         self.tag = None if self.edge or self.parent else tag_field(
-            writer, [(item.plan[0][1], self.labels_for(i)) for i, item in enumerate(self.items)])
+            writer, [(item.plan[0][1], self.labels_for(i)) for i, item in enumerate(self.items)],
+            markers=[item.token for item in self.items])
         self.mode = ("directed" if self.edge else "parent" if self.parent else
                      "shared-labels" if self.tag else "unavailable")
         self.evidence = []
@@ -82,7 +83,7 @@ class Records(Probe):
         self.snapshots = []
         self.lookup = None
         for tool in tools:
-            if (tool.get("annotations") or {}).get("readOnlyHint") is not True:
+            if generated.hints_for(tool).get("readOnlyHint") is not True:
                 continue
             required = generated.required_fields(tool)
             if (len(required) == 1 and generated.is_identifier(required[0])
@@ -138,15 +139,17 @@ class Records(Probe):
                 evidence.key = lookup
                 evidence.created[lookup] = owner[lookup]
             if self.edge:
-                value = evidence.node_id(owner, lookup) if self.edge[2] == "sourceId" else evidence.token
+                value = evidence.node_id(owner, lookup) if self.edge[-2] == "sourceId" else evidence.token
                 self.distinct(value, endpoints)
                 endpoints.append(value)
         if self.edge:
-            tool, template, src, dst = self.edge
+            tool, template, path, src, dst = self.edge
             first = self.items[0]
             for left, right in zip(endpoints, endpoints[1:]):
                 args = mark(template, "link" + secrets.token_hex(5))
-                row = next(r for r in rows(args) if src in r and dst in r)
+                row = args
+                for key in path:
+                    row = row[key]
                 row[src], row[dst] = left, right
                 # Read through the same channel before each connection. The
                 # second baseline also proves that the first write took effect.

@@ -66,7 +66,7 @@ def mark(value, token):
 def arguments_for(tool, args):
     """Return the bounded, JSON-native message only when it satisfies the schema."""
     native = generated.wire_arguments(args)
-    if native is None:
+    if not isinstance(native, dict) or generated.sensitive_fields(native):
         return None
     check = generated.validator(tool["inputSchema"], exact=True)
     return native if check.is_valid(generated.schema_numbers(native)) else None
@@ -122,7 +122,7 @@ def plan(tools, token):
     writer = None
     readers = []
     for tool in tools:
-        hints = tool.get("annotations") or {}
+        hints = generated.hints_for(tool)
         examples, _ = generated.cases(tool)
         if not examples:
             continue
