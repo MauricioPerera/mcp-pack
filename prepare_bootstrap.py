@@ -1,6 +1,7 @@
 """Build immutable, profile-specific bootstrap clients with the pinned Go toolchain."""
 import hashlib
 import os
+import argparse
 from pathlib import Path
 import shutil
 import tempfile
@@ -14,6 +15,10 @@ PROFILE = "no-berkeley-db-v1"
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--profile", choices=("v1", "v2"), default="v1")
+    selected = parser.parse_args().profile
+    profile = "no-berkeley-db-" + selected
     base_env = dict(os.environ, GOTOOLCHAIN="local", GOFLAGS="", GOPROXY="off", GOWORK="off")
     version = pack.run("go", "version", env=base_env).split()[2]
     if version != GO_VERSION:
@@ -32,13 +37,13 @@ def main():
     with tempfile.TemporaryDirectory(dir=KIT) as tmp:
         candidates = {}
         for arch in ("amd64", "arm64"):
-            name = f"mcp-pack-bootstrap-v1-{arch}"
+            name = f"mcp-pack-bootstrap-{selected}-{arch}"
             dest = KIT / name
             candidate = Path(tmp) / name
             env = dict(base_env, GOOS="linux", GOARCH=arch, CGO_ENABLED="0",
                        GOAMD64="v1", GOARM64="v8.0")
             pack.run("go", "build", "-trimpath", "-buildvcs=false", "-mod=readonly",
-                     f"-ldflags=-s -w -X main.builderRuntimeProfile={PROFILE}", "-o", candidate, ".", cwd=ROOT, env=env)
+                     f"-ldflags=-s -w -X main.builderRuntimeProfile={profile}", "-o", candidate, ".", cwd=ROOT, env=env)
             pack.check_elf(candidate, arch)
             digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
             if dest.exists() or dest.is_symlink():

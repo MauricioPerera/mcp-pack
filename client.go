@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-// Set only on the immutable no-BDB v1 bootstrapper build.
+// Set only on immutable profile-specific bootstrapper builds.
 var builderRuntimeProfile string
 
 type object = map[string]any
@@ -221,14 +221,14 @@ func (c *client) run(args []string, output io.Writer) error {
 func run(args []string) error {
 	base := filepath.Base(os.Args[0])
 	if builderRuntimeProfile != "" {
-		if builderRuntimeProfile != "no-berkeley-db-v1" {
+		if builderRuntimeProfile != "no-berkeley-db-v1" && builderRuntimeProfile != "no-berkeley-db-v2" {
 			return fmt.Errorf("unsupported bootstrap profile %q", builderRuntimeProfile)
 		}
 		return builder(args)
 	}
-	if base == "mcp-pack-"+runtime.GOARCH || base == "mcp-pack-bootstrap-v1-"+runtime.GOARCH {
-		if base == "mcp-pack-bootstrap-v1-"+runtime.GOARCH {
-			return errors.New("profile bootstrapper requires no-berkeley-db-v1 build profile")
+	if base == "mcp-pack-"+runtime.GOARCH || base == "mcp-pack-bootstrap-v1-"+runtime.GOARCH || base == "mcp-pack-bootstrap-v2-"+runtime.GOARCH {
+		if strings.HasPrefix(base, "mcp-pack-bootstrap-") {
+			return errors.New("profile bootstrapper requires an explicit build profile")
 		}
 		return builder(args)
 	}

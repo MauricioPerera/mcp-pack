@@ -184,7 +184,7 @@ def shared_file(name, digest, kit_sums):
     if name.startswith("bin/runtime-"):
         arch = name.removeprefix("bin/runtime-").removesuffix(".tar.gz")
         require(arch in ("amd64", "arm64"), "invalid runtime architecture")
-        candidates.append(f"runtime-no-bdb-v1-{arch}.tar.gz")
+        candidates.extend(f"runtime-no-bdb-{version}-{arch}.tar.gz" for version in ("v1", "v2"))
     if name.startswith("bin/client-"):
         arch = name.removeprefix("bin/client-")
         revisions = ("fbec3c8", "f26a4e1", "5e80bb2", "legacy")

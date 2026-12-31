@@ -1,6 +1,7 @@
 """Create projects and assemble dependency-free Python tools without a compiler."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 
@@ -107,14 +108,20 @@ def prepare(folder, out, meta, opt):
         contract.require(hashlib.sha256(destination.read_bytes()).hexdigest() == sums[name],
                          f"portable/{name}: checksum mismatch")
 
+    selected_profile = os.environ.get("MCP_PACK_RUNTIME_PROFILE", "no-berkeley-db-v1")
+    contract.require(selected_profile in ("no-berkeley-db-v1", "no-berkeley-db-v2"),
+                     "unsupported MCP_PACK_RUNTIME_PROFILE")
+    source_name = "sources-v2.json" if selected_profile == "no-berkeley-db-v2" else "sources.json"
     source_copy = binary / "sources.json"
-    copy("sources.json", source_copy)
+    copy(source_name, source_copy)
     source_meta = json.loads(source_copy.read_text(encoding="utf8"))
     contract.require(isinstance(source_meta, dict), "invalid portable source metadata")
     declared_profile = "pythonProfile" in source_meta
     runtime_profile = source_meta.get("pythonProfile")
+    if selected_profile == "no-berkeley-db-v2":
+        contract.require(declared_profile, "v2 runtime profile missing; no fallback")
     if declared_profile:
-        contract.require(runtime_profile == "no-berkeley-db-v1", "unsupported Python runtime profile")
+        contract.require(runtime_profile == selected_profile, "unsupported Python runtime profile")
         profile_archives = source_meta.get("pythonProfileArchives")
         contract.require(isinstance(profile_archives, dict), "invalid pythonProfileArchives")
     else:
@@ -126,7 +133,7 @@ def prepare(folder, out, meta, opt):
         if declared_profile:
             profile = profile_archives.get(arch)
             contract.require(isinstance(profile, dict) and
-                             profile.get("filename") == f"runtime-no-bdb-v1-{arch}.tar.gz" and
+                             profile.get("filename") == f"runtime-no-bdb-{selected_profile.rsplit('-', 1)[-1]}-{arch}.tar.gz" and
                              isinstance(profile.get("sha256"), str) and
                              sums.get(profile["filename"]) == profile["sha256"],
                              f"invalid declared Python runtime profile for {arch}")
@@ -146,6 +153,8 @@ def prepare(folder, out, meta, opt):
         upstream_out.mkdir(parents=True, exist_ok=True)
         for name in upstream_names:
             copy(name, upstream_out / Path(name).name)
+    if selected_profile == "no-berkeley-db-v2":
+        copy("licenses/python-profile-v2-NOTICE.md", out / "licenses/python-profile-v2-NOTICE.md")
     if opt.license:
         shutil.copyfile(opt.license, out / "licenses" / "SERVER-LICENSE")
     source = source_meta

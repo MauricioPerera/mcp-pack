@@ -25,9 +25,13 @@ func builder(args []string) error {
 	kit := filepath.Dir(exe)
 	name := "runtime-" + runtime.GOARCH + ".tar.gz"
 	var archiveBytes []byte
-	if builderRuntimeProfile == "no-berkeley-db-v1" {
-		name = "runtime-no-bdb-v1-" + runtime.GOARCH + ".tar.gz"
-		archiveBytes, err = loadNoBDBProfile(kit, name)
+	if builderRuntimeProfile == "no-berkeley-db-v1" || builderRuntimeProfile == "no-berkeley-db-v2" {
+		version := "v1"
+		if builderRuntimeProfile == "no-berkeley-db-v2" {
+			version = "v2"
+		}
+		name = "runtime-no-bdb-" + version + "-" + runtime.GOARCH + ".tar.gz"
+		archiveBytes, err = loadNoBDBProfileFor(kit, name, builderRuntimeProfile)
 		if err != nil {
 			return err
 		}
@@ -57,7 +61,7 @@ func builder(args []string) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	if builderRuntimeProfile == "no-berkeley-db-v1" {
+	if builderRuntimeProfile == "no-berkeley-db-v1" || builderRuntimeProfile == "no-berkeley-db-v2" {
 		err = unpackReader(bytes.NewReader(archiveBytes), dir)
 	} else {
 		err = unpack(filepath.Join(kit, name), dir)
@@ -67,13 +71,33 @@ func builder(args []string) error {
 	}
 	python := filepath.Join(dir, "python", "bin", "python3.12")
 	opts := []string{"-I", "-B", "-S", filepath.Join(filepath.Dir(kit), "pack.py")}
-	return runAttached(exec.Command(python, append(opts, args...)...))
+	cmd := exec.Command(python, append(opts, args...)...)
+	if builderRuntimeProfile == "no-berkeley-db-v2" {
+		for _, entry := range os.Environ() {
+			if !strings.HasPrefix(entry, "MCP_PACK_RUNTIME_PROFILE=") {
+				cmd.Env = append(cmd.Env, entry)
+			}
+		}
+		cmd.Env = append(cmd.Env, "MCP_PACK_RUNTIME_PROFILE=no-berkeley-db-v2")
+	}
+	return runAttached(cmd)
 }
 
 // loadNoBDBProfile verifies metadata and returns the exact bytes to extract.
 // The checksum file is part of the trusted, versioned kit, not an external signature.
 func loadNoBDBProfile(kit, filename string) ([]byte, error) {
-	expected := "runtime-no-bdb-v1-" + runtime.GOARCH + ".tar.gz"
+	return loadNoBDBProfileFor(kit, filename, "no-berkeley-db-v1")
+}
+
+func loadNoBDBProfileFor(kit, filename, profile string) ([]byte, error) {
+	if profile != "no-berkeley-db-v1" && profile != "no-berkeley-db-v2" {
+		return nil, errors.New("unknown no-BDB profile")
+	}
+	version := "v1"
+	if profile == "no-berkeley-db-v2" {
+		version = "v2"
+	}
+	expected := "runtime-no-bdb-" + version + "-" + runtime.GOARCH + ".tar.gz"
 	if filename != expected {
 		return nil, errors.New("no-BDB profile architecture mismatch")
 	}
@@ -108,7 +132,11 @@ func loadNoBDBProfile(kit, filename string) ([]byte, error) {
 		}
 		return b, nil
 	}
-	b, err := readChecked("sources.json")
+	sourceName := "sources.json"
+	if profile == "no-berkeley-db-v2" {
+		sourceName = "sources-v2.json"
+	}
+	b, err := readChecked(sourceName)
 	if err != nil {
 		return nil, fmt.Errorf("no-BDB profile: %w", err)
 	}
@@ -123,7 +151,7 @@ func loadNoBDBProfile(kit, filename string) ([]byte, error) {
 		return nil, fmt.Errorf("no-BDB profile metadata invalid: %w", err)
 	}
 	a, ok := m.Archives[runtime.GOARCH]
-	if m.Profile != "no-berkeley-db-v1" || !ok || a.Filename != filename || len(a.SHA256) != 64 || entries[filename] != a.SHA256 {
+	if m.Profile != profile || !ok || a.Filename != filename || len(a.SHA256) != 64 || entries[filename] != a.SHA256 {
 		return nil, errors.New("no-BDB profile metadata mismatch for current architecture")
 	}
 	return readChecked(filename)

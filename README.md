@@ -12,6 +12,10 @@ mcp-pack convierte servidores MCP por stdio en paquetes para Linux y permite que
 
 **[Probar el paquete ya generado con Dot](https://github.com/MauricioPerera/mcp-time-portable)** · [Fuente de mcp-time](https://github.com/TheoBrigitte/mcp-time/tree/275571e41cb5da687c623df96023f292d18ca563)
 
+## Perfiles portables de Python
+
+El perfil predeterminado permanece en `no-berkeley-db-v1`. Para crear paquetes Python con protección fail-closed ante marcadores NDBM usa el bootstrapper inmutable v2 preparado en el kit: ejecuta `python prepare_runtime_v2.py` para generar sus runtimes versionados y luego `python prepare_bootstrap.py --profile v2`. En el checkout completo ejecuta sh mcp-pack-v2; la distribución exclusiva v2 usa ese launcher como mcp-pack. Genera el artefacto con python3 automation/profile_distribution.py --profile v2 --commit <sha-completo> --output <archivo.tar.gz>. Ese launcher fija internamente `MCP_PACK_RUNTIME_PROFILE=no-berkeley-db-v2`; no selecciona el perfil a partir de una preferencia del proyecto. V2 parchea solo el dispatcher genérico `dbm`; el acceso explícito a `dbm.dumb` queda fuera del control. Revisa `THIRD_PARTY_NOTICES.md` para el alcance y límites.
+
 ## Empezar con la skill incluida
 
 > Compara estos dos CSV y dime qué cambió.
