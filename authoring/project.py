@@ -107,12 +107,36 @@ def prepare(folder, out, meta, opt):
         contract.require(hashlib.sha256(destination.read_bytes()).hexdigest() == sums[name],
                          f"portable/{name}: checksum mismatch")
 
+    source_copy = binary / "sources.json"
+    copy("sources.json", source_copy)
+    source_meta = json.loads(source_copy.read_text(encoding="utf8"))
+    contract.require(isinstance(source_meta, dict), "invalid portable source metadata")
+    declared_profile = "pythonProfile" in source_meta
+    runtime_profile = source_meta.get("pythonProfile")
+    if declared_profile:
+        contract.require(runtime_profile == "no-berkeley-db-v1", "unsupported Python runtime profile")
+        profile_archives = source_meta.get("pythonProfileArchives")
+        contract.require(isinstance(profile_archives, dict), "invalid pythonProfileArchives")
+    else:
+        profile_archives = {}
     for arch in opt.arch:
         client = binary / ("client-" + arch)
         copy("mcp-pack-" + arch, client)
         client.chmod(0o755)
-        archive = f"runtime-{arch}.tar.gz"
-        copy(archive, binary / archive)
+        if declared_profile:
+            profile = profile_archives.get(arch)
+            contract.require(isinstance(profile, dict) and
+                             profile.get("filename") == f"runtime-no-bdb-v1-{arch}.tar.gz" and
+                             isinstance(profile.get("sha256"), str) and
+                             sums.get(profile["filename"]) == profile["sha256"],
+                             f"invalid declared Python runtime profile for {arch}")
+            profiled = KIT / profile["filename"]
+            contract.require(profiled.is_file() and not profiled.is_symlink(),
+                             f"declared Python runtime profile unavailable for {arch}")
+            copy(profile["filename"], binary / f"runtime-{arch}.tar.gz")
+        else:
+            archive = f"runtime-{arch}.tar.gz"
+            copy(archive, binary / archive)
     for name in ("Go-LICENSE", "Python-LICENSE"):
         copy("licenses/" + name, out / "licenses" / name)
     upstream_prefix = "licenses/python-build-standalone-20260602/"
@@ -124,12 +148,13 @@ def prepare(folder, out, meta, opt):
             copy(name, upstream_out / Path(name).name)
     if opt.license:
         shutil.copyfile(opt.license, out / "licenses" / "SERVER-LICENSE")
-    copy("sources.json", binary / "sources.json")
-    source = json.loads((binary / "sources.json").read_text(encoding="utf8"))
+    source = source_meta
     meta.update(compiler=source["go"], adapter="python", script="server.py", entry=doc["name"],
                 runtimeVersion=source["python"], contractFormat=contract.FORMAT, contractSha256=digest,
                 implementationSha256=hashlib.sha256(implementation).hexdigest(),
                 acceptanceTests=len(doc["acceptance_tests"]))
+    if runtime_profile is not None:
+        meta["runtimeProfile"] = runtime_profile
     return doc
 
 

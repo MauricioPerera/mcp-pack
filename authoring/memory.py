@@ -181,6 +181,10 @@ def shared_file(name, digest, kit_sums):
     """Only resolve fixed kit paths, never filenames supplied by the archive."""
     source = SHARED[name]
     candidates = [source]
+    if name.startswith("bin/runtime-"):
+        arch = name.removeprefix("bin/runtime-").removesuffix(".tar.gz")
+        require(arch in ("amd64", "arm64"), "invalid runtime architecture")
+        candidates.append(f"runtime-no-bdb-v1-{arch}.tar.gz")
     if name.startswith("bin/client-"):
         arch = name.removeprefix("bin/client-")
         revisions = ("fbec3c8", "f26a4e1", "5e80bb2", "legacy")

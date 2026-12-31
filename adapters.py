@@ -14,6 +14,7 @@ import urllib.request
 
 ARCH = {"amd64": ("x86_64", "x64"), "arm64": ("aarch64", "arm64")}
 PYTHON = "3.12.13"
+PYTHON_PROFILE = "no-berkeley-db-v1"
 PYTHON_NOTICES = (Path(__file__).resolve().parent / "portable" / "licenses" /
                   "python-build-standalone-20260602")
 NODE = "24.24.0"
@@ -59,7 +60,11 @@ def add_bytes(tar, name, data, executable=False):
     tar.addfile(item, io.BytesIO(data))
 
 
-def add_runtime(tar, kind, archive, licenses):
+def add_runtime(tar, kind, archive, licenses, arch=None):
+    if kind == "python" and arch is not None and arch not in ARCH:
+        raise ValueError(f"Unknown Python runtime architecture: {arch}")
+    dbm_names = {f"python/lib/python3.12/lib-dynload/_dbm.cpython-312-{cpu}-linux-gnu.so"
+                 for cpu in ("x86_64", "aarch64")}
     with tarfile.open(archive, "r:gz") as source:
         for item in source:
             if not item.isfile():
@@ -76,7 +81,7 @@ def add_runtime(tar, kind, archive, licenses):
                     (licenses / "Python-LICENSE").write_bytes(source.extractfile(item).read())
                 if not (name == "python/bin/python3.12" or name.startswith("python/lib/")):
                     continue
-                if "/site-packages/" in name or "/__pycache__/" in name:
+                if "/site-packages/" in name or "/__pycache__/" in name or name in dbm_names:
                     continue
             item.name = name
             item.uid = item.gid = item.mtime = 0
@@ -255,7 +260,7 @@ def package(opt, src, tmp, out, meta, arch, kind, constraints):
     work.mkdir()
     archive, url = runtime(kind, arch, opt.cache.resolve())
     with tarfile.open(out / "bin" / f"runtime-{arch}.tar.gz", "w:gz", compresslevel=5) as tar:
-        add_runtime(tar, kind, archive, out / "licenses")
+        add_runtime(tar, kind, archive, out / "licenses", arch)
         builder = python_server if kind == "python" else node_server
         entry, script, deps = builder(opt, src, work, arch, tar, constraints)
     if meta.get("script", script) != script:
@@ -263,6 +268,7 @@ def package(opt, src, tmp, out, meta, arch, kind, constraints):
     meta.update(adapter=kind, entry=entry, script=script,
                 runtimeVersion=PYTHON if kind == "python" else NODE)
     if kind == "python":
+        meta["runtimeProfile"] = PYTHON_PROFILE
         copy_python_notices(out / "licenses" / "python-build-standalone-20260602")
     meta.setdefault("runtimeSources", {})[arch] = url
     meta.setdefault("dependencies", {})[arch] = deps

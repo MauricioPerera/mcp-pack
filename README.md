@@ -80,6 +80,10 @@ sh mcp-pack auto ../tarea.json --store ../biblioteca
 
 El problema se describe en `tarea.json` sin elegir de antemano una herramienta. Dot prepara ese archivo siguiendo la guía. Los datos reales se entregan por separado con `--input`. La biblioteca puede conservarse entre lotes sin registrar un servidor ni instalar dependencias.
 
+## Perfil de runtime Python sin Berkeley DB
+
+Los paquetes Python nuevos cuyo kit declara `no-berkeley-db-v1` usan los archivos versionados `runtime-no-bdb-v1-{arch}.tar.gz`, y el bundle los copia al nombre habitual del runtime. Solo se excluye el ELF opcional `_dbm.cpython-312-{x86_64,aarch64}-linux-gnu.so`. NDBM no está disponible: no se migran datos y un MCP que requiera `_dbm`/NDBM debe fallar la verificación, sin fallback al runtime antiguo. Esto no detecta ni promete detectar todos los imports futuros. Los runtimes históricos y paquetes existentes no cambian.
+
 ## Crear un MCP desde cero
 
 Dot puede definir una herramienta nueva en `capabilities.json`, fijar sus pruebas antes de programarla y escribir solo `implementation.py`. El kit incluye CPython y el cliente para Linux AMD64 y ARM64. Tras clonar el repositorio, todo el recorrido de creación con la biblioteca estándar funciona sin Internet, instalaciones, compilación ni registro MCP.
