@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+root=$(dirname "$0")
+export MCP_PACK_RUNTIME_PROFILE=no-berkeley-db-v2
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64|Linux-amd64) arch=amd64 ;;
+  Linux-aarch64|Linux-arm64) arch=arm64 ;;
+  *) exec python3 "$root/pack.py" "$@" ;;
+esac
+exec "$root/portable/mcp-pack-bootstrap-v2-$arch" "$@"

@@ -14,6 +14,9 @@ import urllib.request
 
 ARCH = {"amd64": ("x86_64", "x64"), "arm64": ("aarch64", "arm64")}
 PYTHON = "3.12.13"
+PYTHON_PROFILE = "no-berkeley-db-v1"
+PROFILE_V2 = "no-berkeley-db-v2"
+V2_NOTICE = "licenses/python-profile-v2-NOTICE.md"
 PYTHON_NOTICES = (Path(__file__).resolve().parent / "portable" / "licenses" /
                   "python-build-standalone-20260602")
 NODE = "24.24.0"
@@ -59,7 +62,16 @@ def add_bytes(tar, name, data, executable=False):
     tar.addfile(item, io.BytesIO(data))
 
 
-def add_runtime(tar, kind, archive, licenses):
+def add_runtime(tar, kind, archive, licenses, arch=None, profile=PYTHON_PROFILE):
+    if kind == "python" and arch is not None and arch not in ARCH:
+        raise ValueError(f"Unknown Python runtime architecture: {arch}")
+    if profile not in ("no-berkeley-db-v1", "no-berkeley-db-v2"):
+        raise ValueError(f"Unknown Python runtime profile: {profile}")
+    if kind == "python" and profile == "no-berkeley-db-v2" and arch is None:
+        raise ValueError("v2 Python runtime requires an architecture")
+    dbm_names = {f"python/lib/python3.12/lib-dynload/_dbm.cpython-312-{cpu}-linux-gnu.so"
+                 for cpu in ("x86_64", "aarch64")}
+    patched_count = 0
     with tarfile.open(archive, "r:gz") as source:
         for item in source:
             if not item.isfile():
@@ -76,12 +88,24 @@ def add_runtime(tar, kind, archive, licenses):
                     (licenses / "Python-LICENSE").write_bytes(source.extractfile(item).read())
                 if not (name == "python/bin/python3.12" or name.startswith("python/lib/")):
                     continue
-                if "/site-packages/" in name or "/__pycache__/" in name:
+                if "/site-packages/" in name or "/__pycache__/" in name or name in dbm_names:
+                    continue
+                if profile == "no-berkeley-db-v2" and name == "python/lib/python3.12/dbm/__init__.py":
+                    from automation.runtime_guard import patch_bytes
+                    data = source.extractfile(item).read()
+                    patched = patch_bytes(data)
+                    patched_count += 1
+                    item.uid = item.gid = item.mtime = 0
+                    item.uname = item.gname = ""
+                    item.size = len(patched)
+                    tar.addfile(item, io.BytesIO(patched))
                     continue
             item.name = name
             item.uid = item.gid = item.mtime = 0
             item.uname = item.gname = ""
             tar.addfile(item, source.extractfile(item))
+    if kind == "python" and profile == PROFILE_V2 and patched_count != 1:
+        raise ValueError("v2 requires exactly one authenticated dbm dispatcher")
 
 
 def add_tree(tar, root, prefix):
@@ -250,12 +274,12 @@ def copy_python_notices(destination):
         shutil.copyfile(source, target)
 
 
-def package(opt, src, tmp, out, meta, arch, kind, constraints):
+def package(opt, src, tmp, out, meta, arch, kind, constraints, profile=PYTHON_PROFILE):
     work = tmp / ("deps-" + arch)
     work.mkdir()
     archive, url = runtime(kind, arch, opt.cache.resolve())
     with tarfile.open(out / "bin" / f"runtime-{arch}.tar.gz", "w:gz", compresslevel=5) as tar:
-        add_runtime(tar, kind, archive, out / "licenses")
+        add_runtime(tar, kind, archive, out / "licenses", arch, profile)
         builder = python_server if kind == "python" else node_server
         entry, script, deps = builder(opt, src, work, arch, tar, constraints)
     if meta.get("script", script) != script:
@@ -263,7 +287,19 @@ def package(opt, src, tmp, out, meta, arch, kind, constraints):
     meta.update(adapter=kind, entry=entry, script=script,
                 runtimeVersion=PYTHON if kind == "python" else NODE)
     if kind == "python":
+        meta["runtimeProfile"] = profile
         copy_python_notices(out / "licenses" / "python-build-standalone-20260602")
+        if profile == PROFILE_V2:
+            kit = Path(__file__).resolve().parent / "portable"
+            sums = dict((k, v) for v, k in (line.split("  ", 1) for line in
+                        (kit / "SHA256SUMS").read_text(encoding="utf-8").splitlines()))
+            notice = kit / V2_NOTICE
+            if notice.is_symlink() or not notice.is_file():
+                raise ValueError("missing v2 modification notice")
+            data = notice.read_bytes()
+            if hashlib.sha256(data).hexdigest() != sums.get(V2_NOTICE):
+                raise ValueError("v2 modification notice checksum mismatch")
+            (out / V2_NOTICE).write_bytes(data)
     meta.setdefault("runtimeSources", {})[arch] = url
     meta.setdefault("dependencies", {})[arch] = deps
     if opt.license:

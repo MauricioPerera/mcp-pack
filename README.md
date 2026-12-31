@@ -12,6 +12,10 @@ mcp-pack convierte servidores MCP por stdio en paquetes para Linux y permite que
 
 **[Probar el paquete ya generado con Dot](https://github.com/MauricioPerera/mcp-time-portable)** · [Fuente de mcp-time](https://github.com/TheoBrigitte/mcp-time/tree/275571e41cb5da687c623df96023f292d18ca563)
 
+## Perfiles portables de Python
+
+El perfil predeterminado permanece en `no-berkeley-db-v1`. Para crear paquetes Python con protección fail-closed ante marcadores NDBM usa el bootstrapper inmutable v2 preparado en el kit: ejecuta `python prepare_runtime_v2.py` para generar sus runtimes versionados y luego `python prepare_bootstrap.py --profile v2`. En el checkout completo ejecuta sh mcp-pack-v2; la distribución exclusiva v2 usa ese launcher como mcp-pack. Genera el artefacto con python3 automation/profile_distribution.py --profile v2 --commit <sha-completo> --output <archivo.tar.gz>. Ese launcher fija internamente `MCP_PACK_RUNTIME_PROFILE=no-berkeley-db-v2`; no selecciona el perfil a partir de una preferencia del proyecto. V2 parchea solo el dispatcher genérico `dbm`; el acceso explícito a `dbm.dumb` queda fuera del control. Revisa `THIRD_PARTY_NOTICES.md` para el alcance y límites.
+
 ## Empezar con la skill incluida
 
 > Compara estos dos CSV y dime qué cambió.
@@ -79,6 +83,12 @@ sh mcp-pack auto ../tarea.json --store ../biblioteca
 ```
 
 El problema se describe en `tarea.json` sin elegir de antemano una herramienta. Dot prepara ese archivo siguiendo la guía. Los datos reales se entregan por separado con `--input`. La biblioteca puede conservarse entre lotes sin registrar un servidor ni instalar dependencias.
+
+## Perfil de runtime Python sin Berkeley DB
+
+El launcher Linux exige el bootstrapper fijo `portable/mcp-pack-bootstrap-v1-{arch}` y no hace fallback a BDB; la preparación reproducible está en `prepare_bootstrap.py` (Go 1.26.4). El kit completo conserva runtimes históricos para paquetes y memorias anteriores. Una distribución exclusiva del perfil debe excluir los dos archivos BDB `runtime-amd64.tar.gz` y `runtime-arm64.tar.gz`. El generador offline `python3 automation/profile_distribution.py --commit <sha-completo> --output <archivo.tar.gz>` utiliza solo archivos versionados del commit, verifica los hashes portátiles y emite ese kit sin ambos runtime históricos. Tal kit puede crear y ejecutar paquetes nuevos; las pruebas de compatibilidad histórica y la restauración de respaldos previos requieren el kit original correspondiente.
+
+Los paquetes Python nuevos cuyo kit declara `no-berkeley-db-v1` usan los archivos versionados `runtime-no-bdb-v1-{arch}.tar.gz`, y el bundle los copia al nombre habitual del runtime. Solo se excluye el ELF opcional `_dbm.cpython-312-{x86_64,aarch64}-linux-gnu.so`. NDBM no está disponible: no se migran datos y un MCP que requiera `_dbm`/NDBM debe fallar la verificación, sin fallback al runtime antiguo. Esto no detecta ni promete detectar todos los imports futuros. Los runtimes históricos y paquetes existentes no cambian.
 
 ## Crear un MCP desde cero
 

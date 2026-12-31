@@ -16,7 +16,11 @@ func unpack(path, dest string) error {
 		return err
 	}
 	defer file.Close()
-	stream, err := gzip.NewReader(file)
+	return unpackReader(file, dest)
+}
+
+func unpackReader(input io.Reader, dest string) error {
+	stream, err := gzip.NewReader(input)
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,35 @@
+name: Offline v2 profile distribution
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/profile-v2.yml'
+      - 'automation/profile_distribution.py'
+      - 'automation/profile_v2_offline.sh'
+      - 'automation/runtime_guard.py'
+      - 'mcp-pack-v2'
+      - 'portable/sources-v2.json'
+      - 'portable/runtime-no-bdb-v2-*.tar.gz'
+      - 'portable/mcp-pack-bootstrap-v2-*'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build profile-only archive from exact checkout
+        run: |
+          python3 -B automation/profile_distribution.py --profile v2 --commit "$(git rev-parse HEAD)" --output "$RUNNER_TEMP/profile.tar.gz"
+          mkdir "$RUNNER_TEMP/profile"
+          tar xf "$RUNNER_TEMP/profile.tar.gz" -C "$RUNNER_TEMP/profile"
+      - name: Verify isolated profile-only artifact on native Linux
+        run: |
+          sudo unshare --net -- sudo -u "$(id -un)" -- env -i PATH=/usr/bin:/bin             bash "$RUNNER_TEMP/profile/automation/profile_v2_offline.sh"

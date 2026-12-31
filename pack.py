@@ -132,6 +132,9 @@ def checksums(root):
 
 
 def build(opt, tmp, out):
+    profile = os.environ.get("MCP_PACK_RUNTIME_PROFILE", "no-berkeley-db-v1")
+    if profile not in ("no-berkeley-db-v1", "no-berkeley-db-v2"):
+        raise ValueError(f"unsupported MCP_PACK_RUNTIME_PROFILE: {profile}")
     for folder in ("bin", "tools", "licenses"):
         (out / folder).mkdir()
     shutil.copyfile(ROOT / "LICENSE", out / "licenses" / "MCP-Pack-LICENSE")
@@ -228,7 +231,10 @@ def build(opt, tmp, out):
     if kind:
         def build_packages(work, constraints):
             for arch in opt.arch:
-                adapters.package(opt, src, work, out, meta, arch, kind, constraints)
+                if kind == "python" and profile == "no-berkeley-db-v2":
+                    adapters.package(opt, src, work, out, meta, arch, kind, constraints, profile=profile)
+                else:
+                    adapters.package(opt, src, work, out, meta, arch, kind, constraints)
 
         catalog_text = compat.resolve(opt, src, tmp, meta, kind, build_packages, discover)
         save(out / "manifest.json", meta)

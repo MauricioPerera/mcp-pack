@@ -10,5 +10,24 @@
     }
   },
   "go": "go1.26.4",
-  "python": "3.12.13"
+  "python": "3.12.13",
+  "pythonProfile": "no-berkeley-db-v1",
+  "pythonProfileArchives": {
+    "amd64": {
+      "filename": "runtime-no-bdb-v1-amd64.tar.gz",
+      "sha256": "30b9757231792505435d61f2ef33e5f70c1e0db3e72df083b5f6557d3220f2bb",
+      "upstream": {
+        "sha256": "191b5188b42886fb8a14968d714571e8f3d1cef92ac7ad4c7e24cc4d0929b194",
+        "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260602/cpython-3.12.13%2B20260602-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+      }
+    },
+    "arm64": {
+      "filename": "runtime-no-bdb-v1-arm64.tar.gz",
+      "sha256": "16e814f1d3a113b44312861955d29d17a5c7442faaa3f98c74c8b352f10536a0",
+      "upstream": {
+        "sha256": "437c8514d7ebf42db9e989d73971ce49778fd466e5187d753c18234bbd28ad66",
+        "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260602/cpython-3.12.13%2B20260602-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz"
+      }
+    }
+  }
 }
