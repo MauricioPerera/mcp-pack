@@ -1,0 +1,94 @@
+#!/bin/sh
+# Offline-bound standalone bootstrap; all runtime values are pinned by the ZIP builder.
+set -eu
+umask 077
+LC_ALL=C
+export LC_ALL
+usage() {
+    echo "Usage: sh scripts/prepare.sh [--lookup [LP1-...|LP2-...] | --learn [INDEX_NAME ...]]" >&2
+    exit 2
+}
+learn=no
+if [ "${1-}" = "--lookup" ]; then
+    [ "$#" -le 2 ] || usage
+    if [ "$#" -eq 2 ]; then
+        case "$2" in LP1-*|LP2-*) nonce=${2#????} ;; *) usage ;; esac
+        [ "${#nonce}" -eq 32 ] || usage
+        case "$nonce" in *[!0123456789abcdef]*) usage ;; esac
+    fi
+    learn=lookup
+elif [ "$#" -gt 0 ]; then
+    [ "$1" = "--learn" ] || usage
+    shift
+    learn=yes
+    for name do
+        digest=${name#mcp-pack-memory-}
+        digest=${digest%.json}
+        [ "$name" = "mcp-pack-memory-$digest.json" ] && [ "${#digest}" -eq 64 ] || usage
+        case "$digest" in *[!0123456789abcdef]*) usage ;; esac
+    done
+fi
+url='@@RUNTIME_URL@@'
+archive_size='@@ARCHIVE_SIZE@@'
+archive_sha='@@ARCHIVE_SHA256@@'
+receipt_sha='@@RECEIPT_SHA256@@'
+manifest_sha='@@MANIFEST_SHA256@@'
+source_commit='@@SOURCE_COMMIT@@'
+work=
+cleanup() {
+    if [ -n "$work" ] && [ -d "$work" ]; then rm -rf "$work"; fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+work=$(mktemp -d "${TMPDIR:-/tmp}/mcp-pack.XXXXXXXX")
+archive="$work/runtime.tar.gz"
+status=$(curl --disable --fail --globoff --silent --show-error --proto '=https' --connect-timeout 15 \
+    --max-time 180 --max-filesize "$archive_size" --max-redirs 0 \
+    --output "$archive" --write-out '%{http_code}' -- "$url" </dev/null)
+[ "$status" = 200 ] || { echo "Runtime download returned HTTP $status" >&2; exit 1; }
+[ "$(wc -c < "$archive" | tr -d '[:space:]')" = "$archive_size" ] || {
+    echo "Runtime download size mismatch" >&2; exit 1;
+}
+printf '%s  %s\n' "$archive_sha" "$archive" | sha256sum --strict --quiet -c - >&2
+mkdir "$work/mcp-pack"
+tar --no-same-owner --no-same-permissions -xzf "$archive" -C "$work/mcp-pack"
+rm -f "$archive"
+receipt="$work/mcp-pack/PROFILE-DISTRIBUTION.json"
+manifest="$work/mcp-pack/portable/SHA256SUMS"
+printf '%s  %s\n' "$receipt_sha" "$receipt" | sha256sum --strict --quiet -c - >&2
+printf '%s  %s\n' "$manifest_sha" "$manifest" | sha256sum --strict --quiet -c - >&2
+grep -F -q '"runtimeOnly": true' "$receipt"
+grep -F -q '"sourceCommit": "'"$source_commit"'"' "$receipt"
+grep -F -q '"runtimeProfile": "no-berkeley-db-v2"' "$receipt"
+grep -F -q '"bootstrapVariant": "v2-r19"' "$receipt"
+grep -F -q '"portableManifestSha256": "'"$manifest_sha"'"' "$receipt"
+(cd "$work/mcp-pack/portable" && sha256sum --strict --quiet -c SHA256SUMS >&2)
+for file in mcp-pack pack.py LEARN.md portable/runtime-no-bdb-v2-amd64.tar.gz \
+    portable/runtime-no-bdb-v2-arm64.tar.gz \
+    portable/mcp-pack-bootstrap-v2-r19-amd64 \
+    portable/mcp-pack-bootstrap-v2-r19-arm64 \
+    authoring/learning.py authoring/lookup.py authoring/gate.py \
+    authoring/sealed.py authoring/attachment.py authoring/table_probes.py \
+    authoring/multi_table.py authoring/routine_selection.py authoring/routines.py; do
+    [ -f "$work/mcp-pack/$file" ] || { echo "Runtime entry missing: $file" >&2; exit 1; }
+done
+test -x "$work/mcp-pack/mcp-pack"
+if [ "$learn" = lookup ]; then
+    cd "$work"
+    trap - EXIT HUP INT TERM
+    if [ "$#" -eq 2 ]; then
+        exec sh mcp-pack/mcp-pack learn --lookup - --batch "$2"
+    fi
+    exec sh mcp-pack/mcp-pack learn --lookup -
+fi
+if [ "$learn" = yes ]; then
+    cd "$work"
+    if [ "$#" -gt 0 ]; then
+        mkdir mcp-pack-inbox
+        printf '%s\n' "$@" > mcp-pack-inbox/expected-indexes.txt
+    fi
+    trap - EXIT HUP INT TERM
+    exec sh mcp-pack/mcp-pack learn
+fi
+trap - EXIT HUP INT TERM
+printf '%s\n' "$work"
