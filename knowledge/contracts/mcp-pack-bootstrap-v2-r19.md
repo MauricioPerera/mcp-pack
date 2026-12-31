@@ -1,27 +1,45 @@
 ---
 type: Task Contract
 task: mcp-pack-bootstrap-v2-r19
-intent: Add an explicitly selected Go bootstrap identity for the existing no-berkeley-db-v2 runtime without changing prior profile behavior.
-target: prepare_bootstrap.py, automation/profile_distribution.py
-signature: no-berkeley-db-v2 with bootstrap identity mcp-pack-bootstrap-v2-r19
+intent: Version the integrated Go bootstrap independently from the existing v2 Python runtime.
+target: prepare_bootstrap.py
+signature: --profile v2 --bootstrap v2-r19
 budget:
   lines_max: 300
 test_command: python3 -B -m unittest -v test_bootstrap_r19
 tests: test_bootstrap_r19.py
 tests_sha256: 9c989c1d05bd9ecfb942c01b0d90afc7eea2265c80fb37f510272e4778ca5333
 deps_allowed: [stdlib]
-touch_only: [prepare_bootstrap.py, automation/profile_distribution.py, automation/profile_v2_offline.sh, client.go, mcp-pack-v2-r19, portable/SHA256SUMS, .github/workflows/profile-v2.yml, README.md, knowledge/contracts/mcp-pack-bootstrap-v2-r19.md, test_bootstrap_r19.py, portable/mcp-pack-bootstrap-v2-r19-amd64, portable/mcp-pack-bootstrap-v2-r19-arm64]
-forbids: [alter historic binaries or runtimes, change Python runtime or guards, modify memory or historical clients, publish, push, merge, alter previous oracles, access real data]
+touch_only: [prepare_bootstrap.py, automation/profile_distribution.py, automation/profile_v2_offline.sh, client.go, mcp-pack-v2-r19, portable/SHA256SUMS, portable/mcp-pack-bootstrap-v2-r19-amd64, portable/mcp-pack-bootstrap-v2-r19-arm64, .github/workflows/profile-v2.yml, README.md, knowledge/contracts/mcp-pack-bootstrap-v2-r19.md]
+forbids: [publish, push, merge, alter historic binaries or runtimes, change Python runtime or guards, modify memory or historical clients, alter previous oracles, access real data]
 ---
 
-## Oracle
+## Intent
 
-The new identity is opt-in and uses the exact v2 runtime profile. --bootstrap v2-r19 is valid only with --profile v2; defaults remain unchanged. Its receipt names the new launcher and bootstrap variant, excludes both historical bootstrap generations and the v1 runtime, and retains only selected runtimes. Original v1/v2 distributions exclude the new identity and launcher.
+Add a new immutable bootstrap identity for the integrated source; reuse the identical no-berkeley-db-v2 runtime.
 
-The launcher accepts Linux AMD64/ARM64 only and has no Python fallback. Distribution checksums, launcher mode, receipt, archive membership and native execution are verified by tests and the offline workflow. Prepare new immutable bootstrappers with the pinned Go toolchain; require native AMD64 and ARM64 verification before release.
+## Interface
+
+The explicit --bootstrap v2-r19 switch is valid only with --profile v2. Linux launcher mcp-pack-v2-r19 requires AMD64 or ARM64 and selects the corresponding new bootstrap. Previous options stay intact.
+
+## Invariants
+
+Preserve every previous file and digest in the full kit. The exclusive r19 artifact keeps the new launcher and bootstrap only, maps its launcher to mcp-pack, omits both older bootstrap generations and v1/legacy runtimes, and records the selection and exact excluded files in its receipt. Original v1/v2 distributions exclude the new files. No runtime or client substitution or fallback.
 
 ## Examples
 
-- v2 plus v2-r19 succeeds; v1 plus v2-r19 and v2-r19 without explicit v2 fail.
-- Existing v2 selection retains the old bootstrap and launcher.
-- v2-r19 excludes v1/v2 bootstraps, v1 runtime and old v2 launcher.
+- v2 with v2-r19 succeeds; v1 with v2-r19 and v2-r19 without explicit v2 fail.
+- Existing v2 selection retains its old bootstrap and launcher.
+- v2-r19 excludes both earlier bootstraps and old v2 launcher, but retains the exact v2 runtime bytes.
+
+## Do / Don't
+
+Do compile the new immutable executables with pinned Go and compare repeated builds. Keep every historical checksum and prior oracle unchanged. Do not change real backups or execute a release.
+
+## Tests
+
+Run the declared tests, verify the full kit checksums, run both offline profile-only artifacts and the native tests on AMD64 and ARM64. A technical pass does not grant approval.
+
+## Constraints
+
+PARAR y reportar si se requiere publicar, alterar historicos, acceder a datos reales o aprobar el gate formal del revisor.
