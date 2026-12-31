@@ -19,6 +19,9 @@ import (
 	"time"
 )
 
+// Set only on the immutable no-BDB v1 bootstrapper build.
+var builderRuntimeProfile string
+
 type object = map[string]any
 type raw = json.RawMessage
 type client struct {
@@ -216,7 +219,17 @@ func (c *client) run(args []string, output io.Writer) error {
 	return nil
 }
 func run(args []string) error {
-	if filepath.Base(os.Args[0]) == "mcp-pack-"+runtime.GOARCH {
+	base := filepath.Base(os.Args[0])
+	if builderRuntimeProfile != "" {
+		if builderRuntimeProfile != "no-berkeley-db-v1" {
+			return fmt.Errorf("unsupported bootstrap profile %q", builderRuntimeProfile)
+		}
+		return builder(args)
+	}
+	if base == "mcp-pack-"+runtime.GOARCH || base == "mcp-pack-bootstrap-v1-"+runtime.GOARCH {
+		if base == "mcp-pack-bootstrap-v1-"+runtime.GOARCH {
+			return errors.New("profile bootstrapper requires no-berkeley-db-v1 build profile")
+		}
 		return builder(args)
 	}
 	usage := "mcp test | accept | list | catalog | search TEXT | describe TOOL | call TOOL [JSON|-] | serve"

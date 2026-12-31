@@ -82,6 +82,8 @@ El problema se describe en `tarea.json` sin elegir de antemano una herramienta. 
 
 ## Perfil de runtime Python sin Berkeley DB
 
+El launcher Linux exige el bootstrapper fijo `portable/mcp-pack-bootstrap-v1-{arch}` y no hace fallback a BDB; la preparación reproducible está en `prepare_bootstrap.py` (Go 1.26.4). El kit completo conserva runtimes históricos para paquetes y memorias anteriores. Una distribución exclusiva del perfil debe excluir los dos archivos BDB `runtime-amd64.tar.gz` y `runtime-arm64.tar.gz`. El generador offline `python3 automation/profile_distribution.py --commit <sha-completo> --output <archivo.tar.gz>` utiliza solo archivos versionados del commit, verifica los hashes portátiles y emite ese kit sin ambos runtime históricos. Tal kit puede crear y ejecutar paquetes nuevos; las pruebas de compatibilidad histórica y la restauración de respaldos previos requieren el kit original correspondiente.
+
 Los paquetes Python nuevos cuyo kit declara `no-berkeley-db-v1` usan los archivos versionados `runtime-no-bdb-v1-{arch}.tar.gz`, y el bundle los copia al nombre habitual del runtime. Solo se excluye el ELF opcional `_dbm.cpython-312-{x86_64,aarch64}-linux-gnu.so`. NDBM no está disponible: no se migran datos y un MCP que requiera `_dbm`/NDBM debe fallar la verificación, sin fallback al runtime antiguo. Esto no detecta ni promete detectar todos los imports futuros. Los runtimes históricos y paquetes existentes no cambian.
 
 ## Crear un MCP desde cero
