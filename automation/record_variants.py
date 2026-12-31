@@ -1,7 +1,11 @@
 """Conjunctive declarations at a single instance path, grouped by alternative."""
+import re
+
 if __package__:
+    from .generated_evaluated import _locations, _matches
     from .generated_resources import LEGACY, references
 else:
+    from generated_evaluated import _locations, _matches
     from generated_resources import LEGACY, references
 
 
@@ -93,7 +97,43 @@ def allows(parts, kind):
     return True
 
 
-def positions(parts, value):
+def _remaining(parts, value, check, keyword):
+    """Reuse validation's annotation scopes, including adjacent successful branches."""
+    if value is None:
+        return
+    for node, scope in parts:
+        if keyword in node.dialect.VALIDATORS and isinstance(node.get(keyword), dict):
+            covered = set(_locations(check, scope, node, value, keyword))
+            yield covered, (node[keyword], scope)
+
+
+def object_fields(parts, value, check):
+    """Only sibling properties and patterns exclude a name from additionalProperties."""
+    fields, required = {}, set()
+    for node, scope in parts:
+        required.update(node.get("required", ()))
+        properties = node.get("properties", {})
+        for name, child in properties.items():
+            fields.setdefault(name, []).append((child, scope))
+        for name in value or ():
+            matches = [child for pattern, child in node.get("patternProperties", {}).items()
+                       if re.search(pattern, name)]
+            if not matches and name not in properties and isinstance(node.get("additionalProperties"), dict):
+                matches.append(node["additionalProperties"])
+            for child in matches:
+                fields.setdefault(name, []).append((child, scope))
+    for covered, rule in _remaining(parts, value, check, "unevaluatedProperties"):
+        for name in value:
+            if name not in covered:
+                fields.setdefault(name, []).append(rule)
+    if value is not None:
+        for name in value:
+            if name in required:
+                fields.setdefault(name, [])
+    return fields, required
+
+
+def positions(parts, value, check):
     """Pair rules at each index, using just one representative tail before a reply."""
     if not allows(parts, "array") or (value is not None and not isinstance(value, list)):
         return
@@ -107,13 +147,17 @@ def positions(parts, value):
             tail = items
         if prefix or tail is not True:
             arrays.append((prefix, tail, scope))
-    if not arrays:
+    remaining = list(_remaining(parts, value, check, "unevaluatedItems"))
+    matching = [(node["contains"], scope) for node, scope in parts if value is not None
+                and "contains" in node.dialect.VALIDATORS and isinstance(node.get("contains"), dict)]
+    if not arrays and not remaining and not matching:
         return
     count = len(value) if value is not None else 1 + max(len(prefix) for prefix, _, _ in arrays)
     for index in range(count):
         if any(index >= part["maxItems"] for part, _ in parts if "maxItems" in part):
             return
-        rules = []
+        rules = [rule for covered, rule in remaining if index not in covered]
+        rules.extend((rule, scope) for rule, scope in matching if _matches(check, scope, rule, value[index]))
         for prefix, tail, scope in arrays:
             rule = prefix[index] if index < len(prefix) else tail
             if rule is False:

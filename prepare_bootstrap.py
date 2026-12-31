@@ -17,8 +17,13 @@ PROFILE = "no-berkeley-db-v1"
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", choices=("v1", "v2"), default="v1")
-    selected = parser.parse_args().profile
+    parser.add_argument("--bootstrap", choices=("legacy", "v2-r19"), default="legacy")
+    args = parser.parse_args()
+    selected = args.profile
+    if args.bootstrap == "v2-r19" and selected != "v2":
+        parser.error("--bootstrap v2-r19 requires --profile v2")
     profile = "no-berkeley-db-" + selected
+    bootstrap = "v2-r19" if args.bootstrap == "v2-r19" else selected
     base_env = dict(os.environ, GOTOOLCHAIN="local", GOFLAGS="", GOPROXY="off", GOWORK="off")
     version = pack.run("go", "version", env=base_env).split()[2]
     if version != GO_VERSION:
@@ -37,7 +42,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=KIT) as tmp:
         candidates = {}
         for arch in ("amd64", "arm64"):
-            name = f"mcp-pack-bootstrap-{selected}-{arch}"
+            name = f"mcp-pack-bootstrap-{bootstrap}-{arch}"
             dest = KIT / name
             candidate = Path(tmp) / name
             env = dict(base_env, GOOS="linux", GOARCH=arch, CGO_ENABLED="0",

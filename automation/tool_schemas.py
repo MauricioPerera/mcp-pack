@@ -1,12 +1,14 @@
 """Catalog comparison shared by the standalone verifier and the portable builder."""
 from decimal import Decimal, InvalidOperation
 import json
+import re
 import sys
-from urllib.parse import unquote
 
 if __package__:
+    from .generated_identifiers import anchor_key, declared_address
     from .schema_paths import pointer, resolve_uri
 else:
+    from generated_identifiers import anchor_key, declared_address
     from schema_paths import pointer, resolve_uri
 
 
@@ -118,6 +120,114 @@ def _children(node, dialect):
             yield (key,), value
 
 
+def _enum_value(value):
+    """Draft 4 requires unique JSON values, including arrays and objects."""
+    if isinstance(value, dict):
+        return dict, frozenset((k, _enum_value(v)) for k, v in value.items())
+    if isinstance(value, list):
+        return list, tuple(map(_enum_value, value))
+    return literal(value)
+
+
+def _valid_declarations(node, draft):
+    vocabulary = node.get("$vocabulary", {})
+    if not isinstance(vocabulary, dict) or not all(isinstance(v, bool) for v in vocabulary.values()):
+        return False
+    # Modern meta-schemas constrain the old dependencies container even
+    # though its entries do not introduce active scopes or references.
+    dependencies = node.get("dependencies", {})
+    if not isinstance(dependencies, dict):
+        return False
+    for rule in dependencies.values():
+        if isinstance(rule, list):
+            names(rule, "dependencies")
+        elif not isinstance(rule, bool) and not _promotable(rule, draft):
+            return False
+    return True
+
+
+def _valid_keywords(node, draft):
+    """Check scalar constraints that can disqualify an optional resource.
+
+    The signature already checks containers, names and types. Do not impose
+    these extra restrictions on ordinary data or on the portable CLI's root.
+    """
+    if "$schema" in node:
+        draft = node["$schema"].removesuffix("#")
+    old = draft in _LEGACY
+    strings = {"title", "format", "pattern", "$ref", "id" if draft == _DRAFT4 else "$id"}
+    flags = {"uniqueItems"}
+    counts = {"minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties"}
+    bounds = {"multipleOf", "minimum", "maximum"}
+    if draft == _DRAFT4:
+        for key in ("minimum", "maximum"):
+            switch = "exclusive" + key.capitalize()
+            if switch in node and (key not in node or not isinstance(node[switch], bool)):
+                return False
+        if node.get("required") == [] or node.get("enum") == []:
+            return False
+        values = node.get("enum", ())
+        if len(set(map(_enum_value, values))) != len(values):
+            return False
+    else:
+        bounds.update({"exclusiveMinimum", "exclusiveMaximum"})
+        if "examples" in node and not isinstance(node["examples"], list):
+            return False
+        for pattern in node.get("patternProperties", ()):
+            re.compile(pattern)
+    if draft not in (_DRAFT4, _DRAFT6):
+        strings.update({"$comment", "contentEncoding", "contentMediaType"})
+        flags.add("readOnly")
+    if not old:
+        if not _valid_declarations(node, draft):
+            return False
+        counts.update({"minContains", "maxContains"})
+        flags.update({"writeOnly", "deprecated"})
+        strings.add("$recursiveRef")
+        anchors = {"$anchor"}
+        if draft == _DRAFT2019:
+            flags.add("$recursiveAnchor")
+            pattern = r"[A-Za-z][-A-Za-z0-9.:_]*"
+        else:
+            strings.add("$dynamicRef")
+            anchors.update({"$dynamicAnchor", "$recursiveAnchor"})
+            pattern = r"[A-Za-z_][-A-Za-z0-9._]*"
+        if any(not isinstance(node[k], str) or not re.fullmatch(pattern, node[k]) for k in anchors & node.keys()):
+            return False
+        if isinstance(node.get("$id"), str) and node["$id"].partition("#")[2]:
+            return False
+    if any(not isinstance(node[k], str) for k in strings & node.keys()):
+        return False
+    if any(not isinstance(node[k], bool) for k in flags & node.keys()):
+        return False
+    for key in (bounds | counts) & node.keys():
+        value = node[key]
+        if type(value) not in (int, float, Decimal):
+            return False
+        if key in counts and (value < 0 or Decimal(value) != Decimal(value).to_integral_value()):
+            return False
+        if key == "multipleOf" and value <= 0:
+            return False
+    if "pattern" in node:
+        re.compile(node["pattern"])
+    for path, child in _children(node, draft):
+        if isinstance(child, dict) and not _valid_keywords(child, draft):
+            return False
+        if draft == _DRAFT4 and path[0] not in ("additionalProperties", "additionalItems"):
+            if isinstance(child, bool) or child == []:
+                return False
+    return True
+
+
+def _promotable(node, draft):
+    """An invalid optional target contributes neither IDs nor child scopes."""
+    try:
+        _signature(node, draft, (), {})
+        return _valid_keywords(node, draft)
+    except (ValueError, re.error, OverflowError):
+        return False
+
+
 def _index(root, dialect, explicit):
     """Discover scopes before following pointers. A promoted parent may rebase a child."""
     scopes, resources, anchors, links = {}, {}, {}, []
@@ -128,19 +238,15 @@ def _index(root, dialect, explicit):
         if isinstance(node.get("$schema"), str):
             draft = node["$schema"].removesuffix("#")
         hidden = draft in _LEGACY and "$ref" in node
-        identifier = node.get("id" if draft == _DRAFT4 else "$id")
-        if isinstance(identifier, str) and not hidden:
-            try:
-                resolved, _, anchor = resolve_uri(base, identifier).partition("#")
-                if anchor:
-                    anchors[resolved, anchor] = path, node
-                else:
-                    base = resolved
-                    resources[base] = path, node
-            except ValueError:
-                pass  # Schema validation reports invalid URIs separately.
-        if not path:
+        key = "id" if draft == _DRAFT4 else "$id"
+        try:
+            base, anchor = declared_address(base, node, key, draft in _LEGACY)
+        except ValueError:
+            anchor = None  # Schema validation reports invalid URIs separately.
+        if not path or anchor == "":
             resources[base] = path, node
+        if draft in _LEGACY and anchor:
+            anchors[base, anchor] = path, node
         if draft not in _LEGACY:
             for keyword in ("$anchor", "$dynamicAnchor"):
                 if isinstance(node.get(keyword), str) and (keyword == "$anchor" or draft != _DRAFT2019):
@@ -162,7 +268,8 @@ def _index(root, dialect, explicit):
             while parent not in scopes:
                 parent = parent[:-1]
             draft, base = scopes[parent]
-            visit(explicit[path], path, base, draft, True)
+            if _promotable(explicit[path], draft):
+                visit(explicit[path], path, base, draft, True)
     return scopes, resources, anchors, links
 
 
@@ -175,12 +282,13 @@ def _targets(root, dialect):
         for base, reference in links:
             try:
                 uri, _, fragment = resolve_uri(base, reference).partition("#")
-                path, node = resources[uri]
-                if fragment.startswith("/"):
-                    suffix, node = pointer(node, fragment)
-                    path += suffix
-                elif fragment:
-                    path, node = anchors[uri, unquote(fragment, errors="strict")]
+                if fragment and not fragment.startswith("/"):
+                    path, node = anchors[anchor_key(uri, fragment)]
+                else:
+                    path, node = resources[uri]
+                    if fragment:
+                        suffix, node = pointer(node, fragment)
+                        path += suffix
             except (LookupError, ValueError):
                 continue  # External and unresolved targets remain opaque.
             # Keep independent destinations even if an earlier pointer already
@@ -188,7 +296,7 @@ def _targets(root, dialect):
             if isinstance(node, dict):
                 found[path] = node
         if found.keys() == explicit.keys():
-            return frozenset(found)
+            return {path: scopes[path][0] if path in scopes else None for path in found}
         state = frozenset(found)
         if state in history:
             raise ValueError("Inconsistent scopes for explicit schema targets")
@@ -206,13 +314,12 @@ def signature(schema, dialect=""):
 
 def _extension(value, dialect, path, targets):
     if path in targets:
-        try:
-            return _signature(value, dialect, path, targets)
-        except ValueError:
-            # Keep the malformed container as data. A separate pointer can
-            # still reach a child under the last valid ancestor's dialect.
-            return {k: literal(v) if k in _LITERALS else _extension(v, dialect, path + (k,), targets)
-                    for k, v in value.items()}
+        if targets[path] is not None:
+            return _signature(value, targets[path], path, targets)
+        # Keep the malformed container as data. Independently addressed
+        # descendants may still be schemas in the nearest valid scope.
+        return {k: literal(v) if k in _LITERALS else _extension(v, dialect, path + (k,), targets)
+                for k, v in value.items()}
     if isinstance(value, dict):
         return {k: _extension(v, dialect, path + (k,), targets) for k, v in value.items()}
     if isinstance(value, list):

@@ -73,10 +73,12 @@ def profile_archive(data, guard_sha=None):
         raise ValueError("v2 guard missing or duplicated")
 
 
-def write_profile(source, output, commit, selected=PROFILE):
+def write_profile(source, output, commit, selected=PROFILE, bootstrap="legacy"):
     if selected not in (PROFILE, "no-berkeley-db-v2"):
         raise ValueError("unknown distribution profile")
     version = selected.rsplit("-", 1)[-1]
+    if bootstrap not in ("legacy", "v2-r19") or (bootstrap == "v2-r19" and version != "v2"):
+        raise ValueError("bootstrap v2-r19 requires the v2 profile")
     files = members(source)
     if RECEIPT in files:
         raise ValueError("reserved distribution receipt already present")
@@ -110,28 +112,44 @@ def write_profile(source, output, commit, selected=PROFILE):
         record = metadata["pythonProfileArchives"][arch]
         if record["filename"] != name or record["sha256"] != sums.get(name):
             raise ValueError("profile archive identity mismatch")
-        for executable in (f"mcp-pack-bootstrap-{version}-{arch}", f"mcp-pack-{arch}"):
+        bootstrap_name = "mcp-pack-bootstrap-v2-r19" if bootstrap == "v2-r19" else f"mcp-pack-bootstrap-{version}"
+        for executable in (f"{bootstrap_name}-{arch}", f"mcp-pack-{arch}"):
             if executable not in sums or not files["portable/" + executable].mode & 0o111:
                 raise ValueError("profile bootstrapper or package client missing/not executable")
         profile_archive(read(source, files, "portable/" + name), guard_sha)
     other = "v2" if version == "v1" else "v1"
     omit_portable = LEGACY | {f"runtime-no-bdb-{other}-{arch}.tar.gz" for arch in ARCHES} | {
         f"mcp-pack-bootstrap-{other}-{arch}" for arch in ARCHES}
+    if bootstrap == "v2-r19":
+        omit_portable |= {f"mcp-pack-bootstrap-{v}-{arch}" for v in ("v1", "v2") for arch in ARCHES}
+        omit_portable |= {f"runtime-no-bdb-v1-{arch}.tar.gz" for arch in ARCHES}
+    else:
+        omit_portable |= {f"mcp-pack-bootstrap-v2-r19-{arch}" for arch in ARCHES}
     if version == "v1":
         omit_portable |= {"sources-v2.json", "licenses/python-profile-v2-NOTICE.md"}
     else:
         omit_portable.add("sources.json")
-        if not files.get("mcp-pack-v2") or not files["mcp-pack-v2"].mode & 0o111:
+        launcher = "mcp-pack-v2-r19" if bootstrap == "v2-r19" else "mcp-pack-v2"
+        if not files.get(launcher) or not files[launcher].mode & 0o111:
             raise ValueError("v2 launcher missing/not executable")
     excluded = {"portable/" + name for name in omit_portable if name in sums}
-    if version == "v1" and "mcp-pack-v2" in files:
-        excluded.add("mcp-pack-v2")
+    if version == "v1":
+        excluded.update(name for name in ("mcp-pack-v2", "mcp-pack-v2-r19") if name in files)
+    elif bootstrap == "v2-r19":
+        if "mcp-pack" not in files:
+            raise ValueError("distribution entry point missing")
+        if "mcp-pack-v2" in files:
+            excluded.add("mcp-pack-v2")
+    elif "mcp-pack-v2-r19" in files:
+        excluded.add("mcp-pack-v2-r19")
     filtered = "".join(f"{digest}  {name}\n" for name, digest in sums.items() if name not in omit_portable).encode()
     receipt = {"sourceCommit": commit, "runtimeProfile": selected, "excluded": sorted(excluded),
                "portableManifestSha256": sha(filtered), "historicalRestoration": "requires original matching kit",
                "scope": "profile-only runtime artifact; no legal clearance or change to historical backups"}
     if version == "v2":
-        receipt["launcherSource"] = "mcp-pack-v2"
+        receipt["launcherSource"] = "mcp-pack-v2-r19" if bootstrap == "v2-r19" else "mcp-pack-v2"
+        if bootstrap == "v2-r19":
+            receipt["bootstrapVariant"] = "v2-r19"
     def add(name, data, mode):
         item = tarfile.TarInfo(name)
         item.size, item.mode = len(data), mode
@@ -139,14 +157,15 @@ def write_profile(source, output, commit, selected=PROFILE):
         output.addfile(item, io.BytesIO(data))
     for name in sorted(set(files) - excluded):
         if name == "mcp-pack" and version == "v2":
-            add(name, read(source, files, "mcp-pack-v2"), files["mcp-pack-v2"].mode)
+            launcher = "mcp-pack-v2-r19" if bootstrap == "v2-r19" else "mcp-pack-v2"
+            add(name, read(source, files, launcher), files[launcher].mode)
         else:
             add(name, filtered if name == SUMS else read(source, files, name), files[name].mode)
     add(RECEIPT, (json.dumps(receipt, sort_keys=True, indent=2) + "\n").encode(), 0o644)
     return receipt
 
 
-def build(commit, destination, repo=ROOT, selected=PROFILE):
+def build(commit, destination, repo=ROOT, selected=PROFILE, bootstrap="legacy"):
     if not re.fullmatch("[0-9a-f]{40}", commit):
         raise ValueError("expected exact full Git commit")
     if destination.exists() or destination.is_symlink():
@@ -158,7 +177,7 @@ def build(commit, destination, repo=ROOT, selected=PROFILE):
         candidate = Path(d) / "profile.tar.gz"
         with tarfile.open(original, "r:") as source, candidate.open("wb") as raw, gzip.GzipFile(
             fileobj=raw, filename="", mode="wb", mtime=0, compresslevel=6) as gz, tarfile.open(fileobj=gz, mode="w|") as output:
-            receipt = write_profile(source, output, commit, selected)
+            receipt = write_profile(source, output, commit, selected, bootstrap)
         with candidate.open("rb") as src, destination.open("xb") as dst:
             while chunk := src.read(1 << 20):
                 dst.write(chunk)
@@ -170,8 +189,9 @@ def main():
     parser.add_argument("--commit", required=True)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--profile", choices=("v1", "v2"), default="v1")
+    parser.add_argument("--bootstrap", choices=("legacy", "v2-r19"), default="legacy")
     args = parser.parse_args()
-    receipt = build(args.commit, args.output, selected="no-berkeley-db-" + args.profile)
+    receipt = build(args.commit, args.output, selected="no-berkeley-db-" + args.profile, bootstrap=args.bootstrap)
     with args.output.open("rb") as f:
         receipt["archiveSha256"] = hashlib.file_digest(f, "sha256").hexdigest()
     print(json.dumps(receipt, indent=2, sort_keys=True))
