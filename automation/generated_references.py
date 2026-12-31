@@ -1,19 +1,20 @@
 """Local reference resolution shared by preflight and actual JSON validation."""
 from dataclasses import dataclass
 from typing import NamedTuple
-from urllib.parse import unquote
 
 from jsonschema import SchemaError
 from referencing.exceptions import Unresolvable
 
 if __package__:
     from .generated_evaluated import unevaluated
+    from .generated_identifiers import anchor_key
     from .generated_resources import (LEGACY, Document, SchemaObject, children, dialect_of,
                                       local_schema, references, uri_fields)
     from .generated_applicators import check_aliases, check_cycles
     from .generated_uris import resource_uri
 else:
     from generated_evaluated import unevaluated
+    from generated_identifiers import anchor_key
     from generated_resources import (LEGACY, Document, SchemaObject, children, dialect_of,
                                      local_schema, references, uri_fields)
     from generated_applicators import check_aliases, check_cycles
@@ -78,14 +79,15 @@ class Scope:
             base, fragment = self.base, ref[1:]
         else:
             base, _, fragment = resource_uri(self.base, ref).partition("#")
+        if fragment and not fragment.startswith("/"):
+            key = anchor_key(base, fragment)
+            target = self.document.anchors[key]
+            return target, target, key[1]
         root = self.document.resources[base]
         if not fragment:
             return root, root, ""
-        if fragment.startswith("/"):
-            target, owner = local_schema(root, "#" + fragment, with_root=True)
-            return target, owner, ""
-        name = unquote(fragment, errors="strict")
-        return self.document.anchors[base, name], root, name
+        target, owner = local_schema(root, "#" + fragment, with_root=True)
+        return target, owner, ""
 
     def lookup(self, ref, keyword="$ref"):
         try:
@@ -99,7 +101,7 @@ class Scope:
         if self.document.dynamic:
             if self.base not in dynamic:
                 dynamic += (self.base,)
-            root = self.document.resources[self.base]
+            root = self.document.resources.get(self.base)
             recursive = (recursive or self.base) if _anchor(root, "recursive") is True else None
         if keyword == "$dynamicRef" and anchor and _anchor(target, "dynamic") == anchor:
             for base in dynamic:

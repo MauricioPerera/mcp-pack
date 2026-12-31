@@ -46,22 +46,25 @@ func (c *client) rpc(method string, params object, dest any) error {
 		if err := c.lines.Err(); err != nil {
 			return err
 		}
-		var m struct {
-			JSONRPC, Method   string
-			ID, Result, Error raw
-		}
-		if err := json.Unmarshal(c.lines.Bytes(), &m); err != nil {
+		// Match protocol keys exactly. Struct decoding folds ID into id.
+		var fields map[string]raw
+		if err := json.Unmarshal(c.lines.Bytes(), &fields); err != nil {
 			return fmt.Errorf("stdout must contain JSON-RPC only: %w", err)
 		}
-		if m.JSONRPC != "2.0" {
+		var version, request string
+		if json.Unmarshal(fields["jsonrpc"], &version) != nil || version != "2.0" {
 			return errors.New("missing JSON-RPC version")
 		}
-		if m.Method != "" {
-			if m.ID == nil {
+		id := fields["id"]
+		if name, ok := fields["method"]; ok {
+			if json.Unmarshal(name, &request) != nil || request == "" {
+				return errors.New("invalid JSON-RPC method")
+			}
+			if id == nil {
 				continue
 			}
-			response := object{"id": m.ID}
-			if m.Method == "ping" {
+			response := object{"id": id}
+			if request == "ping" {
 				response["result"] = object{}
 			} else {
 				response["error"] = object{"code": -32601, "message": "Unsupported client method"}
@@ -71,14 +74,14 @@ func (c *client) rpc(method string, params object, dest any) error {
 			}
 			continue
 		}
-		if string(m.ID) != fmt.Sprint(c.seq) {
-			return fmt.Errorf("unexpected response ID %s", m.ID)
+		if !matchesResponseID(id, c.seq) {
+			return fmt.Errorf("unexpected response ID %s", id)
 		}
-		if len(m.Error) > 0 {
-			return fmt.Errorf("%s: %s", method, m.Error)
+		if failure := fields["error"]; failure != nil {
+			return fmt.Errorf("%s: %s", method, failure)
 		}
 		// Tool schemas can contain integer constraints beyond float64 precision.
-		decoder := json.NewDecoder(bytes.NewReader(m.Result))
+		decoder := json.NewDecoder(bytes.NewReader(fields["result"]))
 		decoder.UseNumber()
 		return decoder.Decode(dest)
 	}
@@ -174,14 +177,14 @@ func (c *client) run(args []string, output io.Writer) error {
 			if err := c.rpc("tools/call", object{"name": args[1], "arguments": input}, &result); err != nil {
 				return err
 			}
-			var status struct{ IsError bool }
-			if err := json.Unmarshal(result, &status); err != nil {
+			failed, err := toolFailed(result)
+			if err != nil {
 				return err
 			}
 			if err := out.Encode(result); err != nil {
 				return err
 			}
-			if status.IsError {
+			if failed {
 				return toolError
 			}
 			return nil

@@ -12,12 +12,12 @@ from jsonschema.validators import extend
 from referencing import Registry
 
 if __package__:
-    from .generated_bounds import MAX_DIGITS, _sample_bound, interval_candidates
+    from .generated_bounds import MAX_DIGITS, number_candidates
     from .generated_resources import SchemaObject, check_references, dialect_of, validate_resources
     from .generated_references import Scope, reference_handlers
     from .tool_schemas import compact_number
 else:
-    from generated_bounds import MAX_DIGITS, _sample_bound, interval_candidates
+    from generated_bounds import MAX_DIGITS, number_candidates
     from generated_resources import SchemaObject, check_references, dialect_of, validate_resources
     from generated_references import Scope, reference_handlers
     from tool_schemas import compact_number
@@ -174,36 +174,9 @@ def wire_arguments(args):
 
 
 def sample_number(schema, kind, full):
-    low = _sample_bound(schema["minimum"]) if "minimum" in schema else -math.inf
-    high = _sample_bound(schema["maximum"]) if "maximum" in schema else math.inf
-    lower = _sample_bound(schema.get("exclusiveMinimum"))
-    upper = _sample_bound(schema.get("exclusiveMaximum"))
-    # Draft 4 switches exclude the corresponding bound, before step rounding.
-    lower, upper = low if lower is True else lower, high if upper is True else upper
-    if kind == "number" and "multipleOf" not in schema:
-        for candidate in interval_candidates(low, high, lower, upper, full):
-            try:
-                return _wire_number(candidate)
-            except (ValueError, OverflowError):
-                continue
-        raise ValueError("no exact argument in interval")
-    step = Fraction(_sample_bound(schema.get("multipleOf", 1)))
-    if kind == "integer":
-        step = Fraction(step.numerator)
-    if type(lower) in (int, Fraction):
-        low = max(low, (math.floor(lower / step) + 1) * step)
-    if type(upper) in (int, Fraction):
-        high = min(high, (math.ceil(upper / step) - 1) * step)
-    x = min(high, max(low, step * (2 if full else 1)))
-    candidate = (math.ceil(x / step) if x == low else math.floor(x / step)) * step
-    if candidate.denominator == 1:
-        return candidate.numerator
-    # For any step p/q, p is itself a multiple. Try it when a generated
-    # fraction cannot travel as JSON. Never substitute constants or examples.
-    try:
-        _wire_number(candidate)
-    except (ValueError, OverflowError):
-        if low <= step.numerator <= high:
-            return step.numerator
-        raise
-    return candidate
+    for candidate in number_candidates(schema, kind, full):
+        try:
+            return _wire_number(candidate)
+        except (ValueError, OverflowError):
+            continue
+    raise ValueError("no exact argument in interval")

@@ -61,19 +61,21 @@ class FieldOptions:
                 self.named[name] = types
 
     def remaining(self, field):
-        """A key outside the finite set must satisfy every applicable closure."""
-        if any(rule.covers(field) for rule in self.blocked):
+        """Intersect the possible value types for one key outside the finite set."""
+        if field.covered & MATCH_ALL or any(rule.covers(field) for rule in self.blocked):
             return EMPTY
         kinds = allowed(self.fields, field)
-        for rule in self.blocked:
-            if rule.pattern is not None:
+        for rule in self.fields.keys() | self.blocked:
+            if not isinstance(rule, FieldSelector) or rule.pattern is not None:
                 continue
-            # A closed object still admits the union of its surviving patterns.
-            possible = EMPTY
+            # A type excluded by an additional rule must survive at least one
+            # of its patterns. Distinct patterns may overlap, so never assume
+            # a key matching one cannot also match another.
+            possible = EMPTY if rule in self.blocked else self.fields[rule]
             for expr in rule.covered - field.covered:
                 pattern = FieldSelector(pattern=expr)
-                if not any(f.covers(pattern) for f in self.blocked):
-                    possible |= allowed(self.fields, pattern)
+                if pattern not in self.blocked:
+                    possible |= self.fields.get(pattern, KINDS)
             kinds &= possible
         return kinds
 

@@ -62,8 +62,7 @@ def _location(data, path, anchors, counts=None):
         if isinstance(key, int):
             key = _group(data, path[:i + 1], anchors) if i + 1 < len(path) else None
         stable.append(key)
-        # An object reached through a wrapper key can also identify the graph.
-        # The leaf is the edge itself and may acquire its own metadata.
+        # Bind wrapper identities, but let the edge itself gain metadata.
         if isinstance(key, str) and i + 1 < len(path) and (identity := group_key(data)):
             stable.append(identity)
     stable = tuple(stable)
@@ -72,8 +71,7 @@ def _location(data, path, anchors, counts=None):
 
 def _locations(candidates, link, endpoints, path):
     wanted = _pair(link, path, endpoints)
-    # Preserve contrary evidence from the same graph. The exact request
-    # may also appear in a more distant history of operations.
+    # Preserve contrary evidence in the same graph even if a distant history contains a copy.
     related = {}
     for location, row in candidates:
         pair = _pair(row, path, endpoints)
@@ -87,14 +85,27 @@ def _locations(candidates, link, endpoints, path):
 def observed_links(data, evidence, links):
     """Locate complete connections outside the submitted values of their owners."""
     owners = {id(row): item for item in evidence for row, marked in item._records(data) if marked}
-    candidates, arrays, anchors = [], [], {}
+    # A graph may list just the IDs of nodes whose full rows live elsewhere.
+    nodes = [(item.node_key, literal(item.first.value[item.node_key]), item.token)
+             for item in evidence if item.node_key]
+    candidates, arrays, anchors, records = [], [], {}, set()
     for path, row in containers(data, owners):
         if isinstance(row, list):
             arrays.append(path)
+            if any(path[:i] in records for i in range(len(path))):
+                continue
+            for index, entry in enumerate(row):
+                for key, value, token in nodes:
+                    ref = entry[key] if isinstance(entry, dict) and entry.keys() == {key} else entry
+                    if not isinstance(ref, (list, dict)) and literal(ref) == value:
+                        anchors[(*path, index)] = token
         elif id(row) in owners:
             anchors[path] = owners[id(row)].token
+            records.add(path)
         else:
             candidates.append((path, row))
+            if _pair(row, evidence[0].edge_path, evidence[0].endpoints):
+                records.add(path)
     counts = Counter((*_location(data, path, anchors).path, None) for path in arrays)
     located = [(_location(data, path, anchors, counts), row) for path, row in candidates]
     return [_locations(located, link, evidence[0].endpoints, evidence[0].edge_path) for link in links]

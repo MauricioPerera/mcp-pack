@@ -7,7 +7,7 @@ import secrets
 
 if __package__:
     from . import generated
-    from .persistence import Probe, checked_call, has_marker, live_tool, lookup_call, mark, payload
+    from .persistence import Probe, checked_call, live_tool, lookup_call, mark, payload
     from .record_identity import RowCollection, listing_snapshot
     from .record_labels import tag_field
     from .record_layout import parent_field
@@ -17,7 +17,7 @@ if __package__:
     from .tool_schemas import literal, signature
 else:
     import generated
-    from persistence import Probe, checked_call, has_marker, live_tool, lookup_call, mark, payload
+    from persistence import Probe, checked_call, live_tool, lookup_call, mark, payload
     from record_identity import RowCollection, listing_snapshot
     from record_labels import tag_field
     from record_layout import parent_field
@@ -49,10 +49,7 @@ def inputs(tool):
 
 
 def safe_examples(tool, read):
-    hints = generated.hints_for(tool)
-    if hints.get("readOnlyHint") is not read:
-        return []
-    return generated.cases(tool)[0]
+    return generated.cases(tool)[0] if generated.hints_for(tool).get("readOnlyHint") is read else []
 
 
 def edge_writer(tools, writer):
@@ -84,8 +81,7 @@ class Records(Probe):
         self.mode = ("directed" if self.edge else "parent" if self.parent else
                      "shared-labels" if self.tag else "unavailable")
         self.evidence = []
-        self.links = []
-        self.link_paths = []
+        self.links, self.link_paths = [], []
         self.snapshots = []
         self.lookup = deepcopy(lookup_for(tools))
 
@@ -113,11 +109,7 @@ class Records(Probe):
                 key, out = self.parent
                 args[key] = self.items[i-1].created[out]
                 self.links.append(args[key])
-            item.write(invoke, resources)
-            # Check earlier rows visible in this view before writing another.
-            for j, previous in enumerate(self.items[:i]):
-                if item.same_reader(previous) and has_marker(item.observed, previous.token):
-                    self.check_row(j, item.observed)
+            item.write(invoke, resources, observe=self.check_view)
             # The first reply may identify an ID receipt or prove that an
             # ambiguous same-named field really wraps the submitted value.
             if not i and not self.edge and not self.tag:
@@ -136,12 +128,8 @@ class Records(Probe):
                 self.distinct(item.created[identity], [prev.created[identity] for prev in self.items[:i]])
             self.evidence.append(evidence)
             owner = self.check_row(i, item.observed, initial=True)
-            if lookup and owner and lookup in owner:
-                # Bind the first verified row even after an ID-free acknowledgement.
-                evidence.key = lookup
-                evidence.created[lookup] = owner[lookup]
             if self.edge:
-                value = evidence.node_id(owner, lookup) if self.edge[-2] == "sourceId" else evidence.token
+                value = evidence.node_id(owner, lookup)
                 self.distinct(value, endpoints)
                 endpoints.append(value)
         if self.edge:
@@ -153,11 +141,10 @@ class Records(Probe):
                 for key in path:
                     row = row[key]
                 row[src], row[dst] = left, right
-                # Read through the same channel before each connection. The
-                # second baseline also proves that the first write took effect.
+                # The second baseline also proves that the first connection took effect.
                 if not first.present(invoke, resources):
                     raise ValueError("Record missing before directed connection")
-                self.check_row(0, first.observed)
+                self.check_view(first.view(), first.observed)
                 link = literal(generated.schema_numbers(args))
                 seen = observed_links(first.observed, self.evidence, [*self.links, link])
                 if seen[-1]:
@@ -172,10 +159,20 @@ class Records(Probe):
         if any(literal(value) == literal(other) for other in previous):
             raise ValueError("Relations require distinct record identities")
 
+    def check_view(self, view, data):
+        """Check even the rows other than the one motivating this read."""
+        return {i: self.check_row(i, data) for i in range(len(self.evidence)) if self.items[i].view() == view}
+
     def check_row(self, index, data, *, initial=False, lookup=False):
         parent = (self.parent[0], self.links[index - 1]) if self.parent and index else None
         labels = (self.tag, self.labels_for(index)) if self.tag else None
-        return self.evidence[index].verify(data, parent, labels, initial=initial, lookup=lookup)
+        evidence = self.evidence[index]
+        result = evidence.verify(data, parent, labels, initial=initial, lookup=lookup)
+        owner = evidence.first.current
+        if self.lookup and not lookup and isinstance(owner, dict) and self.lookup[1] in owner:
+            evidence.key = self.lookup[1]
+            evidence.created[evidence.key] = owner[evidence.key]
+        return result
 
     def verify_records(self, invoke, resources, phase):
         readings = []
@@ -185,15 +182,20 @@ class Records(Probe):
             if self.edge and item.same_reader(self.items[0]):
                 seen = observed_links(item.observed, self.evidence, self.links)
                 self.link_paths = confirmed_links(self.link_paths, seen)
-            observations = [item.uri, self.check_row(i, item.observed)]
-            if self.lookup and item.created:
+            observations = [item.uri, self.check_view(item.view(), item.observed)[i]]
+            if self.lookup:
                 tool, key = self.lookup
-                identity = self.evidence[i].key
-                reply = lookup_call(tool, key, item.created[identity], invoke)
-                observations.append(self.check_row(i, payload(reply), lookup=True))
+                evidence = self.evidence[i]
+                owner = evidence.first.current
+                if key not in item.created and isinstance(owner, dict) and "id" in owner:
+                    evidence.key = "id"
+                    item.created["id"] = owner["id"]
+                if evidence.key:
+                    reply = lookup_call(tool, key, item.created[evidence.key], invoke)
+                    observations.append(self.check_row(i, payload(reply), lookup=True))
             readings.append(observations)
         # All three lookups can contribute collection paths to the same reply.
-        current = [fingerprint(row if self.edge else listing_snapshot(row, self.evidence)) for row in readings]
+        current = [fingerprint(listing_snapshot(row, self.evidence)) for row in readings]
         if phase == "write":
             self.snapshots = current
         elif current != self.snapshots:

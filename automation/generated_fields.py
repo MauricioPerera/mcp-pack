@@ -3,11 +3,11 @@ from copy import copy
 import re
 
 if __package__:
-    from .generated_bounds import numeric_constraints
+    from .generated_bounds import number_candidates, numeric_constraints
     from .generated_choices import SAMPLE_ERRORS, field_choices
     from .generated_numbers import schema_numbers, wire_arguments
 else:
-    from generated_bounds import numeric_constraints
+    from generated_bounds import number_candidates, numeric_constraints
     from generated_choices import SAMPLE_ERRORS, field_choices
     from generated_numbers import schema_numbers, wire_arguments
 
@@ -53,18 +53,22 @@ def _options(parts, alternatives):
                 rule = copy(rule)
                 rule["type"] = kind
             yield rule, scope, depth
-            if varied and isinstance(rule, dict) and ("default" in rule or "examples" in rule):
-                # A rejected hint must not mask the other compatible types.
+            if isinstance(rule, dict) and ("default" in rule or "examples" in rule):
+                # Try the remaining hints even when only one type is possible.
                 for i, example in enumerate(rule.get("examples", ())):
                     if i or "default" in rule:
                         yield {"const": example}, scope, depth
-                plain = copy(rule)
-                plain.pop("default", None)
-                plain.pop("examples", None)
-                yield plain, scope, depth
-        if kind in ("integer", "number") and len(parts) > 1:
+                if varied:
+                    plain = copy(rule)
+                    plain.pop("default", None)
+                    plain.pop("examples", None)
+                    yield plain, scope, depth
+        if kind in ("integer", "number") and (len(parts) > 1 or alternatives):
             try:
-                yield numeric_constraints(parts, kind), parts[0][1], max(d for _, _, d in parts)
+                combined = numeric_constraints(parts, kind)
+                level = max(d for _, _, d in parts)
+                for number in number_candidates(combined, kind, False):
+                    yield {"const": number}, parts[0][1], level
             except SAMPLE_ERRORS:
                 continue
     # A default or an example can mask the first enum value in the ordinary sample.

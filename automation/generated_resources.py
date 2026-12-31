@@ -7,10 +7,12 @@ from jsonschema.validators import validator_for
 from referencing.jsonschema import specification_with
 
 if __package__:
-    from .generated_uris import InvalidURI, resolve_uri, uri_reference as _uri
+    from .generated_identifiers import declared_address
+    from .generated_uris import InvalidURI, uri_reference as _uri
     from .schema_paths import pointer
 else:
-    from generated_uris import InvalidURI, resolve_uri, uri_reference as _uri
+    from generated_identifiers import declared_address
+    from generated_uris import InvalidURI, uri_reference as _uri
     from schema_paths import pointer
 
 
@@ -78,7 +80,7 @@ class Document:
         if self.duplicate is not None:
             raise SchemaError(f"Ambiguous schema identifier: {self.duplicate!r}")
         # An explicit child may itself identify the parent supplying its scheme.
-        for uri in self.resources:
+        for uri in self.resources.keys() | {base for base, _ in self.anchors}:
             _uri(uri)
 
     def reindex(self, schema, cls, explicit, *, optional=False, lexical=False):
@@ -149,21 +151,21 @@ class Document:
             spec = specification_with(dialect.META_SCHEMA["$schema"])
             header = uri_fields(root, lexical)
             raw_id = "id" if dialect is Draft4Validator else "$id"
-            if raw_id in header and not (dialect in LEGACY and "$ref" in root):
-                _uri(header[raw_id])
+            try:
+                current, fragment = declared_address(inherited, header, raw_id, dialect in LEGACY, check=_uri)
+            except ValueError as exc:
+                raise InvalidURI("Invalid resource identifier") from exc
             if not lexical:
                 self.validate_view(dialect, deepcopy(root, boundaries) if boundaries else root)
-            try:
-                identifier = spec.create_resource(header).id()
-                current = resolve_uri(inherited, identifier) if identifier is not None else inherited
-            except (AttributeError, TypeError, ValueError) as exc:
-                raise SchemaError("Invalid resource identifier") from exc
-            if identifier is not None or not self.resources:
+            if not self.resources or fragment == "":
                 self._register(self.resources, current, root)
+            if dialect in LEGACY and fragment:
+                self._register(self.anchors, (current, fragment), root)
             for node, _ in nodes:
                 self.nodes.append((node, dialect, current))
-                for anchor in spec.create_resource(uri_fields(node, lexical)).anchors():
-                    self._register(self.anchors, (current, anchor.name), node)
+                if dialect not in LEGACY:
+                    for anchor in spec.create_resource(uri_fields(node, lexical)).anchors():
+                        self._register(self.anchors, (current, anchor.name), node)
             pending.extend((child, target, current, follow) for child, target, follow in nested)
 
 
@@ -178,7 +180,7 @@ def check_references(check, dialect):
 
 
 def local_schema(root, ref, *, with_root=False):
-    """Follow a JSON Pointer, optionally retaining the resource for the next lookup."""
+    """The nearest validated ancestor supplies both dialect and inherited base."""
     if not isinstance(ref, str) or not ref.startswith("#/"):
         raise ValueError("unsupported reference")
     _uri(ref)
@@ -195,6 +197,4 @@ def local_schema(root, ref, *, with_root=False):
         current = current[key]
         if isinstance(current, SchemaObject) and current.dialect is not None:
             owner = current
-            if current.dialect.ID_OF(uri_fields(current, True)):
-                root = current
-    return target, owner if isinstance(target, bool) else root
+    return target, owner

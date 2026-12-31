@@ -5,19 +5,21 @@ if __package__:
     from .generated_fields import SAMPLE_ERRORS, field_rules, field_value
     from .generated_numbers import schema_numbers
     from .generated_resources import LEGACY, references
-    from .record_requirements import _condition, mandatory_fields
+    from .record_presence import Presence
+    from .record_requirements import mandatory_fields
 else:
     from generated_fields import SAMPLE_ERRORS, field_rules, field_value
     from generated_numbers import schema_numbers
     from generated_resources import LEGACY, references
-    from record_requirements import _condition, mandatory_fields
+    from record_presence import Presence
+    from record_requirements import mandatory_fields
 
 
 class _Choice(Exception):
     """A previously unseen choice needs a separate attempt for each alternative."""
 
 
-def _collect(check, known, choices, arms, budget, max_depth, max_fields, update):
+def _collect(check, known, choices, arms, proof, max_depth, max_fields, update):
     if update is None:
         required, parts, dependencies, guards = {}, [], defaultdict(list), {}
     else:
@@ -25,13 +27,13 @@ def _collect(check, known, choices, arms, budget, max_depth, max_fields, update)
 
     def require(names, depth):
         for name in names:
-            required.setdefault(name, depth)
+            required[name] = min(depth, required.get(name, depth))
             if len(required) > max_fields:
                 raise ValueError("too many fields")
 
     def visit(node, scope, depth):
-        budget[0] -= 1
-        if depth > max_depth or budget[0] < 0:
+        proof.spend()
+        if depth > max_depth:
             raise ValueError("Excessive input conjunction")
         # A provisional arm can contain false. Only the final validator can reject it.
         if isinstance(node, bool):
@@ -41,7 +43,7 @@ def _collect(check, known, choices, arms, budget, max_depth, max_fields, update)
             return
         scope = scope.at(node)
         for keyword, ref in references(node):
-            visit(*scope.lookup(ref, keyword), depth + 1)
+            visit(*proof.resolve(scope, keyword, ref), depth + 1)
         if node.dialect in LEGACY and "$ref" in node:
             return
         require(node.get("required", ()), depth + 1)
@@ -66,7 +68,8 @@ def _collect(check, known, choices, arms, budget, max_depth, max_fields, update)
                 visit(node[arms[key]], scope, depth + 1)
 
     if update is None:
-        require(known, 1)
+        for name, depth in known.items():
+            require((name,), depth)
         visit(check.schema, check._resolver, 0)
     else:
         for key in additions:
@@ -78,19 +81,20 @@ def _collect(check, known, choices, arms, budget, max_depth, max_fields, update)
     return required, parts, dependencies, guards
 
 
-def _select(check, guards, required, args):
+def _select(check, guards, required, args, proof):
     selected = {}
+    present = frozenset(required)
     for key, node in guards.items():
         _, scope, _ = key
         guard = node["if"]
-        yes, keys = _condition(guard, scope)
-        if keys:
-            yes = keys <= required.keys()
-        elif yes is None:
+        test = proof.condition(guard, scope, present)
+        if test is None:
             yes = next(check.descend(args, guard, resolver=scope.at(guard)), None) is None
+        else:
+            yes = test.matches
         arm = "then" if yes else "else"
-        # Boolean arms add no declarations. Their validity depends on the final call.
-        if isinstance(node.get(arm), dict):
+        # Empty and boolean arms add no declarations. Validate the final call.
+        if isinstance(node.get(arm), dict) and node[arm]:
             selected[key] = arm
     return selected
 
@@ -98,7 +102,9 @@ def _select(check, guards, required, args):
 def companion_sets(check, budget, max_depth, max_fields, sample, bindings):
     """Rebuild after an arm changes so stale requirements and values disappear."""
     values, fallback = {}, {}
-    known = (*bindings, *mandatory_fields(check))
+    proof = Presence(budget)
+    known = dict.fromkeys(bindings, 1)
+    mandatory_fields(check, proof=proof, depths=known)
 
     def value(name, parts, depth):
         rules = list(field_rules(parts, name)) or [(fallback, check._resolver, depth)]
@@ -113,7 +119,7 @@ def companion_sets(check, budget, max_depth, max_fields, sample, bindings):
         while budget[0] > 0 and (state := frozenset(arms.items())) not in seen:
             seen.add(state)
             try:
-                context = _collect(check, known, choices, arms, budget, max_depth, max_fields, update)
+                context = _collect(check, known, choices, arms, proof, max_depth, max_fields, update)
                 required, parts, _, guards = context
                 args = dict(bindings)
                 for name in sorted(required.keys() - bindings.keys()):
@@ -123,7 +129,7 @@ def companion_sets(check, budget, max_depth, max_fields, sample, bindings):
                         # A provisional arm can be impossible and disappear on the next pass.
                         if not guards:
                             return
-                selected = _select(check, guards, required, schema_numbers(args))
+                selected = _select(check, guards, required, schema_numbers(args), proof)
                 if selected == arms:
                     if len(args) == len(required):
                         yield args
