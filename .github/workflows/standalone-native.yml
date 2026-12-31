@@ -1,0 +1,69 @@
+name: Verify standalone runtime installer (preview only)
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/standalone-native.yml'
+      - 'automation/standalone_distribution.py'
+      - 'automation/standalone_prepare.sh.in'
+      - 'automation/standalone_ci_build.py'
+      - 'automation/standalone_native_check.py'
+      - 'test_standalone_distribution.py'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build deterministic fixture from pinned source (no release)
+        run: python3 -B automation/standalone_ci_build.py --repo "$GITHUB_WORKSPACE" --output "$RUNNER_TEMP/standalone-fixture"
+      - name: Pass exact fixture bytes to both native runners
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: standalone-test-fixture
+          path: ${{ runner.temp }}/standalone-fixture/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+  native:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ runner.temp }}/standalone-input
+      - name: Verify frozen oracle and real native entrypoints offline
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$EXPECTED_ARCH:$(uname -m)" in
+            amd64:x86_64|arm64:aarch64) ;;
+            *) echo "wrong native architecture" >&2; exit 1 ;;
+          esac
+          sudo unshare --net -- sudo -u "$(id -un)" -- env -i PATH=/usr/bin:/bin python3 -B -m unittest -v test_standalone_distribution
+          sudo unshare --net -- sudo -u "$(id -un)" -- env -i PATH=/usr/bin:/bin python3 -B automation/standalone_native_check.py "$RUNNER_TEMP/standalone-input" --arch "$EXPECTED_ARCH"
