@@ -1,0 +1,339 @@
+{
+  "source_release": "https://github.com/astral-sh/python-build-standalone/releases/tag/20260602",
+  "architectures": {
+    "amd64": {
+      "release_asset": "cpython-3.12.13+20260602-x86_64-unknown-linux-gnu-pgo+lto-full.tar.zst",
+      "sha256": "sha256:37209dd139a40a04b6f4baa0b816cdbbf25d9e6d98007886fdd891d7cd5892de",
+      "python_version": "3.12.13",
+      "target": "x86_64-unknown-linux-gnu",
+      "optimizations": "pgo+lto",
+      "python_license": "licenses/LICENSE.cpython.txt",
+      "extensions": {
+        "_bz2": {
+          "license_paths": [
+            "licenses/LICENSE.bzip2.txt"
+          ],
+          "licenses": [
+            "bzip2-1.0.6"
+          ],
+          "license_public_domain": false
+        },
+        "_ctypes": {
+          "license_paths": [
+            "licenses/LICENSE.libffi.txt"
+          ],
+          "licenses": [
+            "MIT"
+          ],
+          "license_public_domain": false
+        },
+        "_curses": {
+          "license_paths": [
+            "licenses/LICENSE.ncurses.txt"
+          ],
+          "licenses": [
+            "X11"
+          ],
+          "license_public_domain": false
+        },
+        "_curses_panel": {
+          "license_paths": [
+            "licenses/LICENSE.ncurses.txt"
+          ],
+          "licenses": [
+            "X11"
+          ],
+          "license_public_domain": false
+        },
+        "_dbm": {
+          "license_paths": [
+            "licenses/LICENSE.bdb.txt"
+          ],
+          "licenses": [
+            "Sleepycat"
+          ],
+          "license_public_domain": false
+        },
+        "_decimal": {
+          "license_paths": [
+            "licenses/LICENSE.mpdecimal.txt"
+          ],
+          "licenses": [
+            "BSD-2-Clause"
+          ],
+          "license_public_domain": false
+        },
+        "_elementtree": {
+          "license_paths": [
+            "licenses/LICENSE.expat.txt"
+          ],
+          "licenses": [
+            "MIT"
+          ],
+          "license_public_domain": false
+        },
+        "_hashlib": {
+          "license_paths": [
+            "licenses/LICENSE.openssl-1.1.txt",
+            "licenses/LICENSE.openssl-3.txt"
+          ],
+          "licenses": [
+            "Apache-2.0",
+            "OpenSSL"
+          ],
+          "license_public_domain": false
+        },
+        "_lzma": {
+          "license_paths": [
+            "licenses/LICENSE.liblzma.txt"
+          ],
+          "licenses": [
+            "0BSD"
+          ],
+          "license_public_domain": false
+        },
+        "_sqlite3": {
+          "license_paths": [
+            "licenses/LICENSE.sqlite.txt"
+          ],
+          "licenses": [],
+          "license_public_domain": true
+        },
+        "_ssl": {
+          "license_paths": [
+            "licenses/LICENSE.openssl-1.1.txt",
+            "licenses/LICENSE.openssl-3.txt"
+          ],
+          "licenses": [
+            "Apache-2.0",
+            "OpenSSL"
+          ],
+          "license_public_domain": false
+        },
+        "_tkinter": {
+          "license_paths": [
+            "licenses/LICENSE.libX11.txt",
+            "licenses/LICENSE.libXau.txt",
+            "licenses/LICENSE.libxcb.txt",
+            "licenses/LICENSE.tcl.txt"
+          ],
+          "licenses": [
+            "MIT",
+            "TCL",
+            "X11"
+          ],
+          "license_public_domain": false
+        },
+        "_uuid": {
+          "license_paths": [
+            "licenses/LICENSE.libuuid.txt"
+          ],
+          "licenses": [
+            "BSD-3-Clause"
+          ],
+          "license_public_domain": false
+        },
+        "pyexpat": {
+          "license_paths": [
+            "licenses/LICENSE.expat.txt"
+          ],
+          "licenses": [
+            "MIT"
+          ],
+          "license_public_domain": false
+        },
+        "readline": {
+          "license_paths": [
+            "licenses/LICENSE.libedit.txt",
+            "licenses/LICENSE.ncurses.txt"
+          ],
+          "licenses": [
+            "BSD-3-Clause",
+            "X11"
+          ],
+          "license_public_domain": false
+        },
+        "zlib": {
+          "license_paths": [
+            "licenses/LICENSE.zlib-ng.txt",
+            "licenses/LICENSE.zlib.txt"
+          ],
+          "licenses": [
+            "Zlib"
+          ],
+          "license_public_domain": false
+        }
+      }
+    },
+    "arm64": {
+      "release_asset": "cpython-3.12.13+20260602-aarch64-unknown-linux-gnu-pgo+lto-full.tar.zst",
+      "sha256": "sha256:e4a87d37292c207be7849ded049be24b5a8ec38bd65bdbb73001438b6e9c166b",
+      "python_version": "3.12.13",
+      "target": "aarch64-unknown-linux-gnu",
+      "optimizations": "pgo+lto",
+      "python_license": "licenses/LICENSE.cpython.txt",
+      "extensions": {
+        "_bz2": {
+          "license_paths": [
+            "licenses/LICENSE.bzip2.txt"
+          ],
+          "licenses": [
+            "bzip2-1.0.6"
+          ],
+          "license_public_domain": false
+        },
+        "_ctypes": {
+          "license_paths": [
+            "licenses/LICENSE.libffi.txt"
+          ],
+          "licenses": [
+            "MIT"
+          ],
+          "license_public_domain": false
+        },
+        "_curses": {
+          "license_paths": [
+            "licenses/LICENSE.ncurses.txt"
+          ],
+          "licenses": [
+            "X11"
+          ],
+          "license_public_domain": false
+        },
+        "_curses_panel": {
+          "license_paths": [
+            "licenses/LICENSE.ncurses.txt"
+          ],
+          "licenses": [
+            "X11"
+          ],
+          "license_public_domain": false
+        },
+        "_dbm": {
+          "license_paths": [
+            "licenses/LICENSE.bdb.txt"
+          ],
+          "licenses": [
+            "Sleepycat"
+          ],
+          "license_public_domain": false
+        },
+        "_decimal": {
+          "license_paths": [
+            "licenses/LICENSE.mpdecimal.txt"
+          ],
+          "licenses": [
+            "BSD-2-Clause"
+          ],
+          "license_public_domain": false
+        },
+        "_elementtree": {
+          "license_paths": [
+            "licenses/LICENSE.expat.txt"
+          ],
+          "licenses": [
+            "MIT"
+          ],
+          "license_public_domain": false
+        },
+        "_hashlib": {
+          "license_paths": [
+            "licenses/LICENSE.openssl-1.1.txt",
+            "licenses/LICENSE.openssl-3.txt"
+          ],
+          "licenses": [
+            "Apache-2.0",
+            "OpenSSL"
+          ],
+          "license_public_domain": false
+        },
+        "_lzma": {
+          "license_paths": [
+            "licenses/LICENSE.liblzma.txt"
+          ],
+          "licenses": [
+            "0BSD"
+          ],
+          "license_public_domain": false
+        },
+        "_sqlite3": {
+          "license_paths": [
+            "licenses/LICENSE.sqlite.txt"
+          ],
+          "licenses": [],
+          "license_public_domain": true
+        },
+        "_ssl": {
+          "license_paths": [
+            "licenses/LICENSE.openssl-1.1.txt",
+            "licenses/LICENSE.openssl-3.txt"
+          ],
+          "licenses": [
+            "Apache-2.0",
+            "OpenSSL"
+          ],
+          "license_public_domain": false
+        },
+        "_tkinter": {
+          "license_paths": [
+            "licenses/LICENSE.libX11.txt",
+            "licenses/LICENSE.libXau.txt",
+            "licenses/LICENSE.libxcb.txt",
+            "licenses/LICENSE.tcl.txt"
+          ],
+          "licenses": [
+            "MIT",
+            "TCL",
+            "X11"
+          ],
+          "license_public_domain": false
+        },
+        "_uuid": {
+          "license_paths": [
+            "licenses/LICENSE.libuuid.txt"
+          ],
+          "licenses": [
+            "BSD-3-Clause"
+          ],
+          "license_public_domain": false
+        },
+        "pyexpat": {
+          "license_paths": [
+            "licenses/LICENSE.expat.txt"
+          ],
+          "licenses": [
+            "MIT"
+          ],
+          "license_public_domain": false
+        },
+        "readline": {
+          "license_paths": [
+            "licenses/LICENSE.libedit.txt",
+            "licenses/LICENSE.ncurses.txt"
+          ],
+          "licenses": [
+            "BSD-3-Clause",
+            "X11"
+          ],
+          "license_public_domain": false
+        },
+        "zlib": {
+          "license_paths": [
+            "licenses/LICENSE.zlib-ng.txt",
+            "licenses/LICENSE.zlib.txt"
+          ],
+          "licenses": [
+            "Zlib"
+          ],
+          "license_public_domain": false
+        }
+      }
+    }
+  },
+  "supplemental": {
+    "name": "LICENSE.zlib-ng.txt",
+    "source": "https://github.com/python/cpython-source-deps/archive/refs/tags/zlib-ng-2.2.4.tar.gz",
+    "source_sha256": "00bbd88709bc416cb96160ab61d3e1c8f76e106799af7328d0fe434dc7dd5004"
+  },
+  "scope": "Notices from corresponding full releases and a pinned upstream source. Conservative notice set, not a legal determination or an exhaustive SBOM of every server added later."
+}

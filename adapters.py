@@ -14,6 +14,8 @@ import urllib.request
 
 ARCH = {"amd64": ("x86_64", "x64"), "arm64": ("aarch64", "arm64")}
 PYTHON = "3.12.13"
+PYTHON_NOTICES = (Path(__file__).resolve().parent / "portable" / "licenses" /
+                  "python-build-standalone-20260602")
 NODE = "24.24.0"
 PY_SHA = {
     "amd64": "191b5188b42886fb8a14968d714571e8f3d1cef92ac7ad4c7e24cc4d0929b194",
@@ -228,6 +230,26 @@ def node_server(opt, src, work, arch, tar, constraints):
     return entry, start.relative_to(work).as_posix(), packages
 
 
+def copy_python_notices(destination):
+    """Copy the pinned upstream notices as separate, unmodified package files."""
+    if PYTHON_NOTICES.is_symlink() or not PYTHON_NOTICES.is_dir():
+        raise ValueError(f"Missing upstream Python notices: {PYTHON_NOTICES}")
+    sources = sorted(PYTHON_NOTICES.iterdir())
+    if (len(sources) != 21 or sum(p.name != "sources.json" for p in sources) != 20
+            or not any(p.name == "sources.json" for p in sources)):
+        raise ValueError("Expected 20 Python runtime notices and sources.json")
+    destination.mkdir(parents=True, exist_ok=True)
+    for source in sources:
+        if source.is_symlink() or not source.is_file():
+            raise ValueError(f"Unsupported upstream notice: {source}")
+        target = destination / source.name
+        if target.exists():
+            if target.is_symlink() or not target.is_file() or target.read_bytes() != source.read_bytes():
+                raise ValueError(f"Refusing to replace a different notice: {target}")
+            continue
+        shutil.copyfile(source, target)
+
+
 def package(opt, src, tmp, out, meta, arch, kind, constraints):
     work = tmp / ("deps-" + arch)
     work.mkdir()
@@ -240,6 +262,8 @@ def package(opt, src, tmp, out, meta, arch, kind, constraints):
         raise ValueError("Architecture-specific entry point mismatch")
     meta.update(adapter=kind, entry=entry, script=script,
                 runtimeVersion=PYTHON if kind == "python" else NODE)
+    if kind == "python":
+        copy_python_notices(out / "licenses" / "python-build-standalone-20260602")
     meta.setdefault("runtimeSources", {})[arch] = url
     meta.setdefault("dependencies", {})[arch] = deps
     if opt.license:
