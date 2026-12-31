@@ -115,6 +115,13 @@ def prepare(folder, out, meta, opt):
         copy(archive, binary / archive)
     for name in ("Go-LICENSE", "Python-LICENSE"):
         copy("licenses/" + name, out / "licenses" / name)
+    upstream_prefix = "licenses/python-build-standalone-20260602/"
+    upstream_names = sorted(name for name in sums if name.startswith(upstream_prefix))
+    if upstream_names:
+        upstream_out = out / "licenses" / "python-build-standalone-20260602"
+        upstream_out.mkdir(parents=True, exist_ok=True)
+        for name in upstream_names:
+            copy(name, upstream_out / Path(name).name)
     if opt.license:
         shutil.copyfile(opt.license, out / "licenses" / "SERVER-LICENSE")
     copy("sources.json", binary / "sources.json")

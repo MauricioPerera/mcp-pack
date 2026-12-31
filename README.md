@@ -528,6 +528,10 @@ Servidores MCP stdio con herramientas. Se admiten Go sin CGO, ELF estáticos, Py
 
 La construcción, verificación y ejecución inician código de terceros con los permisos del proceso. Usa fuentes de confianza en entornos aislados. Revisa el catálogo, las licencias y el contenido antes de redistribuir. Los argumentos se guardan en texto plano en manifest.json. No incluyas secretos. Los hashes comprueban la integridad respecto del manifiesto local, no la identidad del editor.
 
+## Licencias y avisos de terceros
+
+El archivo [LICENSE](LICENSE) aplica a código propio de MCP Pack; no concede ni sustituye los términos de componentes upstream, servidores o dependencias. Los paquetes nuevos incluyen avisos separados para el código y los runtimes que distribuyen. Consulta [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) y revisa los archivos del paquete concreto antes de redistribuirlo. La composición de licencias y las obligaciones para una distribución concreta requieren revisión humana; esta documentación no afirma exhaustividad ni constituye un dictamen jurídico.
+
 ## Marketplace
 
 ### Publicación con GitHub App

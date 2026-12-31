@@ -30,7 +30,9 @@ def archive(files):
 def packages():
     files = {f"{NAME}/{name}": SKILL / name for name in
              ("SKILL.md", "agents/openai.yaml", "scripts/prepare.sh")}
-    yield OUTPUT / f"{NAME}.zip", archive(files)
+    skill_files = dict(files)
+    skill_files[f"{NAME}/LICENSE"] = ROOT / "LICENSE"
+    yield OUTPUT / f"{NAME}.zip", archive(skill_files)
     manifest = OUTPUT / "plugin.json"
     if json.loads(manifest.read_bytes())["name"] != "mcp-pack":
         raise ValueError("Plugin name differs from its archive directory")
@@ -43,6 +45,7 @@ def packages():
     for route in ("csv-adjunto-sin-texto", "varios-csv-sin-texto"):
         for resource in ("SKILL.md", "agents/openai.yaml"):
             plugin[f"mcp-pack/skills/{route}/{resource}"] = SKILL.parent / route / resource
+    plugin["mcp-pack/LICENSE"] = ROOT / "LICENSE"
     plugin["mcp-pack/plugin.json"] = manifest
     plugin["mcp-pack/mcp.json"] = OUTPUT / "mcp.json"
     plugin["mcp-pack/assets/mark.svg"] = OUTPUT / "assets" / "mark.svg"

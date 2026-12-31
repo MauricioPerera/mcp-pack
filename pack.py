@@ -134,6 +134,7 @@ def checksums(root):
 def build(opt, tmp, out):
     for folder in ("bin", "tools", "licenses"):
         (out / folder).mkdir()
+    shutil.copyfile(ROOT / "LICENSE", out / "licenses" / "MCP-Pack-LICENSE")
     meta = dict(transport="stdio", args=opt.arg, architectures=opt.arch,
                 generator="mcp-pack/0.4.0")
     src = Path(opt.source).resolve()
