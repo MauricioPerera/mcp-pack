@@ -187,7 +187,7 @@ def shared_file(name, digest, kit_sums):
         candidates.extend(f"runtime-no-bdb-{version}-{arch}.tar.gz" for version in ("v1", "v2"))
     if name.startswith("bin/client-"):
         arch = name.removeprefix("bin/client-")
-        revisions = ("fbec3c8", "f26a4e1", "5e80bb2", "legacy")
+        revisions = ("143a5fb", "fbec3c8", "f26a4e1", "5e80bb2", "legacy")
         candidates.extend(f"mcp-pack-{revision}-{arch}" for revision in revisions)
     for filename in candidates:
         path = project.KIT / filename

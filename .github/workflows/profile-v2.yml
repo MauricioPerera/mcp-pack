@@ -7,7 +7,14 @@ on:
       - 'automation/profile_v2_offline.sh'
       - 'automation/runtime_guard.py'
       - 'mcp-pack-v2'
+      - 'mcp-pack-v2-r19'
+      - 'prepare_bootstrap.py'
+      - 'test_bootstrap_profile.py'
+      - 'test_bootstrap_r19.py'
+      - 'client.go'
+      - 'knowledge/contracts/mcp-pack-bootstrap-v2-r19.md'
       - 'portable/sources-v2.json'
+      - 'portable/mcp-pack-bootstrap-v2-r19-*'
       - 'portable/runtime-no-bdb-v2-*.tar.gz'
       - 'portable/mcp-pack-bootstrap-v2-*'
   workflow_dispatch:
@@ -33,3 +40,9 @@ jobs:
       - name: Verify isolated profile-only artifact on native Linux
         run: |
           sudo unshare --net -- sudo -u "$(id -un)" -- env -i PATH=/usr/bin:/bin             bash "$RUNNER_TEMP/profile/automation/profile_v2_offline.sh"
+      - name: Build and verify v2-r19 profile-only archive
+        run: |
+          python3 -B automation/profile_distribution.py --profile v2 --bootstrap v2-r19 --commit "$(git rev-parse HEAD)" --output "$RUNNER_TEMP/profile-r19.tar.gz"
+          mkdir "$RUNNER_TEMP/profile-r19"
+          tar xf "$RUNNER_TEMP/profile-r19.tar.gz" -C "$RUNNER_TEMP/profile-r19"
+          sudo unshare --net -- sudo -u "$(id -un)" -- env -i PATH=/usr/bin:/bin             bash "$RUNNER_TEMP/profile-r19/automation/profile_v2_offline.sh" v2-r19

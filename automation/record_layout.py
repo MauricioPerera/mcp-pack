@@ -8,12 +8,12 @@ if __package__:
     from .generated_numbers import output_validator, schema_numbers, validator
     from .generated_resources import LEGACY, references
     from .record_ids import distinct_receipt, is_identifier, retains, rows, wraps
-    from .record_variants import VariantLimit, allows, positions, variants
+    from .record_variants import VariantLimit, allows, object_fields, positions, variants
 else:
     from generated_numbers import output_validator, schema_numbers, validator
     from generated_resources import LEGACY, references
     from record_ids import distinct_receipt, is_identifier, retains, rows, wraps
-    from record_variants import VariantLimit, allows, positions, variants
+    from record_variants import VariantLimit, allows, object_fields, positions, variants
 
 
 def _matcher(check):
@@ -93,11 +93,7 @@ def _declarations(schema, sent, observed=None):
                 and not any(possible_echo(v, rules, fields) for v in samples))
 
     def declarations(parts, rules, value, field):
-        fields, required = {}, set()
-        for part, local in parts:
-            required.update(part.get("required", ()))
-            for name, child in part.get("properties", {}).items():
-                fields.setdefault(name, []).append((child, local))
+        fields, required = object_fields(parts, value, check)
         if external_row(field, value, rules, fields):
             yield fields.keys(), value
             for name, children in fields.items():
@@ -139,7 +135,7 @@ def _declarations(schema, sent, observed=None):
             seen.add(state)
             if allows(parts, "object") and (value is None or isinstance(value, dict)):
                 yield from declarations(parts, rules, value, field)
-            for children, item in positions(parts, value):
+            for children, item in positions(parts, value, check):
                 yield from visit(children, item, field)
 
     yield from visit([(check.schema, check._resolver)], observed)
@@ -162,19 +158,27 @@ def row_collections(data, sent):
 def marked_receipt(item, sent, identifiers, available, owner):
     """Only the marker owner supplies IDs. Its declared ancestors can contradict them."""
     source = owner or {}
-    if identifiers.isdisjoint(source) and any(not identifiers.isdisjoint(row) for row in available):
-        raise ValueError("Write identity separate from marker")
+    separate = set()
+    if identifiers.isdisjoint(source):
+        separate = {id(row) for row in available if not identifiers.isdisjoint(row)}
     data, writer = item.created, item.plan[0][0]
     confirmations = [data] if isinstance(data, dict) else []
-    if owner and owner is not data and writer and "outputSchema" in writer:
+    if owner and writer and "outputSchema" in writer and (owner is not data or separate):
         for props, row in _declarations(writer["outputSchema"], sent, data):
-            if not isinstance(row, dict) or row is owner or row is data:
+            if not isinstance(row, dict):
                 continue
-            # An audit beside the receipt has a different path, even if it
-            # also declares the same identifier.
+            branch = next((k for k, v in row.items() if any(child is owner for child in rows(v))), None)
+            # Declared sibling branches are independent, unlike another
+            # element in the same collection or the owner's own parent.
+            if separate and (row is owner or branch in props):
+                for key in props & row.keys():
+                    if key != branch and key not in sent:
+                        separate.difference_update(id(child) for child in rows(row[key]))
             shared = identifiers.intersection(props, row, owner)
-            if shared and any(child is owner for child in rows(row)):
+            if shared and row is not data and branch is not None:
                 confirmations.append({k: row[k] for k in shared})
+    if separate:
+        raise ValueError("Write identity separate from marker")
     return source, confirmations
 
 

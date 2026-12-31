@@ -178,10 +178,12 @@ class Probe:
             if arguments_for(current, args) is None:
                 raise ValueError("Persistence tool contract changed")
 
-    def contains(self, pair, invoke, *, absence_check=False):
+    def contains(self, pair, invoke, *, absence_check=False, observe=None):
         tool, args = pair
         result = checked_call(tool, args, invoke)
         self.observed = payload(result)
+        if observe:
+            observe(self.view(pair), self.observed)
         if absence_check:
             return mentions_marker(self.observed, self.token)
         return has_marker(self.observed, self.token)
@@ -193,12 +195,15 @@ class Probe:
     def read_method(self):
         return "resources/read" if self.uri else self.reader[0]["name"]
 
-    def same_reader(self, other):
+    def view(self, pair=None):
         """Only identical resources or identical tool requests share a view."""
-        if self.uri is not None or other.uri is not None:
-            return self.uri == other.uri
-        return (self.read_method() == other.read_method()
-                and literal(self.reader[1]) == literal(other.reader[1]))
+        if pair is None and self.uri is not None:
+            return self.uri
+        tool, args = pair or self.reader
+        return tool["name"], literal(args)
+
+    def same_reader(self, other):
+        return self.view() == other.view()
 
     def present(self, invoke, resources):
         if self.uri is None:
@@ -209,17 +214,18 @@ class Probe:
             return False
         return self.read_resource(resources, self.uri)
 
-    def write(self, invoke, resources=None):
+    def write(self, invoke, resources=None, *, observe=None):
         writer, readers = self.plan
         # Establish absence first. An echo of a search argument is not storage.
-        available = [pair for pair in readers if not self.contains(pair, invoke, absence_check=True)]
+        available = [pair for pair in readers
+                     if not self.contains(pair, invoke, absence_check=True, observe=observe)]
         if not available:
             raise ValueError("No unambiguous baseline for persistence")
         before = resources() if resources else set()
         tool, args = writer
         reply = checked_call(tool, args, invoke)
         self.created = payload(reply)
-        self.reader = next((pair for pair in available if self.contains(pair, invoke)), None)
+        self.reader = next((pair for pair in available if self.contains(pair, invoke, observe=observe)), None)
         if not self.reader and resources:
             # Only follow links returned by this write and newly listed by the server.
             added = resources() - before
@@ -227,6 +233,8 @@ class Probe:
             for uri in links[:8]:
                 if uri in added and self.read_resource(resources, uri):
                     self.uri = uri
+                    if observe:
+                        observe(self.view(), self.observed)
                     break
         if not self.reader and not self.uri:
             raise ValueError("Write was not observable through a generated read")

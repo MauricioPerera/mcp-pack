@@ -4,9 +4,11 @@ from collections import Counter
 from jsonschema import Draft4Validator
 
 if __package__:
+    from .generated_conjunctions import conjunction
     from .generated_resources import LEGACY
     from .tool_schemas import SCHEMA_LISTS, SCHEMA_MAPS, SUBSCHEMAS
 else:
+    from generated_conjunctions import conjunction
     from generated_resources import LEGACY
     from tool_schemas import SCHEMA_LISTS, SCHEMA_MAPS, SUBSCHEMAS
 
@@ -37,12 +39,12 @@ def _keywords(rule):
     return active
 
 
-def _assertion(key, value, scope, cache):
+def _assertion(key, value, scope, cache, annotations):
     def child(rule):
-        return _identity(rule, scope.at(rule), cache)
+        return _identity(rule, scope.at(rule), cache, annotations)
 
     if key in LINKS:
-        return "$ref", _identity(*scope.lookup(value, key), cache)
+        return "$ref", _identity(*scope.lookup(value, key), cache, annotations)
     if key in ("const", "enum"):
         return "enum", frozenset(map(_literal, [value] if key == "const" else value))
     if key in ("type", "required"):
@@ -68,38 +70,17 @@ def identity(rule, scope):
     return _identity(rule, scope, {})
 
 
-def _conjunction(dialect, fields):
-    """Unwrap a lone predicate intact, including the sibling of a neutral allOf."""
-    children = dict(fields).get("allOf", ())
-    if len(fields) == len(children) == 1:
-        return next(iter(children))
-    terms = {item for item in fields if item[0] != "allOf"}
-    if not children and len(terms) == 1:
-        key, value = next(iter(terms))
-        if key in ("not", "$ref"):
-            return value[0], value[1] != (key == "not")
-    for test, inverse in children:
-        if inverse or not isinstance(test, tuple) or test[0] is not dialect:
-            return (dialect, fields), False
-        terms.update(test[1])
-    coupled = {"additionalProperties", "additionalItems", "items", "exclusiveMinimum", "exclusiveMaximum",
-               "unevaluatedProperties", "unevaluatedItems", "if", "then", "else", "minContains", "maxContains"}
-    if children and any(k in coupled for k, _ in terms):
-        return (dialect, fields), False
-    return ((dialect, frozenset(terms)) if terms else True), False
-
-
-def _identity(rule, scope, cache):
+def _identity(rule, scope, cache, annotations=False):
     inverse, seen = False, set()
     while isinstance(rule, dict):
-        state = id(rule), scope.base, scope.callers
+        state = id(rule), scope.base, scope.callers, annotations
         if state in seen or (state in cache and cache[state] is None):
             return (id(rule), scope.base, scope.bindings()), inverse
         if state in cache:
             break
         seen.add(state)
         keys = _keywords(rule)
-        if keys == {"not"}:
+        if keys == {"not"} and not annotations:
             rule, inverse = rule["not"], not inverse
             scope = scope.at(rule)
         elif len(keys) == 1 and keys <= LINKS:
@@ -107,8 +88,9 @@ def _identity(rule, scope, cache):
             rule, scope = scope.lookup(rule[key], key)
         else:
             cache[state] = None  # Mark recursive edges through shared targets.
-            fields = frozenset(_assertion(k, rule[k], scope, cache) for k in keys)
-            cache[state] = _conjunction(rule.dialect, fields)
+            context = annotations or not keys.isdisjoint({"unevaluatedProperties", "unevaluatedItems"})
+            fields = frozenset(_assertion(k, rule[k], scope, cache, context) for k in keys)
+            cache[state] = conjunction(rule.dialect, fields, context)
             break
     test, negated = (rule, False) if isinstance(rule, bool) else cache[state]
     inverse = inverse != negated

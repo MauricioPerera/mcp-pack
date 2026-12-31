@@ -71,7 +71,7 @@ def _snapshot(data, path, owner):
             if (child := _snapshot(item, rest, owner)) is not None:
                 values[index], found = child, True
         return values if found else None
-    if isinstance(data, dict) and key in data and group_key(data) == group:
+    if isinstance(data, dict) and key in data and (group is None or group_key(data) == group):
         if (child := _snapshot(data[key], rest, owner)) is not None:
             return {**data, key: child}
 
@@ -119,11 +119,12 @@ class InitialRow:
         if not matches:
             raise ValueError("Record identity or content changed since the first read")
         if lookup:
-            # A collection anchor uses stable fields. The digest still sees the entire reply.
+            # Query envelopes may name the selected ID. Hash them in full, but
+            # locate parallel collections by their paths and verified row values.
             if evidence is not None and isinstance(owner, dict):
                 keys = {k: v for k, v in owner.items() if k in evidence.identifiers or v == evidence.token}
                 owner = keys | {k: self.sent[k] for k in evidence.fields if k in owner}
-            self.query = path, owner
+            self.query = tuple((key, None) for key, _ in path), owner
         else:
             self.current = owner
         return data
@@ -169,8 +170,7 @@ def receipt_identity(item, sent, keys, available, owner):
     if any(row is data for row in declared):
         return data, confirmations
     source = next((row for key in keys for row in confirmations if key in row), {})
-    # A generic envelope can wrap a specific receipt. Keep the outer ID
-    # if the marked row also uses that key.
+    # Keep a generic envelope ID only if the marked row also uses it.
     if not declared and isinstance(data, dict) and identifiers.intersection(data) == {"id"}:
         nested = returned_ids(data, sent)
         if {"recordId", "record_id"}.intersection(nested):

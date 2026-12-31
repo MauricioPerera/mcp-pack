@@ -23,7 +23,7 @@ class RecordEvidence:
         self.identifiers = set(keys)
         self.endpoints = edge[-2:] if edge else ()
         self.edge_path = edge[2] if edge else ()
-        self.first = None
+        self.first = self.node_key = None
         self.args = schema_numbers(item.plan[0][1])
         self.fields = {k for k, v in self.args.items() if has_marker(v, self.token)}
         self.sequences = [self.args[k] for k in self.fields if isinstance(self.args[k], list)]
@@ -77,16 +77,17 @@ class RecordEvidence:
             matches = {k for k in retained if self._payload(data[k], self.args[k])}
             matched = bool(matches) and matches == self.fields
             renamed = rename and not retained and self.scalar and self.token in data.values()
-            # An identified wrapper can lead to an owner. Until then, track
-            # marker claims under unrelated keys and through nested arrays.
+            # An identified wrapper can lead to a nested owner.
             claimed = not (matched or renamed) and (claimed or not self.identifiers.isdisjoint(data))
             if ((matches and not matched) or (claimed and direct_claim(data, retained, self.args, self.token))
                     or (claimed and retained and self.scalar and has_marker(data, self.token))):
                 raise ValueError("Incomplete record identity for the submitted marker")
             yield data, matched or renamed
-            # An anonymous row with changed fields can hide a copy in its metadata.
             claimed = claimed or bool(retained and not matched)
             for key, child in data.items():
+                if (retained and not matched and key not in retained and self.token in self.args.values()
+                        and has_marker(child, self.token)):
+                    raise ValueError("Displaced marker in record identity")
                 if key not in self.args:
                     yield from self._records(child, rename=rename and not retained, claimed=claimed)
                 elif key not in retained:
@@ -96,13 +97,13 @@ class RecordEvidence:
                         scalar = rename and not retained and isinstance(child, list) and self.token in child
                         yield from self._records(child, rename=scalar, claimed=True)
                 elif not matched:
-                    # Only explicit rows can own a marker inside a wrapper.
                     candidates = child if isinstance(child, list) else [child]
                     for row in candidates:
                         if (self.identifiers.isdisjoint(data) and isinstance(row, dict)
                                 and any(has_marker(row[k], self.token) for k in self.fields.intersection(row))):
                             yield from self._records(row, rename=False)
-                        elif claims_marker(row, self.args[key], self.token):
+                        elif (claims_marker(row, self.args[key], self.token) or has_marker(row, self.token)
+                              and any(self.args[k] == self.token for k in retained)):
                             raise ValueError("Displaced marker in record identity")
                         else:
                             self._check_extra(row)
@@ -110,8 +111,7 @@ class RecordEvidence:
             raise ValueError("Ambiguous record identity in nested metadata")
 
     def _owner(self, data, records=None):
-        if records is None:
-            records = list(self._records(data))
+        records = list(self._records(data)) if records is None else records
         owners = [row for row, marked in records if marked]
         if len(owners) > 1:
             raise ValueError("Ambiguous record identity for the submitted marker")
@@ -138,13 +138,13 @@ class RecordEvidence:
         return created
 
     def node_id(self, owner, lookup):
-        """Bind the verified row even if the write only acknowledged success."""
-        key = next((k for k in RECORD_KEYS if k in owner), self.key)
-        if key is None:
+        self.node_key = next((k for k in RECORD_KEYS if k in owner), lookup if lookup in owner else self.key)
+        if self.endpoints[0] != "sourceId":
+            return self.token
+        if self.node_key is None:
             raise ValueError("Missing directed node identity")
-        self.key = lookup if lookup in owner else self.key or key
-        self.created.update({k: owner[k] for k in (key, self.key)})
-        return owner[key]
+        self.created[self.node_key] = owner[self.node_key]
+        return owner[self.node_key]
 
     def verify(self, data, parent=None, labels=None, *, initial=False, lookup=False):
         owner = self._owner(data)
@@ -157,4 +157,4 @@ class RecordEvidence:
             self.first = InitialRow(data, owner or self.token, self.args)
         elif self.first:
             data = self.first.verify(data, owner or self.token, lookup=lookup, evidence=self)
-        return owner if initial or self.endpoints else data
+        return owner if initial or self.endpoints and not lookup else data

@@ -57,7 +57,7 @@ def sample(schema, root, name="", full=False, depth=0, budget=None):
         raise ValueError("Unvalidated optional schema target")
     if isinstance(root, Scope):
         root = root.at(schema)
-        dialect = dialect_of(schema, root.document.resources[root.base].dialect)
+        dialect = dialect_of(schema, getattr(root.document.resources.get(root.base), "dialect", Draft202012Validator))
     else:
         dialect = dialect_of(schema, dialect_of(root, Draft202012Validator))
         if dialect.ID_OF(schema):
