@@ -8,7 +8,7 @@ budget:
   lines_max: 300
 test_command: python3 -B -m unittest -v test_bootstrap_profile
 tests: test_bootstrap_profile.py
-tests_sha256: ef299d18ff46c0e251d99f64c60adc3ea550f65ed720966148c8ae2081dd4e75
+tests_sha256: 6211234965844be1d68eb972151de27e3d5e71168b9514bf616f883f0b89beab
 deps_allowed: [stdlib]
 touch_only: [automation/profile_distribution.py, README.md, THIRD_PARTY_NOTICES.md, knowledge/contracts/mcp-pack-profile-distribution.md]
 forbids: [publish, merge, release, modify historical archives or client binaries, modify old oracles, access real user data]

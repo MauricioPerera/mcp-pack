@@ -28,7 +28,7 @@ def archive(data, mode="w"):
         for name, value in sorted(data.items()):
             item = tarfile.TarInfo(name)
             item.size = len(value)
-            item.mode = 0o755 if name.endswith("python3.12") else 0o644
+            item.mode = 0o755 if name.endswith("python3.12") or name.startswith("portable/mcp-pack-") else 0o644
             t.addfile(item, io.BytesIO(value))
     return stream.getvalue()
 
@@ -72,6 +72,9 @@ class Distribution(unittest.TestCase):
         self.assertTrue(all(sha(actual["portable/"+n])==v for n,v in sums.items()))
         self.assertEqual(json.loads(actual[dist.RECEIPT])["portableManifestSha256"], sha(actual[dist.SUMS]))
         self.assertEqual(self.build(original), self.build(original))
+        with tarfile.open(fileobj=io.BytesIO(self.build(original)), mode="r:") as t:
+            for arch in dist.ARCHES:
+                self.assertTrue(t.getmember(f"portable/mcp-pack-bootstrap-v1-{arch}").mode & 0o111)
 
     def test_corrupt_or_bdb_profile_rejected(self):
         broken=fixture()

@@ -88,8 +88,9 @@ def write_profile(source, output, commit):
         profile = metadata["pythonProfileArchives"][arch]
         if profile["filename"] != name or profile["sha256"] != sums.get(name):
             raise ValueError("profile archive identity mismatch")
-        if f"mcp-pack-bootstrap-v1-{arch}" not in sums or f"mcp-pack-{arch}" not in sums:
-            raise ValueError("profile bootstrapper or package client missing")
+        for executable in (f"mcp-pack-bootstrap-v1-{arch}", f"mcp-pack-{arch}"):
+            if executable not in sums or not files["portable/" + executable].mode & 0o111:
+                raise ValueError("profile bootstrapper or package client missing/not executable")
         profile_archive(read(source, files, "portable/" + name))
     excluded = {"portable/" + name for name in LEGACY}
     filtered = "".join(f"{digest}  {name}\n" for name, digest in sums.items() if name not in LEGACY).encode()
@@ -118,7 +119,7 @@ def build(commit, destination, repo=ROOT):
             subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", commit], stdout=out, check=True)
         candidate = Path(d) / "profile.tar.gz"
         with tarfile.open(original, "r:") as source, candidate.open("wb") as raw, gzip.GzipFile(
-            fileobj=raw, filename="", mtime=0, compresslevel=6) as gz, tarfile.open(fileobj=gz, mode="w|") as output:
+            fileobj=raw, filename="", mode="wb", mtime=0, compresslevel=6) as gz, tarfile.open(fileobj=gz, mode="w|") as output:
             receipt = write_profile(source, output, commit)
         with candidate.open("rb") as src, destination.open("xb") as dst:
             while chunk := src.read(1 << 20):
